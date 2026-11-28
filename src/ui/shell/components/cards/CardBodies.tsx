@@ -327,13 +327,16 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
   const [power, setPower] = useState(start.power);
   const num = (v: string): number | null | 'bad' => (v.trim() === '' ? null : (parseDecimal(v) ?? 'bad'));
   const n50v = num(n50);
-  const flowV = bounded(flow, FLOW_MAX);
-  const recoveryV = bounded(recovery, RECOVERY_MAX);
-  const powerV = bounded(power, POWER_MAX);
+  // Bornes de saisie (débit, rendement, puissance) : avec la gamme de construction neuve seulement. Un bâtiment
+  // existant garde la carte d'avant : tout nombre est accepté, une saisie qui n'est pas un nombre est refusée.
+  const check = (text: string, max: number): number | null | 'bad' => (withRange ? bounded(text, max) : num(text));
+  const flowV = check(flow, FLOW_MAX);
+  const recoveryV = check(recovery, RECOVERY_MAX);
+  const powerV = check(power, POWER_MAX);
   const unit = ventilationUnitById(unitId);
   const balanced = kind === 'balanced-hr';
   const nameMissing = balanced && withRange && unitId === 'other' && name.trim() === '';
-  const bad = (balanced && [flowV, recoveryV, powerV].includes('bad')) || nameMissing || n50v === 'bad' || (tight === 'measured' && n50v === null);
+  const bad = (withRange ? balanced && [flowV, recoveryV, powerV].includes('bad') : [flowV, recoveryV, powerV].includes('bad')) || nameMissing || n50v === 'bad' || (tight === 'measured' && n50v === null);
 
   useEffect(() => {
     const patch: Partial<ProjectAnswers> = {};
@@ -370,7 +373,7 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
         <input className="input input--small input--num" inputMode="decimal" value={value} placeholder={tr('shell.doubt.later.short')} aria-invalid={state === 'bad'} onChange={(e) => set(e.target.value)} data-testid={`vent-${key}`} />
         <span className="kv__unit">{unitText}</span>
       </span>
-      {state === 'bad' ? (
+      {state === 'bad' && withRange ? (
         <span className="kv__error" data-testid={`vent-${key}-invalid`}>
           {tr(`shell.vent.invalid.${key}`)}
         </span>

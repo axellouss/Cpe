@@ -20,7 +20,7 @@ import { App } from '../../../src/ui/shell';
 import { serializeWorkspace } from '../../../src/ui/shell/autosave';
 import { thicknessCm } from '../../../src/ui/shell/numbers';
 import { selectOpenDoubts, selectProject, selectReading } from '../../../src/ui/shell/store';
-import { documentFromTruth } from '../../engine/auto-planche';
+import { documentFromTruth, writeOnPlan } from '../../engine/auto-planche';
 import type { PlancheName, Truth } from '../../engine/auto-planche';
 import { testStore } from './helpers';
 import type { TestStore } from './helpers';
@@ -495,13 +495,21 @@ describe('annuler et revenir', () => {
 
   it('l’acceptation groupée reste annulable après un rechargement de la page', async () => {
     const m = await mount();
-    await drop(m, await plancheDoc('planche_A1_archicad'));
+    // Construction neuve dont la planche contredit deux hypothèses (ventilation simple flux, chauffe-eau électrique) :
+    // ces questions sont posées avec ce que dit la planche comme proposition, et s'acceptent d'un geste avec les
+    // autres valeurs d'usage. (Sans contradiction, menuiseries, chauffage et ventilation sont des hypothèses, pas
+    // des questions : il ne resterait qu'une question acceptable d'un geste.)
+    const doc = await plancheDoc('planche_A1_archicad');
+    writeOnPlan(doc, { topic: 'ventilation', value: 'exhaust', raw: 'VMC simple flux' });
+    writeOnPlan(doc, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
+    await drop(m, doc);
     await click('answer-doubts');
     await click('bulk-open');
     await click('confirm-all');
     expect(has('doubts-recap')).toBe(true);
     const accepted = Object.keys(selectProject(m.store.getState()).answers.resolvedDoubts ?? {});
     expect(accepted.length).toBeGreaterThan(1);
+    expect(accepted).toEqual(expect.arrayContaining(['ventilation', 'heating']));
     const openBefore = selectOpenDoubts(m.store.getState()).length;
     m.store.getState().flushAutosave();
     const saved = m.storage.dump();

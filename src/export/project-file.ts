@@ -588,6 +588,8 @@ const readAnswers: Reader<ProjectAnswers> = (value, path) => {
   extra('resolvedDoubts', recordOf(RESOLUTION));
   // Questions tranchées par la lecture : gardées, pour ne pas les reposer à la reprise sans la planche.
   extra('readSettled', listOf(asString));
+  // Hypothèses de construction neuve tranchées depuis leur carte : elles restent modifiables à la reprise.
+  extra('settledAssumptions', listOf(asString));
   return answers;
 };
 

@@ -564,6 +564,13 @@ export interface ProjectAnswers {
    * « je ne sais pas » (la proposition est gardée, étiquetée hypothèse). Une question tranchée n'est plus posée.
    */
   resolvedDoubts?: Record<string, 'user' | 'unknown'>;
+  /**
+   * Hypothèses de construction neuve (« windows », « heating », « ventilation ») que l'utilisateur a tranchées DEPUIS
+   * LEUR CARTE d'hypothèse (confirmées ou modifiées) : elles gardent leur carte, marquée confirmée, pour rester
+   * modifiables. Une question posée parce que la planche contredisait l'hypothèse n'y figure jamais : sa réponse est
+   * une réponse ordinaire. Absent = aucune.
+   */
+  settledAssumptions?: string[];
 }
 
 

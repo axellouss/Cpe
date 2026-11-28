@@ -63,8 +63,18 @@ matériau sans valeur d'usage (brique, laine minérale, bois…) reste sans λ :
 Les menuiseries (Ug, Uf, Ψg, g, cadre) sont proposées de la même façon. LuxEeB-Tool fait foi : ces U servent à
 contrôler la saisie et à voir l'effet d'une hypothèse.
 
+**En construction neuve, il suppose au lieu de demander.** Pour un bâtiment neuf, il part toujours d'un **triple
+vitrage**, d'une **pompe à chaleur air/eau** qui fait aussi l'eau chaude avec un **ballon dans le volume chauffé**, et
+d'une **ventilation double flux** dont l'appareil est choisi d'après la taille du logement — **sauf si la planche dit
+autre chose** (« double vitrage », « chaudière gaz », « VMC simple flux », « chauffe-eau électrique », ballon dessiné
+dans le garage…). Ces valeurs entrent dans le projet sans question ; elles restent des **hypothèses** visibles
+(« hypothèse · construction neuve »), modifiables à tout moment, et listées dans le dossier. Voir
+[plus bas](#hypothèses-de-construction-neuve).
+
 **Il ne pose que les questions où il a un doute** (voir plus bas la règle), et présente le dossier dans l'ordre des
-feuilles de LuxEeB-Tool 6.25.
+feuilles de LuxEeB-Tool 6.25. Sur une planche neuve sans contradiction, il reste en général : les surfaces sans
+étiquette (escalier), les matériaux (λ), les ponts thermiques et, si plan et façade ne disent pas la même hauteur de
+baie, la convention des hauteurs de baies.
 
 **Le parcours guidé reste le repli.** Pour un DWG, un DXF, une maquette IFC, une image, un PDF scanné, plusieurs
 fichiers déposés ensemble, ou une planche que la lecture automatique ne comprend pas assez, le logiciel propose le
@@ -81,7 +91,9 @@ relevé guidé sur le plan, étape par étape, et dit pourquoi.
   [plus bas](#pour-aller-jusquau-remplissage-direct-de-luxeeb-tool)).
 - **Ce qu'un plan ne porte pas reste une hypothèse à confirmer** : conductivités des matériaux, vitrages et cadres,
   ventilation (appareil, débit, rendement), détail des installations de chauffage et d'eau chaude, ponts thermiques.
-  Le logiciel propose une valeur courante, l'étiquette comme telle, et la liste dans « Hypothèses à confirmer ».
+  Le logiciel propose une valeur courante, l'étiquette comme telle, et la liste dans « Hypothèses à confirmer ». Les
+  valeurs de l'appareil de ventilation proposé en construction neuve sont celles de son certificat, pas celles de
+  l'appareil que l'on posera : à remplacer.
 - **Il ne lit pas les fichiers natifs** Archicad (`.pln`), Revit (`.rvt`) ou SketchUp (`.skp`) : il explique comment
   les exporter.
 
@@ -95,15 +107,21 @@ relevé guidé sur le plan, étape par étape, et dit pourquoi.
 2. **« Voici ce que j'ai lu »** — les données lues, rangées en six groupes (projet, surfaces chauffées An, enveloppe,
    parois et couches, fenêtres et portes, installations), chacune avec son niveau de confiance. La miniature de la
    planche reste visible pendant qu'on fait défiler la liste : les vues reconnues y sont encadrées et « Voir sur la
-   planche » entoure l'endroit d'où vient une donnée.
+   planche » entoure l'endroit d'où vient une donnée. En construction neuve, menuiseries, chauffage, eau chaude et
+   ventilation y sont des lignes « hypothèse · construction neuve » avec leur valeur en clair (« Double flux — Zehnder
+   ComfoAir Q350, 104 m³/h »), la règle est dite une fois, et « Modifier » ouvre la carte de l'hypothèse par-dessus
+   l'écran : ce qu'on enregistre devient « vous » (un pas d'annulation), et reste modifiable ensuite.
 3. **Les questions de doute** — une carte par question, de la plus importante à la moins importante. Chaque carte
    donne la réponse proposée, la raison de la question (« je ne l'ai lu qu'à un seul endroit », « deux endroits de la
    planche ne disent pas la même chose », « le plan ne porte pas ces valeurs »…), l'extrait de la planche concerné et
    le temps estimé. On peut confirmer, choisir une autre réponse, répondre « Je ne sais pas » (la proposition est
    gardée et marquée hypothèse dans le dossier) ou **corriger sur le plan**. Les questions sur des valeurs d'usage
-   (matériaux, menuiseries, ventilation, chauffage, ponts thermiques) se confirment toutes d'un seul geste.
+   (matériaux, menuiseries, ventilation, chauffage, ponts thermiques) se confirment toutes d'un seul geste. Une
+   question posée parce que la planche contredit une hypothèse de construction neuve commence par le dire (« La
+   planche écrit « VMC simple flux » … Je ne suppose donc pas une ventilation double flux. »).
 4. **Le dossier** — un seul parcours : d'abord les chiffres clés, les questions encore ouvertes et les hypothèses à
-   confirmer ; puis les feuilles de LuxEeB-Tool dans l'ordre de l'outil, chacune repliable, avec ses lignes à copier
+   confirmer (dont le groupe « Hypothèses de construction neuve », un « Modifier » par hypothèse) ; puis les feuilles
+   de LuxEeB-Tool dans l'ordre de l'outil, chacune repliable, avec ses lignes à copier
    et à cocher « saisie » ; enfin « Ce qui reste à faire dans LuxEeB-Tool » (coller et relire, choisir les appareils
    réels, lancer le calcul, contrôler la plausibilité, signer). Les tableaux se copient aussi en bloc ; un relevé CSV,
    un dossier imprimable et le projet (`.json`) s'enregistrent.
@@ -119,6 +137,7 @@ questions sont recalculées avec la correction.
 | lu et recoupé | lu sur la planche et confirmé par une deuxième source indépendante (confiance ≥ 0,85) |
 | lu | lu sur la planche, à un seul endroit, ou calculé à partir de valeurs lues |
 | hypothèse | rien sur la planche : valeur courante proposée par l'outil, à confirmer |
+| hypothèse · construction neuve | supposée pour un bâtiment neuf (triple vitrage, pompe à chaleur air/eau, ballon dans le volume chauffé, ventilation double flux), sans question ; une mention concordante de la planche est citée dans la source, mais la valeur reste une hypothèse |
 | manquant | ni lu ni proposé : à saisir |
 | vous | saisi ou confirmé par vous |
 
@@ -134,9 +153,57 @@ pèse moins (hauteurs, pièces ambiguës), 0,35 pour le reste (nord, année). Ce
 (λ, menuiseries, ventilation, chauffage, ponts thermiques) fait une seule question par feuille de LuxEeB-Tool, dont
 les détails sont des lignes.
 
+En construction neuve, menuiseries, chauffage et ventilation ne font pas de question : ce sont des hypothèses (voir
+ci-dessous), sauf si la planche les contredit. Tant que « neuf ou existant » est douteux, cette question passe
+d'abord, et rien n'est supposé avant la réponse.
+
 Si la lecture ne suffit pas — aucun plan d'étage avec un contour chauffé, échelle non recoupée, toiture ou plancher
 bas non lus, plus de huit questions sur le plan lui-même — le logiciel le dit en une phrase et passe au parcours
 guidé.
+
+### Hypothèses de construction neuve
+
+**La règle.** Pour un bâtiment neuf (lu sur le cartouche, ou dit par vous), le logiciel suppose sans demander :
+
+- **menuiseries** : triple vitrage, avec les valeurs d'usage des fenêtres et des portes ;
+- **chauffage et eau chaude** : pompe à chaleur air/eau, qui fait aussi l'eau chaude, ballon dans le volume chauffé,
+  plancher chauffant 35/28 ;
+- **ventilation** : double flux, 24 h/j, étanchéité « classe A+ ou A avec ventilation » (n50 = 0,6, sans mesure), et
+  un appareil par défaut (ci-dessous).
+
+**« Sauf si la planche dit autre chose. »** Est reconnu comme contradiction, en français et en allemand : un double
+vitrage écrit, un Uw écrit ou un Ug différent de la valeur d'usage ; des sondes géothermiques, un autre générateur lu
+(gaz, fioul, granulés, réseau de chaleur), une chaudière ou un poêle sans pompe à chaleur écrite ; un chauffe-eau
+électrique ou thermodynamique, des capteurs solaires thermiques, un ballon dessiné dans un local non chauffé ou hors
+du contour chauffé ; une ventilation simple flux ou naturelle, un appareil nommé hors de la gamme ou trop petit. La
+question est alors posée, avec ce que dit la planche comme proposition. Une mention qui va dans le même sens (« PAC »,
+« triple vitrage », « VMC double flux », ballon dessiné dans le local technique) est citée dans la source, mais la
+valeur reste une hypothèse.
+
+**La ventilation par défaut.** Débit de dimensionnement = 0,35 renouvellement d'air par heure (minimum que retient
+LuxEeB-Tool pour le bâtiment de référence) × volume d'air (An × 2,5 m), arrondi : 96 m³/h pour An = 110 m². L'appareil
+proposé est le plus petit de la gamme Zehnder ComfoAir qui couvre ce débit : Q350 (70 à 270 m³/h, récupération 90 %,
+0,24 W/(m³/h)), Q450 (jusqu'à 345 m³/h, 88 %, 0,21), Q600 (jusqu'à 460 m³/h, 87 %, 0,24). Ces valeurs sont celles de la
+base des composants certifiés du Passive House Institute (consultée le 28.11.2026), plus prudentes que les fiches des
+fabricants. Au-delà de 460 m³/h, aucun appareil n'est proposé : la question est posée. Tant que la ventilation est
+une hypothèse, débit et appareil suivent An (escalier compté, contour corrigé sur le plan). Sur la carte de
+ventilation, on choisit un autre appareil de la gamme ou « Autre appareil » (nom, rendement et puissance à saisir).
+
+**Pourquoi ce sont des hypothèses.** Aucune planche ne porte l'appareil réellement posé, son rendement ni sa
+puissance, ni le débit réglé à la mise en service. Un appareil certifié récent est souvent plus favorable que celui
+qui sera posé : remplacez ces valeurs par celles de l'appareil posé avant de signer. Le dossier les liste à part,
+sous « Hypothèses de construction neuve », chacune une fois, comptées dans le seul total d'hypothèses.
+
+**Après votre réponse.** Une hypothèse que vous confirmez ou modifiez depuis son « Modifier » devient « vous » et reste
+modifiable, aussi après un rechargement ou la réouverture du fichier de projet. Une question posée parce que la
+planche contredisait l'hypothèse n'est jamais rangée parmi les hypothèses, même une fois répondue : c'est ce que dit
+la planche, pas une supposition. « Je ne sais pas » ne vaut jamais confirmation.
+
+**Ce qui reste demandé sur une planche neuve sans contradiction** : surfaces sans étiquette (s'il y en a), matériaux,
+ponts thermiques, convention des hauteurs de baies (si plan et façade diffèrent), et les énergies renouvelables quand
+la planche n'a pas de plan de toiture.
+
+**Bâtiment existant** : rien de tout cela ; menuiseries, chauffage et ventilation restent des questions, comme avant.
 
 ### Parcours guidé (repli)
 
@@ -241,9 +308,11 @@ Elles suivent le règlement grand-ducal du 9 juin 2021 et le manuel de LuxEeB-To
   la cote du plan + 5 cm pour les fenêtres. Avec les λ d'usage, les U pré-calculés retombent à 1 % près pour la
   toiture et la dalle sur sol, à 6 % pour le mur extérieur (« béton » lu là où l'expert a pris des blocs) ; celui du
   plancher au-dessus du garage s'écarte de 26 % (couche mixte, signalée par la question des matériaux) et le mur vers
-  le garage, sans composition sur la planche, reste sans U. Sur cette planche, il reste 7
-  questions : 2 sur le plan (escalier sans étiquette, convention des hauteurs de baies) et 5 sur des valeurs
-  d'usage.
+  le garage, sans composition sur la planche, reste sans U. Sur cette planche (construction neuve), il reste 4
+  questions : 2 sur le plan (escalier sans étiquette, convention des hauteurs de baies) et 2 sur des valeurs d'usage
+  (matériaux, ponts thermiques) ; menuiseries, chauffage et ventilation sont des hypothèses de construction neuve.
+  La ventilation proposée (96 m³/h, puis 105 m³/h une fois l'escalier compté) est environ 7 % sous le débit saisi
+  par l'expert, avec un appareil d'une autre marque, aux rendement et puissance moins favorables que ceux proposés.
 - **Ce qui se lit mal ou pas** : la hauteur d'une porte vers un local non chauffé sans cote ni façade (2,10 m par
   défaut, marqué tel) ; une porte d'entrée dans un grand trou de maçonnerie (largeur prise entre les tableaux,
   confiance basse) ; un local séparé par l'isolant mais sans nom de local non chauffé (« Atelier ») reste compté
@@ -267,6 +336,10 @@ Elles suivent le règlement grand-ducal du 9 juin 2021 et le manuel de LuxEeB-To
   sans alerte.
 - **Toitures complexes** : lucarnes, toits mansardés et toitures à plusieurs faîtages se saisissent en lignes
   manuelles. La règle du 1,00 m sous rampant n'est pas calculée géométriquement à partir d'un PDF ou d'un DXF.
+- **Hypothèses de construction neuve** : les contradictions se reconnaissent à un vocabulaire (français, allemand) et
+  à une liste de fabricants de ventilation ; une mention écrite autrement n'est pas vue, et l'hypothèse reste posée.
+  La gamme de ventilation par défaut ne compte que trois appareils d'un seul fabricant. Les sources enregistrées dans
+  le projet restent dans la langue où les hypothèses ont été posées.
 - **Textes allemands** : rédigés avec soin, pas encore relus par un expert germanophone.
 - **Étiquette d'une ligne de tableau** : elle donne la provenance la plus faible de ses valeurs.
 - Vérifié dans Chromium (bureau et écran de téléphone). Safari, Firefox et de vrais écrans tactiles restent à

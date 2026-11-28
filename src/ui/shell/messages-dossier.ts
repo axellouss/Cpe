@@ -23,6 +23,7 @@ export const DOSSIER_MESSAGES: Dictionary = {
     // ── À vérifier ──
     'ui.dossier.check.values': 'Valeurs à confirmer',
     'ui.dossier.check.more': 'et {count} autres valeurs de la même source',
+    'ui.dossier.check.moreValues': 'et {count} autres valeurs',
     // ── Feuilles ──
     'ui.dossier.sheet.rowsOne': '1 ligne',
     'ui.dossier.sheet.rowsMany': '{count} lignes',
@@ -52,6 +53,7 @@ export const DOSSIER_MESSAGES: Dictionary = {
     'ui.dossier.trust.partMany.title': 'Auf dem Planblatt gemessen oder gelesen; {count} Werte der Zeile sind übliche Werte, zu bestätigen.',
     'ui.dossier.check.values': 'Zu bestätigende Werte',
     'ui.dossier.check.more': 'und {count} weitere Werte derselben Quelle',
+    'ui.dossier.check.moreValues': 'und {count} weitere Werte',
     'ui.dossier.sheet.rowsOne': '1 Zeile',
     'ui.dossier.sheet.rowsMany': '{count} Zeilen',
     'ui.dossier.sheet.nothing': 'nichts einzugeben',

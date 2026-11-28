@@ -55,8 +55,8 @@ function AssumptionCard({ card }: { card: NonNullable<ReturnType<typeof selectAs
     >
       <article className="dcard dcard--assumed" data-testid="assumption-card" data-doubt={card.id}>
         <p className="dcard__assumed-lead" data-testid="assumption-lead">
-          <TrustBadge trust="assumption" assumed />
-          <span>{tr('shell.assume.lead')}</span>
+          <TrustBadge trust={card.confirmed ? 'user' : 'assumption'} assumed />
+          <span>{tr(card.confirmed ? 'shell.assume.leadConfirmed' : 'shell.assume.lead')}</span>
         </p>
         <h3 className="dcard__question dcard__question--small">{card.question}</h3>
         {hasOwnBody(card) ? <CardBody doubt={card} onPending={onPending} /> : <GenericBody doubt={card} onPending={onPending} initial={null} />}

@@ -194,6 +194,12 @@ export interface Doubt {
    * air/eau et ballon dans le volume chauffé, ventilation double flux par défaut) : la carte sert à la modifier.
    */
   assumed?: boolean;
+  /**
+   * Vrai pour la carte d'une hypothèse de construction neuve déjà tranchée par l'utilisateur (confirmée ou
+   * modifiée) : rendue seulement sur demande (`collectAssumptionCards(…, { confirmed: true })`), pour qu'elle reste
+   * modifiable ; ce n'est plus une hypothèse (ni question ni valeur supposée), elle ne compte nulle part.
+   */
+  confirmed?: boolean;
   /** Raison lue sur la planche qui contredit une hypothèse de construction neuve (la question est alors posée). */
   contradiction?: string | null;
   /** Endroit de la planche qui appuie la question (page à partir de 1, boîte en uf), quand il est connu. */
@@ -303,8 +309,16 @@ export function collectDoubts(reading: SheetReading | undefined, project: Projec
  * ventilation) : la même carte que la question qu'elles remplacent, avec `assumed: true`. Vide pour un bâtiment
  * existant, tant que la question « neuf ou existant » est ouverte, ou quand tout a été confirmé.
  */
-export function collectNewBuildCards(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang): Doubt[] {
-  return gather(reading, project, sheets, lang, 'assumed');
+export function collectNewBuildCards(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang, options: NewBuildCardOptions = {}): Doubt[] {
+  return gather(reading, project, sheets, lang, options.confirmed ? 'assumed+confirmed' : 'assumed');
+}
+
+export interface NewBuildCardOptions {
+  /**
+   * Vrai : rend aussi, marquées `confirmed`, les cartes des hypothèses que l'utilisateur a déjà tranchées
+   * (confirmées ou modifiées), pour qu'elles restent modifiables, y compris après un rechargement.
+   */
+  confirmed?: boolean;
 }
 
 /**
@@ -324,7 +338,8 @@ export function newBuildSettled(reading: SheetReading | undefined, project: Proj
 
 const isNewBuildId = (id: DoubtId): id is NewBuildId => (NEW_BUILD_IDS as readonly string[]).includes(id);
 
-function gather(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang, mode: 'ask' | 'assumed'): Doubt[] {
+function gather(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang, how: 'ask' | 'assumed' | 'assumed+confirmed'): Doubt[] {
+  const mode = how === 'ask' ? 'ask' : 'assumed';
   const derived = deriveSheets(project, lang);
   // PROPOSÉ ≠ CONFIRMÉ : une réponse que l'outil a seulement proposée (lue ou supposée) ne tranche aucune question.
   const ctx = context(reading, { ...project, answers: confirmedAnswers(project.answers) }, sheets, derived);
@@ -338,8 +353,20 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
   let occasionAsked = false;
   const out: Doubt[] = [];
   for (const spec of DOUBT_CATALOG) {
-    // Question déjà tranchée par l'utilisateur (réponse ou « je ne sais pas ») : jamais reposée.
-    if (Object.prototype.hasOwnProperty.call(resolved, spec.id)) continue;
+    // Question déjà tranchée par l'utilisateur (réponse ou « je ne sais pas ») : jamais reposée. Une hypothèse de
+    // construction neuve tranchée garde sa carte (marquée confirmée) quand on la demande.
+    const settled = Object.prototype.hasOwnProperty.call(resolved, spec.id);
+    // Seulement une HYPOTHÈSE tranchée depuis sa carte (réponse donnée, pas « je ne sais pas ») : une question posée
+    // parce que la planche contredisait l'hypothèse porte une valeur lue, pas supposée ; sa réponse reste ordinaire.
+    const confirmedCard =
+      settled &&
+      how === 'assumed+confirmed' &&
+      isNewBuildId(spec.id) &&
+      resolved[spec.id] === 'user' &&
+      (project.answers.settledAssumptions ?? []).includes(spec.id) &&
+      project.answers.occasion === 'new' &&
+      !occasionAsked;
+    if (settled && !confirmedCard) continue;
     // … ni, sans la planche pour refaire les recoupements, celle que la lecture avait tranchée (non posée alors).
     // Une hypothèse de construction neuve reste une carte, planche ou non.
     if (blind && (project.answers.readSettled ?? []).includes(spec.id) && !(mode === 'assumed' && isNewBuildId(spec.id))) continue;
@@ -347,7 +374,9 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
     if (isNewBuildId(spec.id) && project.answers.occasion === 'new') {
       if (occasionAsked) continue;
       const finding = findingsOf()[spec.id];
-      nb = { finding, card: newBuildApplied(project.answers, spec.id) && !finding.contradiction, answers: project.answers, an: derived.totals.an };
+      nb = confirmedCard
+        ? { finding, card: true, confirmed: true, answers: project.answers, an: derived.totals.an }
+        : { finding, card: newBuildApplied(project.answers, spec.id) && !finding.contradiction, answers: project.answers, an: derived.totals.an };
     }
     const card = nb?.card ?? false;
     if (card && mode === 'ask') continue;
@@ -379,8 +408,10 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
       effectShare: d.effect?.share ?? null,
       confidence: Math.round(e.confidence * 100) / 100,
       signals: d.signals,
-      ...(card ? { assumed: true } : {}),
-      ...(nb?.finding.contradiction ? { contradiction: nb.finding.contradiction } : {}),
+      // Une carte confirmée n'est plus une hypothèse (« appliquée sans question ») : `confirmed`, jamais `assumed`.
+      ...(card && !nb?.confirmed ? { assumed: true } : {}),
+      ...(nb?.confirmed ? { confirmed: true } : {}),
+      ...(nb?.finding.contradiction && !nb.confirmed ? { contradiction: nb.finding.contradiction } : {}),
       ...placeOf(spec.id, ctx, d.place ?? null),
     });
   }
@@ -588,6 +619,8 @@ interface NewBuildCtx {
   finding: NewBuildFinding;
   /** Vrai : hypothèse appliquée sans question, la carte sert à la modifier. */
   card: boolean;
+  /** Vrai : hypothèse déjà tranchée par l'utilisateur ; la carte la rend modifiable, avec ses valeurs actuelles. */
+  confirmed?: boolean;
   /** Réponses telles qu'elles sont dans le projet (propositions comprises). */
   answers: ProjectAnswers;
   /** Surface de référence An (m²). */
@@ -906,7 +939,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const typeOk = (w: (typeof types)[number]): boolean => w.uw?.from === 'user' || [w.ug, w.uf, w.psiG].every((x) => x?.from === 'user');
     const used = new Set(ctx.derived.envelope.map((r) => r.windowTypeId).filter((x): x is string => x !== null));
     const relevant = types.filter((w) => used.size === 0 || used.has(w.id));
-    if (relevant.length > 0 && relevant.every(typeOk) && doors.every((d) => d.u?.from === 'user')) return ANSWERED;
+    if (!ctx.nb?.confirmed && relevant.length > 0 && relevant.every(typeOk) && doors.every((d) => d.u?.from === 'user')) return ANSWERED;
     const env = ctx.derived.totals.envelopeArea;
     const win = ctx.derived.totals.windowArea;
     const share = env > 0 && win > 0 ? win / env : null;
@@ -925,6 +958,9 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     };
     // Construction neuve : triple vitrage supposé (carte), ou la planche écrit autre chose (question, sans valeur
     // proposée : celles de la planche ou du fabricant sont à saisir).
+    if (nb?.confirmed) {
+      return { ...base, questionKey: 'doubt.windows.questionConfirmed', proposal: 'triple-new', details: [t(lang, 'doubt.newbuild.byUser')] };
+    }
     if (nb?.card) {
       return {
         ...base,
@@ -955,7 +991,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
   ventilation: (ctx, lang) => {
     const a = ctx.project.answers;
     const deviceOk = a.ventilation !== null && (a.ventilation !== 'balanced-hr' || (a.ventilationFlow != null && a.heatRecovery != null && a.fanPower != null));
-    if (deviceOk && a.airtightness != null && (a.airtightness !== 'measured' || a.n50 !== null)) return ANSWERED;
+    if (!ctx.nb?.confirmed && deviceOk && a.airtightness != null && (a.airtightness !== 'measured' || a.n50 !== null)) return ANSWERED;
     const r = ctx.reading;
     const signals = fromRead(r?.systems?.ventilation, 'plan-text', 'systems.ventilation');
     const vmc = (r?.equipment ?? []).some((e) => e.kind === 'ventilation-unit');
@@ -973,6 +1009,25 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     if (!nb) return draft;
     const raw = nb.answers;
     const flow = raw.ventilationFlow ?? designAirFlow(nb.an);
+    if (nb.confirmed) {
+      const kind = raw.ventilation ?? 'balanced-hr';
+      const unit = ventilationUnitByName(raw.ventilationUnit);
+      const lines =
+        kind === 'balanced-hr'
+          ? [
+              t(lang, 'doubt.ventilation.detail.assumedUnit', {
+                unit: raw.ventilationUnit ?? '?',
+                flow: raw.ventilationFlow != null ? formatNumber(raw.ventilationFlow, 0) : '?',
+                an: formatNumber(nb.an, 1),
+                hours: VENTILATION_HOURS_PER_DAY,
+                recovery: raw.heatRecovery != null ? formatNumber(raw.heatRecovery * 100, 0) : '?',
+                power: raw.fanPower != null ? formatNumber(raw.fanPower, 2) : '?',
+              }),
+              ...(unit ? [t(lang, 'doubt.ventilation.detail.unitSource', { source: unitSourceText(unit, lang) })] : []),
+            ]
+          : [];
+      return { ...draft, questionKey: 'doubt.ventilation.questionConfirmed', proposal: kind, details: [t(lang, 'doubt.newbuild.byUser'), ...lines] };
+    }
     if (nb.card) {
       const unit = ventilationUnitByName(raw.ventilationUnit);
       const name = raw.ventilationUnit ?? '';
@@ -1005,7 +1060,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
 
   heating: (ctx, lang) => {
     const a = ctx.project.answers;
-    if (a.heatGenerator && a.heatEmission && a.hotWater && a.hotWaterStorageInside != null && a.emissionTemps) return ANSWERED;
+    if (!ctx.nb?.confirmed && a.heatGenerator && a.heatEmission && a.hotWater && a.hotWaterStorageInside != null && a.emissionTemps) return ANSWERED;
     const r = ctx.reading;
     const signals = fromRead(r?.systems?.heatGenerator, 'plan-text', 'systems.heatGenerator');
     if ((r?.equipment ?? []).some((e) => e.kind === 'heat-pump' && e.outside === true)) signals.push(sig('plan-geometry', 'weak', 'heat-pump-air', 'equipment.outdoor-unit'));
@@ -1013,6 +1068,16 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const tank = (r?.equipment ?? []).some((x) => x.kind === 'hot-water-tank');
     const details = [t(lang, 'doubt.heating.detail.emission'), t(lang, tank ? 'doubt.heating.detail.tankRead' : 'doubt.heating.detail.tank')];
     const nb = ctx.nb;
+    if (nb?.confirmed) {
+      return {
+        signals: [sig('tool-hypothesis', 'hypothesis', a.heatGenerator ?? 'heat-pump-air', 'heating.new-build')],
+        applicable: true,
+        answered: false,
+        questionKey: 'doubt.heating.questionConfirmed',
+        proposal: a.heatGenerator ?? 'heat-pump-air',
+        details: [t(lang, 'doubt.newbuild.byUser')],
+      };
+    }
     if (nb?.card) {
       return {
         signals: signals.length > 0 ? signals : [sig('tool-hypothesis', 'hypothesis', 'heat-pump-air', 'heating.new-build')],

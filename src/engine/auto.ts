@@ -73,7 +73,7 @@ import { basementSheetIds, createStorey, modelFromDocument, orderSheetsBottomUp,
 import { proposeHeatedOutline } from './heatedOutline';
 import { partyEvidence, readsDetached } from './party';
 
-export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN } from './doubtAnswer';
+export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext } from './doubtAnswer';
 
 export interface AutoBuild {
   project: Project;
@@ -203,6 +203,10 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
   const resolved = keptResolutions(base, model.storeys);
   if (resolved) answers.resolvedDoubts = resolved;
   else delete answers.resolvedDoubts;
+  // Hypothèses tranchées depuis leur carte : seulement celles dont la réponse est gardée.
+  const settledCards = (answers.settledAssumptions ?? []).filter((id) => resolved?.[id] === 'user');
+  if (settledCards.length > 0) answers.settledAssumptions = settledCards;
+  else delete answers.settledAssumptions;
   let project: Project = { version: 2, model: withTypes, answers };
   // Construction neuve tranchée (lue avec assez de confiance, ou confirmée) : triple vitrage, pompe à chaleur air/eau
   // avec ballon dans le volume chauffé, ventilation double flux dimensionnée d'après An — sauf ce que la planche

@@ -24,7 +24,8 @@ du point de vue de l'utilisateur.
   | 0 | hypothèse de l'outil (rien sur la planche) : toujours montrée comme telle |
 
 - **Aucune valeur réglementaire inventée.** Les λ, Ug, Uf, Ψg proposés sont des valeurs d'usage relevées dans un
-  CPE réel, toujours marquées hypothèses ; un matériau sans valeur d'usage reste vide.
+  CPE réel, toujours marquées hypothèses ; un matériau sans valeur d'usage reste vide. Les valeurs de l'appareil de
+  ventilation proposé par défaut viennent du certificat publié de cet appareil (voir l'étape 9 bis).
 - **Analyse pure.** Seuls `extract.ts`, `render.ts` et `init-*.ts` touchent pdf.js ou le DOM. Tout le reste reçoit
   la page brute ([`src/readers/pdf/raw.ts`](../src/readers/pdf/raw.ts)) et se teste sans navigateur.
 
@@ -138,12 +139,106 @@ bibliothèque du bureau, hypothèse). Confiance = 1 − Π(1 − w), un signal p
 posée sous 0,85, 0,65 ou 0,35 selon l'impact de la donnée. Le catalogue (`DOUBT_CATALOG`) compte 21 questions ;
 celles qui portent sur ce qu'aucun plan ne donne (matériaux, menuiseries, ventilation, chauffage, ponts thermiques,
 solaire) ne comptent pas dans le plafond du parcours. « Je ne sais pas » garde la proposition, étiquetée hypothèse.
+En construction neuve, menuiseries, chauffage et ventilation ne sont plus des questions mais des hypothèses (étape
+suivante), sauf contradiction écrite sur la planche.
+
+### 9 bis. Hypothèses de construction neuve — `src/engine/newbuild.ts`, `assumptions.ts`, `ventilation.ts`
+
+Règle demandée par l'utilisateur : **pour une construction neuve, on part toujours d'un triple vitrage, d'une pompe à
+chaleur air/eau qui fait aussi l'eau chaude avec un ballon dans le volume chauffé, et d'une ventilation double flux,
+sauf si la planche dit autre chose.**
+
+**Quand elle s'applique.** Seulement quand le bâtiment est NEUF : occasion lue avec assez de confiance pour que la
+question « neuf ou existant » ne soit pas posée (`newBuildSettled`), ou tranchée « neuf » par l'utilisateur. Tant que
+cette question est ouverte, rien n'est supposé : ni question ni carte sur ces trois sujets. Une réponse « neuf »
+applique les hypothèses avec l'analyse de la planche (l'interface passe la lecture à `applyDoubtAnswer`) ; une
+réponse « existant » les retire. Bâtiment existant : les trois questions restent posées comme avant, sans gamme
+d'appareils ni bornes de saisie nouvelles.
+
+**Ce qui est posé** (`applyNewBuildAssumptions`), toujours comme réponse PROPOSÉE (confiance 0, marque
+`proposed[clé].assumption = 'new-build'`), jamais comme réponse de l'utilisateur :
+
+| Hypothèse | Réponses | D'où viennent les valeurs |
+| --- | --- | --- |
+| menuiseries | triple vitrage ; Ug, Uf, Ψg, g, cadre et U des portes | valeurs d'usage de `materials.ts` (CPE réel) |
+| chauffage et eau chaude | pompe à chaleur air/eau ; eau chaude par la pompe à chaleur ; ballon dans le volume chauffé ; plancher chauffant 35/28 | propositions d'usage d'une pompe à chaleur |
+| ventilation | double flux ; débit de dimensionnement ; appareil de la gamme ; rendement et puissance de son certificat ; 24 h/j ; étanchéité « classe A+ ou A avec ventilation » (n50 = 0,6, sans mesure) | `ventilation.ts` |
+
+Une réponse déjà confirmée par l'utilisateur, ou une question déjà tranchée, n'est jamais touchée.
+
+**« Sauf si la planche dit autre chose ».** `systemMentions` (`src/semantics/equipment.ts`) relève, sur des lignes
+courtes (au plus 120 caractères) hors cartouche, photo et couches de paroi, en français et en allemand ; puis
+`analyzeNewBuild` décide :
+
+| Sujet | Contredit l'hypothèse (la question est posée, avec ce que dit la planche) | La confirme (confiance relevée, citée dans la source ; reste une hypothèse) |
+| --- | --- | --- |
+| vitrage | « double vitrage », « Zweifachverglasung », « 2-fach » ; un Uw écrit ; un Ug écrit différent de la valeur d'usage | « triple vitrage », « Dreifachverglasung » ; Ug écrit égal à la valeur d'usage |
+| générateur | sondes géothermiques, « Erdwärmesonde » ; un autre générateur lu (gaz, fioul, granulés, réseau de chaleur) ; une chaudière ou un poêle sans pompe à chaleur écrite | « PAC », « Wärmepumpe » lue comme pompe à chaleur air/eau |
+| eau chaude | chauffe-eau électrique ou thermodynamique, « Elektroboiler », « Durchlauferhitzer » ; capteurs solaires thermiques ; ballon dessiné dans un local non chauffé ou hors du contour chauffé (et aucun ballon dedans) | ballon dessiné dans le contour chauffé |
+| ventilation | « VMC simple flux », « Abluftanlage » ; ventilation naturelle, « Fensterlüftung » ; un appareil nommé (fabricant suivi d'un numéro) hors de la gamme, ou de la gamme mais dont la plage ne couvre pas le débit | « double flux », « KWL », « Wärmerückgewinnung » ; un appareil de la gamme nommé et adapté au débit (il est alors retenu tel quel) |
+
+La phrase de contradiction (`Doubt.contradiction`) est rendue dans la langue demandée ; l'interface la met en tête
+de la carte, suivie de « Je ne suppose donc pas … ». Sans lecture (projet rouvert sans sa planche), seule une
+proposition déjà faite par la lecture et différente de l'hypothèse vaut contradiction.
+
+**Ventilation par défaut** (`ventilation.ts`). Débit de dimensionnement = renouvellement d'air minimal de LuxEeB-Tool
+pour le bâtiment de référence (0,35 par heure) × volume d'air Vn = An × 2,5 m, arrondi au m³/h. Il suit An tant que la
+ventilation est une hypothèse (`followNewBuildAssumptions`, appelé par le moteur après chaque réponse, par le dossier,
+et par l'interface après TOUTE modification du projet, correction du contour ou des pièces dans l'éditeur comprise,
+dans le même pas d'annulation). L'appareil proposé est le plus petit de la gamme dont la plage certifiée couvre le
+débit :
+
+| Appareil | Plage certifiée | Récupération de chaleur | Puissance spécifique |
+| --- | --- | --- | --- |
+| Zehnder ComfoAir Q350 | 70 à 270 m³/h | 90 % | 0,24 W/(m³/h) |
+| Zehnder ComfoAir Q450 | 70 à 345 m³/h | 88 % | 0,21 W/(m³/h) |
+| Zehnder ComfoAir Q600 | 70 à 460 m³/h | 87 % | 0,24 W/(m³/h) |
+
+Valeurs : base des composants certifiés du Passive House Institute (versions à échangeur de chaleur), consultée le
+28.11.2026 ; la puissance y est en Wh/m³, la même grandeur que les W/(m³/h) de LuxEeB-Tool. Les fiches des fabricants
+(EN 13141-7) donnent des rendements plus élevés : on garde les valeurs certifiées par un tiers, plus prudentes. Au-delà
+de 460 m³/h, aucun appareil n'est proposé et la question de ventilation est posée (plusieurs appareils ou une centrale
+à dimensionner). Sous 70 m³/h (petit logement), le Q350 reste proposé et la carte signale que le débit sort de sa
+plage.
+
+**Pourquoi des hypothèses.** Aucune planche d'autorisation ne porte le rendement ni la puissance de la centrale
+réellement posée, ni le débit réglé à la mise en service. Les valeurs proposées sont plausibles pour un logement neuf
+mais ce ne sont pas celles du projet, et elles peuvent être plus favorables que celles de l'appareil posé (sur la
+planche réelle d'essai, l'expert a saisi un appareil d'une autre marque, avec un débit plus élevé d'environ 7 % et un
+rendement et une puissance moins favorables). Elles restent donc étiquetées hypothèses partout et listées dans le
+dossier, à remplacer par celles de l'appareil posé.
+
+**Convention de l'appareil.** `answers.ventilationUnit` porte le NOM AFFICHÉ de l'appareil (« Zehnder ComfoAir
+Q350 »), ou le nom libre d'un autre appareil tel que l'expert l'a écrit : c'est ce que le dossier montre et ce qu'on
+reporte dans LuxEeB-Tool. `ventilationUnitByName` accepte aussi l'identifiant de la gamme et ignore la casse, pour
+rouvrir un projet écrit autrement. Un appareil libre ne suit plus An.
+
+**Cartes.** `collectAssumptionCards` rend, pour chaque hypothèse appliquée sans question, la même carte que la
+question qu'elle remplace (`assumed: true`) : l'interface l'ouvre par « Modifier » et la réponse passe par
+`applyDoubtAnswer`. Avec `{ confirmed: true }`, une hypothèse déjà tranchée par l'utilisateur garde sa carte, marquée
+`confirmed` (et jamais `assumed`), avec ses valeurs actuelles : elle reste modifiable, aussi après un rechargement ou
+la réouverture du fichier de projet, et ne compte plus parmi les hypothèses. Seule une hypothèse tranchée DEPUIS SA
+CARTE (réponse donnée, pas « je ne sais pas ») garde cette carte : le projet la note dans `answers.settledAssumptions`
+(gardé dans le fichier de projet). Une question posée parce que la planche contredisait l'hypothèse (« VMC simple
+flux ») porte une valeur lue, pas supposée : une fois répondue, c'est une réponse ordinaire, hors du groupe des
+hypothèses de construction neuve, modifiable comme toute autre réponse.
+
+**Questions qui restent sur une planche neuve sans contradiction.** Surfaces sans étiquette (s'il y en a), matériaux,
+ponts thermiques, convention des hauteurs de baies (si plan et façade diffèrent) ; et les énergies renouvelables
+quand la planche n'a pas de plan de toiture (rien ne dit alors s'il y a des panneaux) : un doute réel, pas une
+hypothèse de construction neuve.
 
 ### 10. Dossier — `src/export/dossier.ts`
 
 Une section par feuille de LuxEeB-Tool 6.25 (`SHEETS_625` dans `src/core/cpe.ts`), colonnes aux intitulés de l'outil,
 chaque valeur avec sa provenance, sa confiance et sa source ; puis les pré-contrôles du « Plausibilitätscheck », les
-hypothèses à confirmer (réponses proposées sous 0,65 et valeurs d'usage) et les questions déjà tranchées.
+hypothèses à confirmer (réponses proposées sous 0,65 et valeurs d'usage) et les questions déjà tranchées. Les
+hypothèses de construction neuve forment un bloc à part (`DossierAssumption.group === 'new-build'`, intitulé
+« Hypothèses de construction neuve »), après les autres, dans le dossier à l'écran, le CSV et le rapport ; chacune n'y
+figure qu'une fois et compte dans le total unique des hypothèses. À l'écran, une entrée par hypothèse avec son
+« Modifier » ; une hypothèse tranchée par l'expert depuis sa carte y reste, « vous », et quand toutes le sont, le bloc
+s'intitule « Construction neuve : valeurs tranchées par vous ». La feuille « Ventilation » donne l'appareil, le
+débit, 24 h/j, le rendement et la puissance, chacun avec sa provenance et la source des valeurs de l'appareil.
 
 ## Essais
 
@@ -151,7 +246,9 @@ hypothèses à confirmer (réponses proposées sous 0,65 et valeurs d'usage) et 
   `tests/readers/pdf/planche-lecture.test.ts` les lit de bout en bout et compare chaque résultat à la vérité :
   pièces à 1 %, emprise et contour chauffé à 2 %, arêtes mitoyennes et vers le non chauffé à 5 %, baies à 3 cm, nord
   à 3°. `tests/engine/auto*.test.ts` vérifient le projet automatique et chaque réponse du catalogue ;
-  `tests/ui/shell/autoflow-planches.test.tsx` fait tout le parcours dans l'interface.
+  `tests/engine/newbuild*.test.ts` les hypothèses de construction neuve et chaque contradiction (mentions ajoutées à
+  la lecture, les PDF synthétiques n'en portant pas) ; `tests/ui/shell/autoflow-planches.test.tsx` et
+  `autoflow-hypotheses.test.tsx` font tout le parcours dans l'interface avec le vrai moteur.
 - **Planche réelle** : une seule, privée, jamais copiée dans le dépôt ; les essais se font hors dépôt. Les écarts
   mesurés sont résumés dans le README, en pourcentages.
 
@@ -168,3 +265,7 @@ hypothèses à confirmer (réponses proposées sous 0,65 et valeurs d'usage) et 
 - La règle « maison isolée » demande au moins trois côtés, chacun avec une baie ou un isolant : un pignon aveugle
   sans isolant extérieur dessiné laisse la question de mitoyenneté.
 - Durée : de 3 à 4 secondes pour une planche A1 chargée, dont environ la moitié pour l'extraction pdf.js.
+- Hypothèses de construction neuve : la détection des contradictions repose sur un vocabulaire (français, allemand)
+  et une liste de fabricants ; une mention écrite autrement (abréviation de bureau, autre langue) n'est pas vue, et
+  l'hypothèse reste posée. Un appareil n'est reconnu que si le fabricant et un numéro sont sur la même ligne. Les
+  sources enregistrées dans le projet restent dans la langue où les hypothèses ont été posées.

@@ -250,6 +250,11 @@ details[open] > .dfold__summary .dfold__hint {
   font-style: italic;
 }
 
+/* Hors d'une liste (sous une hypothèse de construction neuve) : aligné sur ses valeurs, sans retrait négatif. */
+.dnewbuild__items .dcheck__more {
+  margin-left: 0;
+}
+
 /* ───────────── Feuilles ───────────── */
 
 .dsheets {
@@ -819,5 +824,29 @@ details[open] > .dfold__summary .dfold__hint {
 
 .dnewbuild__value {
   color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Valeurs du dossier que porte une hypothèse de construction neuve, groupées par source (la source en petit, une fois). */
+.dnewbuild__items {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+  font-size: 0.875rem;
+}
+
+.dnewbuild__group > ul {
+  margin: 0 0 4px;
+  padding-left: 1.1rem;
+}
+
+.dnewbuild__group li {
+  margin: 1px 0;
+  overflow-wrap: anywhere;
+}
+
+.dnewbuild__source {
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }

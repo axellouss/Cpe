@@ -18,7 +18,8 @@ import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { Dossier, DossierAssumption, DossierSection, DossierSheetKey, DossierValue } from '../../../core/cpe';
 import type { Lang, LuxeebSheets } from '../../../core/types';
-import type { Doubt } from '../../../engine';
+import { NEW_BUILD_FIELDS, NEW_BUILD_IDS } from '../../../engine';
+import type { Doubt, NewBuildId } from '../../../engine';
 import type { GuideItem, GuideSection } from '../../../export';
 import { countAssumptions } from '../../../export/dossier';
 import { overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
@@ -204,11 +205,14 @@ function OpenDoubtList({ open }: { open: readonly Doubt[] }) {
 /** Au-delà, les valeurs d'une même source se résument (« et 14 autres valeurs de la même source »). */
 const SAME_SOURCE_SHOWN = 4;
 
-/** Regroupe les hypothèses par feuille, puis par source, dans l'ordre du dossier. */
+/**
+ * Regroupe les hypothèses par feuille, puis par source, dans l'ordre du dossier. Les hypothèses de construction neuve
+ * (group 'new-build') n'y sont pas : elles ont leur propre bloc (NewBuildAssumptions), chacune n'est listée qu'une fois.
+ */
 function groupAssumptions(dossier: Dossier): { sheet: DossierSection; groups: { source: string; items: DossierAssumption[] }[] }[] {
   const out: { sheet: DossierSection; groups: { source: string; items: DossierAssumption[] }[] }[] = [];
   for (const sheet of dossier.sections) {
-    const mine = dossier.assumptions.filter((a) => a.sheet === sheet.key);
+    const mine = dossier.assumptions.filter((a) => a.sheet === sheet.key && a.group !== 'new-build');
     if (mine.length === 0) continue;
     const groups: { source: string; items: DossierAssumption[] }[] = [];
     for (const a of mine) {
@@ -221,12 +225,34 @@ function groupAssumptions(dossier: Dossier): { sheet: DossierSection; groups: { 
   return out;
 }
 
+/** Lignes regroupées par source, dans leur ordre. */
+function bySource(items: readonly DossierAssumption[]): { source: string; items: DossierAssumption[] }[] {
+  const out: { source: string; items: DossierAssumption[] }[] = [];
+  for (const a of items) {
+    const g = out.find((x) => x.source === a.source);
+    if (g) g.items.push(a);
+    else out.push({ source: a.source, items: [a] });
+  }
+  return out;
+}
+
+/** Hypothèse de construction neuve dont relève une ligne du dossier (clé de engine/export), null si aucune. */
+export function newBuildIdOf(key: string): NewBuildId | null {
+  if (/^(window:|own:door)/.test(key)) return 'windows';
+  const answer = key.startsWith('proposed:') ? key.slice('proposed:'.length) : null;
+  if (!answer) return null;
+  return NEW_BUILD_IDS.find((id) => (NEW_BUILD_FIELDS[id] as readonly string[]).includes(answer)) ?? null;
+}
+
 /**
- * Hypothèses de construction neuve appliquées sans question : une ligne par hypothèse (ce qu'elle suppose, dit comme
- * sur l'écran « lu »), « Modifier » ouvre sa carte. Ce groupe ne compte rien à part : le seul compte d'hypothèses reste
- * celui du dossier (barre du haut, titre du pli).
+ * Hypothèses de construction neuve : le groupe du dossier (DossierAssumption.group === 'new-build', sous l'intitulé
+ * du moteur), une entrée par hypothèse — ce qu'elle suppose, dit comme sur l'écran « lu », les valeurs du dossier
+ * qu'elle porte avec leur source, et UN « Modifier » qui ouvre sa carte. Une hypothèse déjà tranchée par l'expert
+ * (carte `confirmed`) reste là, « vous », modifiable. Ce bloc ne compte rien à part : le seul compte d'hypothèses
+ * reste celui du dossier (barre du haut, titre du pli) ; chaque valeur n'y figure qu'une fois (pas aussi dans les
+ * valeurs à confirmer par feuille).
  */
-function NewBuildAssumptions({ cards }: { cards: readonly Doubt[] }) {
+function NewBuildAssumptions({ cards, items }: { cards: readonly Doubt[]; items: readonly DossierAssumption[] }) {
   const tr = useT();
   const store = useShellStore();
   const project = useShell(selectProject);
@@ -239,29 +265,68 @@ function NewBuildAssumptions({ cards }: { cards: readonly Doubt[] }) {
     () => overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open, lang, assumed: cards }),
     [project, derived, reading, documents, open, lang, cards],
   );
+  const byId = (id: NewBuildId | null): DossierAssumption[] => items.filter((a) => newBuildIdOf(a.key) === id);
+  const ids = NEW_BUILD_IDS.filter((id) => cards.some((c) => c.id === id) || byId(id).length > 0);
+  // Ligne du groupe qu'aucune hypothèse ne porte (ne devrait pas arriver) : montrée quand même, sans « Modifier ».
+  const loose = items.filter((a) => newBuildIdOf(a.key) === null);
+  if (ids.length === 0 && loose.length === 0) return null;
+  // Toutes tranchées par l'expert (aucune valeur supposée ne reste) : le bloc ne se dit plus « hypothèses ».
+  const settled = loose.length === 0 && ids.every((id) => cards.find((c) => c.id === id)?.confirmed === true && byId(id).length === 0);
   return (
-    <div className="dcheck dcheck--newbuild" data-testid="newbuild-assumptions">
-      <h3 className="dfold__sub">{tr('shell.assume.dossier.title')}</h3>
-      <p className="dcheck__source">{tr('shell.assume.dossier.lead')}</p>
+    <div className="dcheck dcheck--newbuild" data-testid="newbuild-assumptions" data-settled={settled ? 'true' : undefined}>
+      <h3 className="dfold__sub">{tr(settled ? 'shell.assume.dossier.titleSettled' : 'export.dossier.assumptions.newBuild')}</h3>
+      <p className="dcheck__source">{tr(settled ? 'shell.assume.dossier.leadSettled' : 'shell.assume.dossier.lead')}</p>
       <ul className="dcheck__list dcheck__list--newbuild">
-        {cards.map((card) => {
-          const rows = fields.filter((f) => f.assumed === card.id);
+        {ids.map((id) => {
+          const card = cards.find((c) => c.id === id) ?? null;
+          const rows = fields.filter((f) => f.assumed === id);
           const value = rows.map((f) => f.value).filter(Boolean).join(' · ');
-          const trust: Trust = rows.some((f) => f.trust === 'assumption') ? 'assumption' : rows.length > 0 ? 'user' : 'assumption';
+          const mine = byId(id);
+          // « et 1 autre valeur » ne vaut pas une ligne de moins : on la montre.
+          const shown = mine.length === SAME_SOURCE_SHOWN + 1 ? mine.length : SAME_SOURCE_SHOWN;
+          // « vous » une fois tranchée par l'expert (aucune valeur du groupe ne reste supposée), sinon hypothèse.
+          const trust: Trust = card?.confirmed && mine.length === 0 ? 'user' : 'assumption';
+          const datum = card?.datum ?? tr(`doubt.${id}.datum`);
           return (
-            <li key={card.id} className="dnewbuild" data-testid="newbuild-assumption" data-assumption={card.id}>
+            <li key={id} className="dnewbuild" data-testid="newbuild-assumption" data-assumption={id}>
               <span className="dnewbuild__what">
-                <strong>{card.datum}</strong>
+                <strong>{datum}</strong>
                 {value ? <span className="dnewbuild__value">{value}</span> : null}
               </span>
               <TrustBadge trust={trust} assumed />
-              <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(card.id)} aria-label={tr('shell.assume.edit.named', { what: card.datum })} data-testid="newbuild-edit">
-                <Icon name="edit" size={15} />
-                {tr('shell.assume.edit')}
-              </button>
+              {card ? (
+                <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(id)} aria-label={tr('shell.assume.edit.named', { what: datum })} data-testid="newbuild-edit">
+                  <Icon name="edit" size={15} />
+                  {tr('shell.assume.edit')}
+                </button>
+              ) : null}
+              {mine.length > 0 ? (
+                <div className="dnewbuild__items">
+                  {/* Valeurs groupées par source : la source se lit une fois, au-dessus de ses valeurs. */}
+                  {bySource(mine.slice(0, shown)).map((g) => (
+                    <div key={g.source} className="dnewbuild__group">
+                      <p className="dnewbuild__source">{g.source}</p>
+                      <ul>
+                        {g.items.map((a) => (
+                          <li key={a.key} data-testid="assumption" data-group="new-build">
+                            {a.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                  {mine.length > shown ? <p className="dcheck__more">{tr('ui.dossier.check.moreValues', { count: mine.length - shown })}</p> : null}
+                </div>
+              ) : null}
             </li>
           );
         })}
+        {loose.map((a) => (
+          <li key={a.key} className="dnewbuild" data-testid="assumption" data-group="new-build">
+            {a.text}
+            <span className="dnewbuild__source">{a.source}</span>
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -276,6 +341,7 @@ export function CheckFold({ findings, findingCount }: { findings: ReactNode; fin
   const dossier = useDossier();
   const assumed = useShell(selectAssumptionCards);
   const assumptions = dossier ? countAssumptions(dossier) : 0;
+  const newBuild = dossier ? dossier.assumptions.filter((a) => a.group === 'new-build') : [];
   if (assumptions === 0 && findingCount === 0 && assumed.length === 0) return null;
   const grouped = dossier ? groupAssumptions(dossier) : [];
   return (
@@ -286,7 +352,7 @@ export function CheckFold({ findings, findingCount }: { findings: ReactNode; fin
       </summary>
       <div className="dfold__body">
         <p className="dfold__lead">{tr('shell.dossier.assumptions.lead')}</p>
-        {assumed.length > 0 ? <NewBuildAssumptions cards={assumed} /> : null}
+        {assumed.length > 0 || newBuild.length > 0 ? <NewBuildAssumptions cards={assumed} items={newBuild} /> : null}
         {grouped.length > 0 ? (
           <>
             <h3 className="dfold__sub">{tr('ui.dossier.check.values')}</h3>

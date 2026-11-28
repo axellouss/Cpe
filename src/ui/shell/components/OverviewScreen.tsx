@@ -49,7 +49,9 @@ export function TrustBadge({ trust, check, assumed }: { trust: Trust; check?: bo
 }
 
 /** Ligne sûre : rien à faire dessus (ni question, ni « à vérifier »). */
-const isSure = (f: OverviewField): boolean => (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'user') && f.doubt === null && !f.note;
+// Une hypothèse de construction neuve, même confirmée, reste en vue avec son « Modifier » (jamais repliée parmi les
+// données sûres : sa ligne ne disparaît pas sous les yeux de l'expert qui vient de l'enregistrer).
+const isSure = (f: OverviewField): boolean => (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'user') && f.doubt === null && !f.note && f.assumed === undefined;
 
 /** Hauteur de la barre collante du haut (variable --topbar-h posée par la barre), 0 si inconnue. */
 function topbarHeight(): number {

@@ -28,7 +28,7 @@ import type {
   TopKind,
   WindowType,
 } from '../core/types';
-import { CONFIDENCE_SINGLE_SOURCE } from '../core/reading';
+import { CONFIDENCE_SINGLE_SOURCE, type SheetReading } from '../core/reading';
 import { t } from '../i18n';
 import { DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
 import { withExpertWindowTypes } from './derive';
@@ -38,7 +38,7 @@ import { heightFromOf, weakest, type OpeningHeights } from './provenance';
 import { doorHypothesis } from './materials';
 import { precalculatedU, precalculatedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
-import { applyNewBuildAssumptions, followNewBuildAssumptions, isNewBuildAssumed, removeNewBuildAssumptions } from './newbuild';
+import { applyNewBuildAssumptions, followNewBuildAssumptions, isNewBuildAssumed, NEW_BUILD_IDS, removeNewBuildAssumptions } from './newbuild';
 
 /** Réponse spéciale « je ne sais pas » : la proposition est gardée, étiquetée hypothèse, et la question n'est plus posée. */
 export const DOUBT_UNKNOWN = 'unknown';
@@ -53,6 +53,18 @@ interface Step {
   project: Project;
   lang: Lang;
   mode: Mode;
+  context: DoubtAnswerContext;
+}
+
+/**
+ * Ce qui a servi à poser les questions, quand l'appelant l'a encore (l'interface le garde dans son magasin) : une
+ * réponse « neuf » à la question « neuf ou existant » applique alors les hypothèses de construction neuve AVEC
+ * l'analyse de la planche (ce qu'elle contredit ou confirme), comme à la lecture. Sans lui, seule une proposition
+ * déjà faite par la lecture vaut contradiction.
+ */
+export interface DoubtAnswerContext {
+  reading?: SheetReading | undefined;
+  sheets?: readonly PlanSheet[];
 }
 
 /**
@@ -60,19 +72,19 @@ interface Step {
  * libre (nombre écrit avec une virgule ou un point) ou DOUBT_UNKNOWN. La question ne doit plus revenir ensuite
  * (collectDoubts la considère comme tranchée), sauf si la lecture change.
  */
-export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, lang: Lang): Project {
+export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, lang: Lang, context: DoubtAnswerContext = {}): Project {
   const raw = (value ?? '').trim();
   if (raw === '') return project;
   const unknown = raw === DOUBT_UNKNOWN;
   // « Je ne sais pas » : on applique la proposition, étiquetée hypothèse.
   const v = unknown ? (doubt.proposal?.value ?? DOUBT_CONFIRM) : raw === DOUBT_CONFIRM && doubt.proposal ? doubt.proposal.value : raw;
-  const step: Step = { project: clone(project), lang, mode: unknown ? 'unknown' : 'user' };
+  const step: Step = { project: clone(project), lang, mode: unknown ? 'unknown' : 'user', context };
   const handler = HANDLERS[doubt.id];
   const ok = handler(step, v, doubt);
   if (!ok && !unknown) return project;
   // Un gestionnaire peut ramener une réponse à « je ne sais pas » (valider sans donner la valeur demandée).
   const how = step.mode;
-  const answers = step.project.answers;
+  const answers = withSettledAssumption(step.project.answers, doubt, how);
   const next = { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: how } } };
   // Ventilation encore supposée : son débit et son appareil suivent An (réponse sur l'escalier, sur un local…).
   return followNewBuildAssumptions(next, lang);
@@ -86,6 +98,25 @@ export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, 
 export function doubtDecision(project: Pick<Project, 'answers'>, id: DoubtId): 'user' | 'unknown' | null {
   const how = project.answers.resolvedDoubts?.[id];
   return how === 'user' || how === 'unknown' ? how : null;
+}
+
+/** Vrai si la réponse vient de la carte d'une hypothèse de construction neuve (supposée, ou déjà confirmée). */
+const fromAssumptionCard = (doubt: Doubt): boolean => doubt.assumed === true || doubt.confirmed === true;
+
+/**
+ * Note dans `settledAssumptions` une hypothèse de construction neuve tranchée par l'utilisateur DEPUIS SA CARTE
+ * (elle garde alors sa carte, marquée confirmée) ; toute autre réponse à la même donnée l'en retire : réponse à la
+ * question posée parce que la planche contredisait l'hypothèse (une valeur lue, pas supposée), ou « je ne sais
+ * pas » (la valeur reste une hypothèse, rien n'est confirmé).
+ */
+function withSettledAssumption(answers: ProjectAnswers, doubt: Doubt, how: Mode): ProjectAnswers {
+  if (!(NEW_BUILD_IDS as readonly string[]).includes(doubt.id)) return answers;
+  const others = (answers.settledAssumptions ?? []).filter((id) => id !== doubt.id);
+  const list = fromAssumptionCard(doubt) && how === 'user' ? [...others, doubt.id] : others;
+  const out = { ...answers };
+  if (list.length > 0) out.settledAssumptions = list;
+  else delete out.settledAssumptions;
+  return out;
 }
 
 function clone(p: Project): Project {
@@ -159,9 +190,10 @@ const HANDLERS: Record<DoubtId, Handler> = {
     const o = OPTION(['new', 'existing'] as const, v);
     if (!o) return false;
     setAnswer(s, 'occasion', o);
-    // Neuf : les hypothèses de construction neuve s'appliquent (sans la planche ici : une proposition de la lecture
-    // qui les contredit est gardée, et la question correspondante reste posée). Existant : elles sont retirées.
-    s.project = o === 'new' ? applyNewBuildAssumptions(s.project, undefined, [], s.lang) : removeNewBuildAssumptions(s.project);
+    // Neuf : les hypothèses de construction neuve s'appliquent, avec l'analyse de la planche quand l'appelant la
+    // passe (ce qu'elle contredit est proposé à la place, et la question correspondante reste posée ; sans elle, une
+    // proposition de la lecture qui les contredit est gardée). Existant : elles sont retirées.
+    s.project = o === 'new' ? applyNewBuildAssumptions(s.project, s.context.reading, s.context.sheets ?? [], s.lang) : removeNewBuildAssumptions(s.project);
     return true;
   },
 
@@ -387,7 +419,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
       else delete a.proposed;
     };
     if (o === 'balanced-hr') {
-      if (doubt.assumed && s.mode === 'user') {
+      if (fromAssumptionCard(doubt) && s.mode === 'user') {
         for (const k of ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness'] as const) {
           const value = a[k];
           if (assumed(k) && value !== null && value !== undefined) setAnswer(s, k, value);
@@ -416,7 +448,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
     for (const k of ['hotWater', 'hotWaterStorageInside', 'heatEmission', 'emissionTemps'] as const) {
       if (!isNewBuildAssumed(a, k)) continue;
       const value = a[k];
-      if (pump && doubt.assumed && s.mode === 'user' && value !== null && value !== undefined) setAnswer(s, k, value);
+      if (pump && fromAssumptionCard(doubt) && s.mode === 'user' && value !== null && value !== undefined) setAnswer(s, k, value);
       else if (!pump && (k === 'heatEmission' || k === 'emissionTemps')) {
         a[k] = null;
         const proposed = { ...(a.proposed ?? {}) };

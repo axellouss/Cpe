@@ -17,7 +17,7 @@ import type { DossierSheetKey, LuxeebElementType } from '../../core/cpe';
 import type { ElementType, Read, ReadView, SheetReading, ViewKind } from '../../core/reading';
 import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, Vec2 } from '../../core/types';
 import { sectorOfAzimuth } from '../../core/geometry';
-import { DOUBT_CONFIRM, doubtDecision, evaluate, VENTILATION_UNITS, ventilationUnitById, ventilationUnitName } from '../../engine';
+import { DOUBT_CONFIRM, doubtDecision, evaluate, ventilationUnitByName, ventilationUnitName } from '../../engine';
 import type { Doubt, DoubtId, VentilationUnit } from '../../engine';
 import { formatNumber, t } from '../../i18n';
 import { thicknessCm } from './numbers';
@@ -580,13 +580,12 @@ export const ASSUMED_FIELDS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Appareil de ventilation d'une désignation enregistrée : identifiant de la gamme (« zehnder-comfoair-q350 ») ou nom
- * affiché (« Zehnder ComfoAir Q350 ») ; null pour un autre appareil.
+ * Appareil de ventilation d'une désignation enregistrée (convention du moteur, engine/newbuild
+ * `ventilationUnitByName` : nom affiché « Zehnder ComfoAir Q350 », identifiant accepté à la lecture) ; null pour un
+ * autre appareil.
  */
 export function ventilationUnitOf(designation: string | null | undefined): VentilationUnit | null {
-  const d = (designation ?? '').trim();
-  if (!d) return null;
-  return ventilationUnitById(d) ?? VENTILATION_UNITS.find((u) => ventilationUnitName(u).toLowerCase() === d.toLowerCase()) ?? null;
+  return ventilationUnitByName(designation);
 }
 
 /** « Double flux — Zehnder ComfoAir Q350, 104 m³/h » : type, appareil et débit quand ils sont connus. */

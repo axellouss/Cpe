@@ -1,25 +1,27 @@
 // @vitest-environment jsdom
 /**
- * Hypothèses de construction neuve, vues par l'expert : en construction neuve, le triple vitrage, la pompe à chaleur
- * air/eau avec ballon dans le volume chauffé et la ventilation double flux (appareil de la gamme par défaut) entrent
- * dans le projet SANS question ; l'écran « lu » et le dossier les montrent comme hypothèses, modifiables à tout moment.
+ * Hypothèses de construction neuve, vues par l'expert, avec le VRAI moteur (buildAutoProject, collectDoubts,
+ * collectAssumptionCards, applyDoubtAnswer, buildDossier) : seuls les lecteurs (document fabriqué depuis la vérité
+ * des planches synthétiques, tests/engine/auto-planche.ts) et l'éditeur de plan sont simulés. Données inventées.
  *
- * Le moteur est simulé à ses raccords (buildAutoProject, collectDoubts, collectAssumptionCards) pour jouer le contrat
- * de engine/assumptions : en neuf, collectDoubts ne pose pas 'windows' / 'heating' / 'ventilation', et
- * collectAssumptionCards rend ces trois cartes avec `assumed: true`. applyDoubtAnswer est le vrai.
- * Maison inventée : aucune donnée réelle.
+ * En construction neuve, le triple vitrage, la pompe à chaleur air/eau avec ballon dans le volume chauffé et la
+ * ventilation double flux (appareil de la gamme par défaut) entrent dans le projet SANS question ; l'écran « lu » et
+ * le dossier les montrent comme hypothèses, modifiables à tout moment ; une mention de la planche qui les contredit
+ * fait poser la question. Bâtiment existant : comme avant.
  */
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SheetReading } from '../../../src/core/reading';
-import type { PlanDocument, Project, ProjectAnswers } from '../../../src/core/types';
-import type { Doubt, DoubtId } from '../../../src/engine';
+import type { PlanDocument, Storey } from '../../../src/core/types';
+import { deriveSheets, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, pickVentilationUnit, ventilationUnitName } from '../../../src/engine';
+import { buildDossier, countAssumptions } from '../../../src/export';
 import { App } from '../../../src/ui/shell';
-import { assumptionCount } from '../../../src/ui/shell/compute';
+import { serializeWorkspace } from '../../../src/ui/shell/autosave';
 import { selectAssumptionCards, selectOpenDoubts, selectProject, selectProjectDocuments, selectReading } from '../../../src/ui/shell/store';
-import { doc, rect, sheet, testStore } from './helpers';
+import { documentFromTruth, writeOnPlan } from '../../engine/auto-planche';
+import type { PlancheName, Truth } from '../../engine/auto-planche';
+import { testStore } from './helpers';
 import type { TestStore } from './helpers';
 
 const readers = vi.hoisted(() => {
@@ -43,41 +45,6 @@ vi.mock('../../../src/readers', () => ({
   },
 }));
 
-/** Le moteur tel que le contrat de engine/assumptions le décrit, réglé par chaque test. */
-const engine = vi.hoisted(() => ({
-  occasion: 'new' as 'new' | 'existing',
-  /** Réponses posées d'office (hypothèses de construction neuve) par le moteur simulé. */
-  assumedAnswers: {} as Record<string, unknown>,
-  doubts: [] as unknown[],
-  assumed: [] as unknown[],
-  assumedCalls: 0,
-}));
-
-vi.mock('../../../src/engine', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../src/engine')>();
-  return {
-    ...real,
-    buildAutoProject: (d: PlanDocument, base: Project, lang: 'fr' | 'de') => {
-      const build = real.buildAutoProject(d, base, lang);
-      const proposed: Record<string, { confidence: number; source: string }> = { ...(build.project.answers.proposed ?? {}) };
-      for (const k of Object.keys(engine.assumedAnswers)) proposed[k] = { confidence: 0, source: 'hypothèse de construction neuve' };
-      const answers = { ...build.project.answers, occasion: engine.occasion, ...engine.assumedAnswers, proposed } as ProjectAnswers;
-      return { ...build, project: { ...build.project, answers }, sufficient: true, notes: [] };
-    },
-    collectDoubts: (_r: unknown, project: Project) => {
-      const resolved = project.answers.resolvedDoubts ?? {};
-      return (engine.doubts as Doubt[]).filter((x) => !(x.id in resolved));
-    },
-    collectAssumptionCards: (_r: unknown, project: Project) => {
-      engine.assumedCalls += 1;
-      if (project.answers.occasion !== 'new') return [];
-      // Une hypothèse confirmée par l'utilisateur n'est plus rendue (l'interface garde la carte de la session).
-      const resolved = project.answers.resolvedDoubts ?? {};
-      return (engine.assumed as Doubt[]).filter((x) => resolved[x.id] !== 'user');
-    },
-  };
-});
-
 vi.mock('../../../src/ui/plan', async () => {
   const React = await import('react');
   type Props = import('../../../src/ui/plan').PlanEditorProps;
@@ -86,123 +53,6 @@ vi.mock('../../../src/ui/plan', async () => {
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-// ───────────────────────────── Maison inventée ─────────────────────────────
-
-const box = (minX: number, minY: number, maxX: number, maxY: number) => ({ minX, minY, maxX, maxY });
-
-function reading(): SheetReading {
-  const view = (id: string, kind: SheetReading['views'][number]['kind'], b: ReturnType<typeof box>, extra: Partial<SheetReading['views'][number]> = {}) => ({
-    id,
-    page: 1,
-    kind,
-    title: null,
-    titleBox: null,
-    storeyRank: null,
-    sides: null,
-    box: b,
-    buildingBox: null,
-    sheetId: null,
-    confidence: 0.9,
-    sources: ['title'],
-    doubts: [],
-    ...extra,
-  });
-  return {
-    views: [
-      view('p1-floor-plan1', 'floor-plan', box(0, 0, 590, 480), { storeyRank: 0, sheetId: 'rez', title: 'PLAN REZ' }),
-      view('p1-section1', 'section', box(0, 500, 590, 790)),
-      view('p1-title-block1', 'title-block', box(900, 800, 1190, 990)),
-    ],
-    titleBlock: {
-      project: 'Maison Exemple',
-      phase: 'autorisation de bâtir',
-      buildingType: { value: 'EFH', confidence: 0.9, evidence: [] },
-      dwellings: null,
-      occasion: { value: 'new', confidence: 0.9, evidence: [] },
-      street: '1, rue Inventée',
-      postcode: 'L-0000',
-      locality: 'Exempleville',
-      date: '01/01/2030',
-      year: 2030,
-      index: null,
-      scaleDen: 100,
-      format: 'A1',
-      page: 1,
-      box: box(900, 800, 1190, 990),
-      confidence: 0.9,
-    },
-    siteAreas: null,
-    levels: null,
-    compositions: [],
-    north: null,
-    equipment: [],
-    systems: null,
-    openingPairs: [],
-    glazing: [],
-    elevations: [],
-    roof: null,
-    alignment: [],
-    log: [],
-  };
-}
-
-function planche(fileName = 'planche.pdf'): PlanDocument {
-  return doc(fileName, [{ ...sheet('rez', 'Rez-de-chaussée', { outline: rect(1000, 800), imageUrl: 'blob:page-1', detected: { rooms: [{ name: 'Séjour', statedArea: 38, heatedGuess: 'yes' }] } }), page: 1 }], { kind: 'pdf', reading: reading() });
-}
-
-function doubt(id: DoubtId, extra: Partial<Doubt> = {}): Doubt {
-  return {
-    id,
-    sheet: 'general',
-    impact: 'high',
-    grouped: true,
-    datum: `Donnée ${id}`,
-    question: `Question ${id} ?`,
-    proposal: null,
-    options: [],
-    details: [],
-    effect: null,
-    effectShare: null,
-    confidence: 0,
-    signals: [],
-    ...extra,
-  };
-}
-
-const GENERATORS = [
-  { value: 'heat-pump-air', label: 'Pompe à chaleur air/eau' },
-  { value: 'heat-pump-ground', label: 'Pompe à chaleur sol/eau' },
-  { value: 'gas-condensing', label: 'Chaudière gaz à condensation' },
-];
-const VENT_KINDS = [
-  { value: 'windows', label: 'Par les fenêtres' },
-  { value: 'exhaust', label: 'Extraction mécanique' },
-  { value: 'balanced-hr', label: 'Double flux' },
-];
-const card = {
-  windows: (extra: Partial<Doubt> = {}) => doubt('windows', { sheet: 'windows', datum: 'Menuiseries', question: 'Quelles menuiseries ?', proposal: { value: 'triple-new', label: 'Triple vitrage' }, ...extra }),
-  heating: (extra: Partial<Doubt> = {}) => doubt('heating', { sheet: 'heating', datum: 'Chauffage et eau chaude', question: 'Quel chauffage ?', proposal: GENERATORS[0]!, options: GENERATORS, ...extra }),
-  ventilation: (extra: Partial<Doubt> = {}) => doubt('ventilation', { sheet: 'ventilation', datum: 'Ventilation', question: 'Quelle ventilation ?', proposal: VENT_KINDS[2]!, options: VENT_KINDS, ...extra }),
-};
-const OCCASION = doubt('occasion', { grouped: false, proposal: { value: 'new', label: 'Bâtiment neuf' }, options: [{ value: 'new', label: 'Bâtiment neuf' }, { value: 'existing', label: 'Bâtiment existant' }] });
-const SCALE = doubt('scale', { grouped: false, sheet: 'envelope', datum: 'Échelle' });
-
-/** Réponses que le moteur pose d'office en construction neuve (valeurs inventées pour le débit). */
-const NEW_BUILD: Partial<ProjectAnswers> = {
-  windowGeneration: 'triple',
-  heatGenerator: 'heat-pump-air',
-  heatEmission: 'floor-heating',
-  emissionTemps: '35/28',
-  hotWater: 'with-heating',
-  hotWaterStorageInside: true,
-  ventilation: 'balanced-hr',
-  ventilationUnit: 'Zehnder ComfoAir Q350',
-  ventilationFlow: 104,
-  heatRecovery: 0.9,
-  fanPower: 0.24,
-  airtightness: 'class-a-with-ventilation',
-};
 
 // ───────────────────────────── Montage ─────────────────────────────
 
@@ -224,6 +74,15 @@ async function mount(test: TestStore = testStore()): Promise<Mounted> {
   return mounted;
 }
 
+async function unmount(m: Mounted): Promise<void> {
+  await act(async () => {
+    m.root.unmount();
+  });
+  m.container.remove();
+  m.store.getState().dispose();
+  mounted = null;
+}
+
 const q = (testId: string, scope: ParentNode = document): HTMLElement => {
   const el = scope.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
   if (!el) throw new Error(`élément introuvable : ${testId}`);
@@ -238,6 +97,11 @@ const field = (id: string): HTMLElement => {
   if (!el) throw new Error(`ligne introuvable : ${id}`);
   return el;
 };
+const entry = (id: string): HTMLElement => {
+  const el = document.querySelector<HTMLElement>(`[data-testid="newbuild-assumption"][data-assumption="${id}"]`);
+  if (!el) throw new Error(`hypothèse du dossier introuvable : ${id}`);
+  return el;
+};
 
 async function click(target: HTMLElement | string): Promise<void> {
   const el = typeof target === 'string' ? q(target) : target;
@@ -246,7 +110,6 @@ async function click(target: HTMLElement | string): Promise<void> {
   });
 }
 
-/** Saisie dans un champ contrôlé par React. */
 async function type(input: HTMLElement, value: string): Promise<void> {
   const el = input as HTMLInputElement;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -254,24 +117,6 @@ async function type(input: HTMLElement, value: string): Promise<void> {
     setter.call(el, value);
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
-}
-
-async function readPlanche(): Promise<Mounted> {
-  const m = await mount();
-  const d = planche();
-  readers.documents.set(d.fileName, d);
-  await act(async () => {
-    await m.store.getState().ingestFiles([{ name: d.fileName, arrayBuffer: async () => new ArrayBuffer(4) }]);
-  });
-  return m;
-}
-
-/** Construction neuve « à la règle » : trois hypothèses, deux vraies questions. */
-function newBuild(): void {
-  engine.occasion = 'new';
-  engine.assumedAnswers = { ...NEW_BUILD };
-  engine.doubts = [OCCASION, SCALE];
-  engine.assumed = [card.windows({ assumed: true }), card.heating({ assumed: true }), card.ventilation({ assumed: true })];
 }
 
 const choice = (group: string, value: string): HTMLInputElement => {
@@ -285,246 +130,300 @@ const unit = (value: string): HTMLInputElement => {
   return el as HTMLInputElement;
 };
 const saveButton = (): HTMLButtonElement => q('assumption-save') as HTMLButtonElement;
+async function pick(input: HTMLInputElement): Promise<void> {
+  await act(async () => {
+    input.click();
+  });
+}
+
+const TRUTHS: Record<PlancheName, () => Promise<{ default: unknown }>> = {
+  planche_A1_archicad: () => import('../../fixtures/pdf/planche/planche_A1_archicad.truth.json'),
+  planche_A2_de_titres_dessus: () => import('../../fixtures/pdf/planche/planche_A2_de_titres_dessus.truth.json'),
+  planche_2pages: () => import('../../fixtures/pdf/planche/planche_2pages.truth.json'),
+  planche_sans_titres: () => import('../../fixtures/pdf/planche/planche_sans_titres.truth.json'),
+};
+
+async function plancheDoc(name: PlancheName, patch?: (doc: PlanDocument) => void): Promise<PlanDocument> {
+  const doc = documentFromTruth(structuredClone((await TRUTHS[name]()).default) as Truth);
+  patch?.(doc);
+  return doc;
+}
+
+async function drop(m: Mounted, doc: PlanDocument): Promise<void> {
+  readers.documents.set(doc.fileName, doc);
+  await act(async () => {
+    await m.store.getState().ingestFiles([{ name: doc.fileName, arrayBuffer: async () => new ArrayBuffer(4) }]);
+  });
+}
+
+async function read(name: PlancheName, patch?: (doc: PlanDocument) => void): Promise<Mounted> {
+  const m = await mount();
+  await drop(m, await plancheDoc(name, patch));
+  expect(m.store.getState().step).toBe('overview');
+  return m;
+}
+
+const existing = (d: PlanDocument): void => {
+  d.reading!.titleBlock!.occasion = { value: 'existing', confidence: 0.9, evidence: [{ source: 'title-block' }] };
+};
+
+/** Débit et appareil que le moteur doit proposer pour le projet en cours. */
+function expectedVentilation(m: Mounted): { flow: number; name: string } {
+  const p = selectProject(m.store.getState());
+  const flow = designAirFlow(deriveSheets(p, m.store.getState().lang).totals.an);
+  return { flow, name: ventilationUnitName(pickVentilationUnit(flow)!) };
+}
+
+/** Le seul compte d'hypothèses : celui du dossier du moteur, pour l'état courant. */
+function dossierCount(m: Mounted): number {
+  const s = m.store.getState();
+  const sheets = selectProjectDocuments(s).flatMap((d) => d.doc.sheets);
+  const reading = selectReading(s).reading;
+  return countAssumptions(buildDossier(selectProject(s), sheets, s.lang, reading ? { reading } : {}));
+}
+
+const NEW_BUILD_ROWS = ['glazing', 'heating', 'hotWater', 'ventilation'];
+/**
+ * Questions qui restent sur une planche neuve sans contradiction (voir docs/lecture-automatique.md) : surfaces sans
+ * étiquette, matériaux, ponts thermiques (les trois planches en ont) — la convention des hauteurs de baies n'y est
+ * pas (plan et façade s'accordent) — et les énergies renouvelables quand la planche n'a PAS de plan de toiture (rien
+ * ne dit s'il y a des panneaux) : un doute réel, vérifié ci-dessous sur la vérité de la planche.
+ */
+const LEFT_ON_NEW: Record<'planche_A1_archicad' | 'planche_A2_de_titres_dessus' | 'planche_2pages', string[]> = {
+  planche_A1_archicad: ['an-unlabelled', 'materials', 'thermal-bridges'],
+  planche_A2_de_titres_dessus: ['an-unlabelled', 'materials', 'renewables', 'thermal-bridges'],
+  planche_2pages: ['an-unlabelled', 'materials', 'renewables', 'thermal-bridges'],
+};
+async function hasRoofPlan(name: PlancheName): Promise<boolean> {
+  const truth = (await TRUTHS[name]()).default as { pages: { views?: { kind: string }[] | null }[] };
+  return truth.pages.some((p) => (p.views ?? []).some((v) => v.kind === 'roof-plan'));
+}
 
 beforeEach(() => {
   readers.documents.clear();
-  engine.doubts = [];
-  engine.assumed = [];
-  engine.assumedAnswers = {};
-  engine.occasion = 'new';
-  engine.assumedCalls = 0;
   window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
   window.scrollTo = (() => undefined) as typeof window.scrollTo;
 });
 
 afterEach(async () => {
-  if (mounted) {
-    const { root, container, store } = mounted;
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
-    store.getState().dispose();
-    mounted = null;
-  }
+  if (mounted) await unmount(mounted);
   document.body.innerHTML = '';
 });
 
-// ───────────────────────────── Écran « lu » ─────────────────────────────
+// ───────────────────────────── Parcours complet ─────────────────────────────
 
-describe('écran « Voici ce que j’ai lu » en construction neuve', () => {
-  it('lit les lignes menuiseries, chauffage, eau chaude et ventilation comme hypothèses de construction neuve, en clair', async () => {
-    newBuild();
-    await readPlanche();
-    for (const id of ['glazing', 'heating', 'hotWater', 'ventilation']) {
-      const row = field(id);
-      const badge = q('trust', row);
+describe.each([
+  ['planche_A1_archicad', 'fr'],
+  ['planche_A2_de_titres_dessus', 'de'],
+  ['planche_2pages', 'fr'],
+] as const)('%s — construction neuve de bout en bout', (name, lang) => {
+  it('dépôt → lu → « Modifier » la ventilation (gamme puis appareil libre) → dossier → annuler / rétablir → rechargement → fichier de projet', async () => {
+    const m = await mount();
+    if (lang === 'de') act(() => m.store.getState().setLang('de'));
+    await drop(m, await plancheDoc(name));
+    expect(m.store.getState().step).toBe('overview');
+    const de = lang === 'de';
+
+    // ── Écran « lu » : quatre lignes d'hypothèse, en clair, jamais « lu » ni « vous » ni « à vérifier ». ──
+    const { flow, name: unitName } = expectedVentilation(m);
+    expect(flow).toBeGreaterThan(0);
+    for (const id of NEW_BUILD_ROWS) {
+      const badge = q('trust', field(id));
       expect(badge.getAttribute('data-trust'), id).toBe('assumption');
       expect(badge.getAttribute('data-assumed'), id).toBe('new-build');
-      expect(txt(badge), id).toBe('hypothèse · construction neuve');
-      // Jamais « à vérifier », jamais « lu ».
-      expect(badge.textContent).not.toContain('vérifier');
-      expect(has('field-question', row), id).toBe(false);
+      expect(txt(badge), id).toBe(de ? 'Annahme · Neubau' : 'hypothèse · construction neuve');
+      expect(has('field-question', field(id)), id).toBe(false);
     }
-    expect(field('glazing').textContent).toContain('Triple vitrage');
-    expect(field('heating').textContent).toContain('Pompe à chaleur air/eau');
-    expect(field('hotWater').textContent).toContain('ballon dans le volume chauffé');
-    expect(field('ventilation').textContent).toContain('Double flux — Zehnder ComfoAir Q350, 104 m³/h');
-  });
+    expect(field('glazing').textContent).toContain(de ? 'Dreifachverglasung' : 'Triple vitrage');
+    expect(field('hotWater').textContent).toContain(de ? 'Speicher im beheizten Volumen' : 'ballon dans le volume chauffé');
+    expect(txt(field('ventilation'))).toContain(`${de ? 'Zu-/Abluftanlage' : 'Double flux'} — ${unitName}, ${flow} m³/h`);
+    // La règle, une fois ; un seul « Modifier » par hypothèse.
+    expect(all('assume-rule')).toHaveLength(1);
+    expect(all('field-assumption').map((b) => b.getAttribute('data-assumption')).sort()).toEqual(['heating', 'ventilation', 'windows']);
+    // Questions restantes : la liste attendue, écrite à part (jamais menuiseries, chauffage ni ventilation).
+    const open = selectOpenDoubts(m.store.getState()).map((d) => d.id);
+    expect([...open].sort()).toEqual(LEFT_ON_NEW[name]);
+    expect(open.includes('renewables')).toBe(!(await hasRoofPlan(name)));
+    expect(txt(q('answer-doubts'))).toBe(`${de ? 'Fragen beantworten' : 'Répondre aux questions'} (${LEFT_ON_NEW[name].length})`);
 
-  it('dit la règle une seule fois, en tête du premier groupe concerné', async () => {
-    newBuild();
-    await readPlanche();
-    const rules = all('assume-rule');
-    expect(rules).toHaveLength(1);
-    expect(rules[0]!.closest('[data-testid="ov-group"]')?.getAttribute('data-group')).toBe('windows');
-    expect(rules[0]!.textContent).toBe(
-      'Construction neuve : je pars d’un triple vitrage, d’une pompe à chaleur air/eau avec ballon dans le volume chauffé et d’une ventilation double flux, sauf si la planche dit autre chose.',
-    );
-  });
+    // ── « Modifier » la ventilation : un autre appareil de la gamme. ──
+    const past = m.store.getState().history.past.length;
+    await click(q('field-assumption', field('ventilation')));
+    expect(q('assumption-card').getAttribute('data-doubt')).toBe('ventilation');
+    expect(unit(pickVentilationUnit(flow)!.id).checked).toBe(true);
+    expect((q('vent-flow') as HTMLInputElement).value).toBe(String(flow));
+    await pick(unit('zehnder-comfoair-q450'));
+    expect((q('vent-recovery') as HTMLInputElement).value).toBe('88');
+    await click(saveButton());
+    expect(has('assumption-dialog')).toBe(false);
+    expect(m.store.getState().history.past.length).toBe(past + 1);
+    let a = selectProject(m.store.getState()).answers;
+    expect(a.ventilationUnit).toBe('Zehnder ComfoAir Q450');
+    expect(a.heatRecovery).toBeCloseTo(0.88, 6);
+    expect(a.resolvedDoubts?.ventilation).toBe('user');
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(txt(field('ventilation'))).toContain(`Zehnder ComfoAir Q450, ${flow} m³/h`);
+    // Les questions n'ont pas bougé ; les autres hypothèses restent des hypothèses.
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(open);
+    expect(q('trust', field('heating')).getAttribute('data-assumed')).toBe('new-build');
 
-  it('ne compte pas les hypothèses comme des questions : ni dans « Répondre aux questions (n) » ni dans le temps estimé', async () => {
-    newBuild();
-    const m = await readPlanche();
-    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(['occasion', 'scale']);
-    expect(q('answer-doubts').textContent).toContain('2');
-    expect(txt(q('ov-start'))).toContain('questions : 2');
-    expect(q('doubts-left').textContent).toContain('2');
-    // Un seul « Modifier » par hypothèse, sur la première de ses lignes.
-    expect(all('field-assumption').map((b) => b.getAttribute('data-assumption'))).toEqual(['windows', 'heating', 'ventilation']);
-  });
+    // ── … puis un autre appareil, en saisie libre : la carte confirmée reste modifiable. ──
+    expect(has('field-assumption', field('ventilation'))).toBe(true);
+    await click(q('field-assumption', field('ventilation')));
+    expect(q('assumption-lead').textContent).toContain(de ? 'bereits festgelegt' : 'déjà tranché');
+    expect(unit('zehnder-comfoair-q450').checked).toBe(true);
+    await pick(unit('other'));
+    expect(saveButton().disabled).toBe(true);
+    await type(q('vent-name'), 'Centrale Exemple 200');
+    await type(q('vent-recovery'), '85');
+    await type(q('vent-power'), '0,3');
+    await click(saveButton());
+    a = selectProject(m.store.getState()).answers;
+    expect(a.ventilationUnit).toBe('Centrale Exemple 200');
+    expect(a.heatRecovery).toBeCloseTo(0.85, 6);
+    expect(a.fanPower).toBeCloseTo(0.3, 6);
+    expect(txt(field('ventilation'))).toContain('Centrale Exemple 200');
 
-  it('garde UN seul compte d’hypothèses : celui du dossier, dans la phrase de tête', async () => {
-    newBuild();
-    const m = await readPlanche();
-    const s = m.store.getState();
-    const count = assumptionCount(selectProject(s), selectProjectDocuments(s), selectReading(s).reading, 'fr');
-    expect(count).not.toBeNull();
-    const lead = q('ov-lead').textContent ?? '';
-    // Un seul nombre d'hypothèses dans la phrase de tête : celui du dossier, sans compte à part pour les trois.
-    const numbers = [...lead.matchAll(/Hypothèses à relire dans le dossier : (\d+)/g)].map((x) => Number(x[1]));
-    expect(numbers).toEqual(count! > 0 ? [count] : []);
-    expect(lead).not.toMatch(/construction neuve/);
+    // ── Dossier : feuille ventilation, groupe « Hypothèses de construction neuve », compte unique. ──
+    act(() => m.store.getState().goTo('dossier'));
+    const ventSheet = document.querySelector<HTMLElement>('[data-testid="dossier-sheet"][data-sheet="ventilation"]')!;
+    expect(ventSheet.textContent).toContain('Centrale Exemple 200');
+    expect(ventSheet.textContent).toContain('85');
+    const group = q('newbuild-assumptions');
+    expect(group.closest('[data-testid="dossier-assumptions"]')).not.toBeNull();
+    expect(group.querySelector('h3')!.textContent).toBe(de ? 'Annahmen für einen Neubau' : 'Hypothèses de construction neuve');
+    expect(all('newbuild-assumption').map((x) => x.getAttribute('data-assumption'))).toEqual(['windows', 'heating', 'ventilation']);
+    expect(all('newbuild-edit')).toHaveLength(3);
+    expect(q('trust', entry('windows')).getAttribute('data-trust')).toBe('assumption');
+    expect(q('trust', entry('heating')).getAttribute('data-trust')).toBe('assumption');
+    expect(q('trust', entry('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(entry('ventilation').textContent).toContain('Centrale Exemple 200');
+    // Les valeurs supposées du groupe viennent du dossier du moteur, chacune une fois, jamais aussi par feuille.
+    const listed = all('assumption').map((x) => x.textContent ?? '');
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(all('assumption', group).length).toBeGreaterThan(0);
+    for (const el of all('assumption')) {
+      const inGroup = group.contains(el);
+      expect(el.getAttribute('data-group') === 'new-build', el.textContent ?? '').toBe(inGroup);
+    }
+    // Un seul compte : le titre du pli = le dossier du moteur = la somme des pastilles des feuilles.
+    const title = q('dossier-assumptions').querySelector('summary')!.textContent!;
+    expect(Number(title.replace(/\D+/g, ''))).toBe(dossierCount(m));
+    // Rien de la ventilation ne reste supposé (appareil libre), et la planche reste celle d'avant.
+    expect(all('assumption', entry('ventilation'))).toHaveLength(0);
+
+    // « Modifier » depuis le dossier : la boîte s'ouvre par-dessus, on revient au dossier.
+    await click(q('newbuild-edit', entry('windows')));
+    expect(q('assumption-card').getAttribute('data-doubt')).toBe('windows');
+    await click('assumption-keep');
+    expect(m.store.getState().step).toBe('dossier');
+
+    // ── Annuler / rétablir : un pas par enregistrement. ──
+    await click('undo');
+    expect(selectProject(m.store.getState()).answers.ventilationUnit).toBe('Zehnder ComfoAir Q450');
+    await click('undo');
+    a = selectProject(m.store.getState()).answers;
+    expect(a.ventilationUnit).toBe(unitName);
+    expect(a.proposed?.ventilationUnit?.assumption).toBe('new-build');
+    expect(a.resolvedDoubts?.ventilation).toBeUndefined();
+    expect(q('trust', entry('ventilation')).getAttribute('data-trust')).toBe('assumption');
+    expect(m.store.getState().step).toBe('dossier');
+    await click('redo');
+    await click('redo');
+    expect(selectProject(m.store.getState()).answers.ventilationUnit).toBe('Centrale Exemple 200');
+    const csvCount = dossierCount(m);
+
+    // ── Rechargement : la ventilation reste « vous », toujours modifiable ; le reste des hypothèses aussi. ──
+    act(() => m.store.getState().goTo('overview'));
+    m.store.getState().flushAutosave();
+    const saved = m.storage.dump();
+    const json = serializeWorkspace(m.store.getState().history.present, lang, 'overview');
+    await unmount(m);
+    const again = await mount(testStore({}, saved));
+    expect(again.store.getState().step).toBe('overview');
+    expect(selectProject(again.store.getState()).answers.ventilationUnit).toBe('Centrale Exemple 200');
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(has('field-assumption', field('ventilation'))).toBe(true);
+    expect(q('trust', field('heating')).getAttribute('data-assumed')).toBe('new-build');
+    expect(selectAssumptionCards(again.store.getState()).find((d) => d.id === 'ventilation')?.confirmed).toBe(true);
+    await click(q('field-assumption', field('ventilation')));
+    expect(unit('other').checked).toBe(true);
+    expect((q('vent-name') as HTMLInputElement).value).toBe('Centrale Exemple 200');
+    await click('assumption-keep');
+    expect(dossierCount(again)).toBe(csvCount);
+    await unmount(again);
+
+    // ── Fichier de projet rouvert ailleurs : mêmes réponses, mêmes hypothèses, toujours modifiables. ──
+    const other = await mount();
+    act(() => {
+      other.store.getState().openProjectText(json);
+    });
+    expect(selectProject(other.store.getState()).answers.ventilationUnit).toBe('Centrale Exemple 200');
+    act(() => other.store.getState().goTo('overview'));
+    expect(has('field')).toBe(true);
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(has('field-assumption', field('ventilation'))).toBe(true);
+    expect(q('trust', field('glazing')).getAttribute('data-assumed')).toBe('new-build');
+    expect(selectAssumptionCards(other.store.getState()).map((d) => d.id).sort()).toEqual(['heating', 'ventilation', 'windows']);
+    expect(dossierCount(other)).toBe(csvCount);
   });
 });
 
-// ───────────────────────────── Modifier une hypothèse ─────────────────────────────
+// ───────────────────────────── Modifier, garder ─────────────────────────────
 
-describe('modifier une hypothèse', () => {
-  it('« Modifier » ouvre la carte en mode modification ; « Enregistrer » fait passer la donnée à « vous » ; annuler / rétablir en un pas', async () => {
-    newBuild();
-    const m = await readPlanche();
+describe('modifier une hypothèse (vrai moteur)', () => {
+  it('chauffage : « Enregistrer » un autre générateur passe à « vous » en un pas ; annuler remet l’hypothèse', async () => {
+    const m = await read('planche_A1_archicad');
     const past = m.store.getState().history.past.length;
     await click(q('field-assumption', field('heating')));
-    const dialog = q('assumption-dialog');
-    expect(dialog.textContent).toContain('Modifier cette hypothèse');
-    expect(q('assumption-card').getAttribute('data-doubt')).toBe('heating');
-    expect(q('assumption-save').textContent).toBe('Enregistrer');
-    expect(q('assumption-keep').textContent).toBe('Garder l’hypothèse');
-    // Ce n'est pas une question : ni compteur ni « question n sur N ».
-    expect(has('doubt-kicker', dialog)).toBe(false);
+    expect(q('assumption-dialog').textContent).toContain('Modifier cette hypothèse');
+    expect(has('doubt-kicker', q('assumption-dialog'))).toBe(false);
     expect(choice('heat-gen', 'heat-pump-air').checked).toBe(true);
-    await act(async () => {
-      choice('heat-gen', 'gas-condensing').click();
-    });
+    await pick(choice('heat-gen', 'gas-condensing'));
     await click(saveButton());
-    expect(has('assumption-dialog')).toBe(false);
-    expect(m.store.getState().step).toBe('overview');
     expect(m.store.getState().history.past.length).toBe(past + 1);
     expect(selectProject(m.store.getState()).answers.heatGenerator).toBe('gas-condensing');
-    expect(selectProject(m.store.getState()).answers.resolvedDoubts?.heating).toBe('user');
     expect(q('trust', field('heating')).getAttribute('data-trust')).toBe('user');
-    expect(field('heating').textContent).toContain('Gaz à condensation');
-    // Toujours modifiable, même confirmée (la carte reste celle de la session).
     expect(has('field-assumption', field('heating'))).toBe(true);
-    // Les questions n'ont pas bougé.
-    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(['occasion', 'scale']);
-
+    // Elle reste en vue (pas repliée parmi les données sûres) : son « Modifier » est à portée.
+    expect(field('heating').closest('.ov-sure')).toBeNull();
+    // La règle reste dite (les autres hypothèses sont encore supposées).
+    expect(all('assume-rule')).toHaveLength(1);
     await click('undo');
     expect(selectProject(m.store.getState()).answers.heatGenerator).toBe('heat-pump-air');
     expect(q('trust', field('heating')).getAttribute('data-assumed')).toBe('new-build');
-    expect(m.store.getState().step).toBe('overview');
-    await click('redo');
-    expect(selectProject(m.store.getState()).answers.heatGenerator).toBe('gas-condensing');
-    expect(q('trust', field('heating')).getAttribute('data-trust')).toBe('user');
   });
 
   it('« Garder l’hypothèse » referme sans rien changer', async () => {
-    newBuild();
-    const m = await readPlanche();
+    const m = await read('planche_A1_archicad');
     const before = m.store.getState().history;
     await click(q('field-assumption', field('glazing')));
     expect(q('assumption-card').getAttribute('data-doubt')).toBe('windows');
     await click('assumption-keep');
     expect(has('assumption-dialog')).toBe(false);
     expect(m.store.getState().history).toBe(before);
-    expect(q('trust', field('glazing')).getAttribute('data-assumed')).toBe('new-build');
   });
 
-  it('menuiseries : enregistrer un Ug saisi le porte comme valeur de l’expert', async () => {
-    newBuild();
-    const m = await readPlanche();
+  it('menuiseries : un Ug saisi devient la valeur de l’expert', async () => {
+    const m = await read('planche_A1_archicad');
     await click(q('field-assumption', field('glazing')));
-    expect(has('windows-values')).toBe(true);
     await type(q('windows-ug'), '0,7');
     await click(saveButton());
     const types = selectProject(m.store.getState()).model.windowTypes;
-    if (types.length > 0) expect(types.every((w) => w.ug?.value === 0.7 && w.ug.from === 'user')).toBe(true);
-    expect(selectProject(m.store.getState()).answers.resolvedDoubts?.windows).toBe('user');
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((w) => w.ug?.value === 0.7 && w.ug.from === 'user')).toBe(true);
     expect(q('trust', field('glazing')).getAttribute('data-trust')).toBe('user');
   });
-});
 
-// ───────────────────────────── Carte de ventilation ─────────────────────────────
-
-describe('carte de la ventilation', () => {
-  async function openVentilation(answers: Partial<ProjectAnswers> = {}): Promise<Mounted> {
-    newBuild();
-    engine.assumedAnswers = { ...NEW_BUILD, ...answers };
-    const m = await readPlanche();
+  it('ventilation : valeurs refusées, hors plage, au-delà de la gamme', async () => {
+    await read('planche_A1_archicad');
     await click(q('field-assumption', field('ventilation')));
-    return m;
-  }
-
-  it('montre la gamme, l’appareil enregistré présélectionné, chaque appareil avec sa plage, son rendement et sa puissance', async () => {
-    await openVentilation();
-    const units = all('vent-unit').map((u) => u.getAttribute('data-value'));
-    expect(units).toEqual(['zehnder-comfoair-q350', 'zehnder-comfoair-q450', 'zehnder-comfoair-q600', 'other']);
-    expect(unit('zehnder-comfoair-q350').checked).toBe(true);
-    const q450 = document.querySelector('[data-testid="vent-unit"][data-value="zehnder-comfoair-q450"]')!;
-    expect(q450.textContent).toContain('Zehnder ComfoAir Q450');
-    expect(q450.textContent).toContain('70 à 345 m³/h · récupération 88 % · 0,21 W/(m³/h)');
-    expect((q('vent-flow') as HTMLInputElement).value).toBe('104');
-    expect((q('vent-recovery') as HTMLInputElement).value).toBe('90');
-    expect((q('vent-power') as HTMLInputElement).value).toBe('0,24');
-    // Débit de dimensionnement et sa règle en une ligne ; source des valeurs en petit.
-    expect(q('vent-design').textContent).toMatch(/Débit de dimensionnement : \d+ m³\/h/);
-    expect(q('vent-design').textContent).toContain('0,35 vol/h × volume d’air');
-    expect(q('vent-source').textContent).toContain('certificat du Passive House Institute');
-    expect(q('vent-source').textContent).toContain('à remplacer par celles de l’appareil posé');
-  });
-
-  it('présélectionne l’appareil d’après le débit quand aucun n’est enregistré', async () => {
-    await openVentilation({ ventilationUnit: null, ventilationFlow: 300, heatRecovery: null, fanPower: null });
-    expect(unit('zehnder-comfoair-q450').checked).toBe(true);
-    expect(document.querySelector('[data-testid="vent-unit"][data-value="zehnder-comfoair-q450"] .pill--proposed')).not.toBeNull();
-    expect((q('vent-recovery') as HTMLInputElement).value).toBe('88');
-    expect((q('vent-power') as HTMLInputElement).value).toBe('0,21');
-  });
-
-  it('changer d’appareil reprend ses valeurs ; enregistrer les porte comme réponses de l’expert', async () => {
-    const m = await openVentilation();
-    await act(async () => {
-      unit('zehnder-comfoair-q600').click();
-    });
-    expect((q('vent-recovery') as HTMLInputElement).value).toBe('87');
-    expect((q('vent-power') as HTMLInputElement).value).toBe('0,24');
-    await type(q('vent-flow'), '120');
-    await click(saveButton());
-    const a = selectProject(m.store.getState()).answers;
-    expect(a.ventilationUnit).toBe('Zehnder ComfoAir Q600');
-    expect(a.ventilationFlow).toBe(120);
-    expect(a.heatRecovery).toBeCloseTo(0.87, 6);
-    expect(a.fanPower).toBeCloseTo(0.24, 6);
-    expect(a.proposed?.ventilationUnit).toBeUndefined();
-    expect(a.resolvedDoubts?.ventilation).toBe('user');
-    expect(field('ventilation').textContent).toContain('Double flux — Zehnder ComfoAir Q600, 120 m³/h');
-    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
-  });
-
-  it('« autre appareil » : nom, rendement et puissance en saisie libre, le nom est exigé', async () => {
-    const m = await openVentilation();
-    await act(async () => {
-      unit('other').click();
-    });
-    expect(saveButton().disabled).toBe(true);
-    expect(has('vent-name-invalid')).toBe(true);
-    expect(has('vent-source')).toBe(false);
-    await type(q('vent-name'), 'Centrale Exemple 200');
-    await type(q('vent-recovery'), '85');
-    await type(q('vent-power'), '0,3');
-    expect(saveButton().disabled).toBe(false);
-    await click(saveButton());
-    const a = selectProject(m.store.getState()).answers;
-    expect(a.ventilationUnit).toBe('Centrale Exemple 200');
-    expect(a.heatRecovery).toBeCloseTo(0.85, 6);
-    expect(a.fanPower).toBeCloseTo(0.3, 6);
-    expect(field('ventilation').textContent).toContain('Double flux — Centrale Exemple 200, 104 m³/h');
-  });
-
-  it('refuse les valeurs invalides et prévient quand le débit sort de la plage ou de la gamme', async () => {
-    await openVentilation();
     await type(q('vent-recovery'), '120');
-    expect(q('vent-recovery').getAttribute('aria-invalid')).toBe('true');
     expect(q('vent-recovery-invalid').textContent).toContain('100 %');
     expect(saveButton().disabled).toBe(true);
     await type(q('vent-recovery'), '90');
-    await type(q('vent-power'), 'abc');
-    expect(saveButton().disabled).toBe(true);
-    await type(q('vent-power'), '0,24');
     await type(q('vent-flow'), '0');
-    expect(q('vent-flow-invalid')).toBeTruthy();
-    expect(saveButton().disabled).toBe(true);
+    expect(has('vent-flow-invalid')).toBe(true);
     await type(q('vent-flow'), '300');
     expect(saveButton().disabled).toBe(false);
     expect(q('vent-out-of-range').textContent).toContain('70 à 270 m³/h');
@@ -533,146 +432,187 @@ describe('carte de la ventilation', () => {
   });
 });
 
-// ───────────────────────────── Contradiction ─────────────────────────────
+// ───────────────────────────── Correction du plan ─────────────────────────────
 
-describe('la planche contredit une hypothèse', () => {
-  it('la question est posée, et sa carte commence par ce que dit la planche', async () => {
-    engine.occasion = 'new';
-    engine.assumedAnswers = { ...NEW_BUILD, heatGenerator: null };
-    engine.doubts = [card.heating({ contradiction: '« chaudière gaz » dans le local technique' })];
-    engine.assumed = [card.windows({ assumed: true }), card.ventilation({ assumed: true })];
-    const m = await readPlanche();
+describe('correction faite dans l’éditeur de plan', () => {
+  it('débit et appareil supposés suivent An dans le même pas ; une ventilation confirmée ne bouge plus', async () => {
+    const m = await read('planche_A1_archicad');
+    const before = selectProject(m.store.getState()).answers.ventilationFlow!;
+    const storey = selectProject(m.store.getState()).model.storeys[0]!;
+    // Pièces agrandies (comme une correction de contour dans l'éditeur) : An monte nettement.
+    const bigger: Storey = { ...storey, rooms: storey.rooms.map((r) => ({ ...r, area: { ...r.area, value: r.area.value * 3 } })) };
+    const past = m.store.getState().history.past.length;
+    act(() => m.store.getState().storeyChanged(bigger));
+    const { flow, name } = expectedVentilation(m);
+    expect(flow).toBeGreaterThan(before);
+    const a = selectProject(m.store.getState()).answers;
+    expect(a.ventilationFlow).toBe(flow);
+    expect(a.ventilationUnit).toBe(name);
+    expect(m.store.getState().history.past.length).toBe(past + 1);
+    expect(txt(field('ventilation'))).toContain(`${name}, ${flow} m³/h`);
+    await click('undo');
+    expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(before);
+
+    // Ventilation confirmée par l'expert : elle ne suit plus An.
+    await click(q('field-assumption', field('ventilation')));
+    await click(saveButton());
+    const confirmed = selectProject(m.store.getState()).answers.ventilationFlow;
+    const st = selectProject(m.store.getState()).model.storeys[0]!;
+    act(() => m.store.getState().storeyChanged({ ...st, rooms: st.rooms.map((r) => ({ ...r, area: { ...r.area, value: r.area.value * 2 } })) }));
+    expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(confirmed);
+  });
+});
+
+// ───────────────────────────── Contradictions ─────────────────────────────
+
+describe('la planche contredit une hypothèse (vrai moteur)', () => {
+  it('la question est posée, sa carte commence par la phrase du moteur, qui suit la langue', async () => {
+    const m = await read('planche_A1_archicad', (d) => writeOnPlan(d, { topic: 'heating', value: 'heat-pump-ground', raw: 'Sonde géothermique' }));
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toContain('heating');
+    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id)).not.toContain('heating');
     // Sur l'écran « lu » : une question, pas une hypothèse.
     expect(q('trust', field('heating')).getAttribute('data-assumed')).toBeNull();
     expect(has('field-question', field('heating'))).toBe(true);
-    expect(q('answer-doubts').textContent).toContain('1');
-    await click('answer-doubts');
-    expect(m.store.getState().step).toBe('doubts');
+    act(() => m.store.getState().showDoubt('heating'));
     const cardEl = q('doubt-card');
     const first = cardEl.querySelector('.dcard__kicker')!.nextElementSibling as HTMLElement;
     expect(first.getAttribute('data-testid')).toBe('doubt-contradiction');
-    expect(first.textContent).toBe('La planche indique « chaudière gaz » dans le local technique : je ne suppose donc pas une pompe à chaleur air/eau avec ballon dans le volume chauffé.');
+    expect(txt(first)).toMatch(/^La planche écrit « Sonde géothermique » .*Je ne suppose donc pas une pompe à chaleur air\/eau avec ballon dans le volume chauffé\.$/);
+    act(() => m.store.getState().setLang('de'));
+    expect(txt(q('doubt-contradiction'))).toMatch(/^Der Plan nennt „Sonde géothermique“.*Deshalb gehe ich nicht von einer Luft\/Wasser-Wärmepumpe mit Speicher im beheizten Volumen aus\.$/);
   });
 
-  it('une question posée et une carte d’hypothèse sur la même donnée : la question l’emporte', async () => {
-    newBuild();
-    engine.doubts = [OCCASION, card.ventilation({ contradiction: '« VMC simple flux »' })];
-    const m = await readPlanche();
-    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id)).toEqual(['windows', 'heating']);
-    expect(has('field-question', field('ventilation'))).toBe(true);
+  it('« neuf » tranché par une réponse : l’analyse de la planche s’applique aussi', async () => {
+    // Cartouche peu sûr : « neuf ou existant » est demandé d'abord, les hypothèses attendent la réponse.
+    const m = await read('planche_A1_archicad', (d) => {
+      d.reading!.titleBlock!.occasion = { value: 'new', confidence: 0.3, evidence: [] };
+      writeOnPlan(d, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
+    });
+    const occasion = selectOpenDoubts(m.store.getState()).find((d) => d.id === 'occasion')!;
+    expect(occasion).toBeDefined();
+    expect(selectAssumptionCards(m.store.getState())).toEqual([]);
+    act(() => m.store.getState().answerDoubt(occasion, 'new'));
+    const a = selectProject(m.store.getState()).answers;
+    expect(a.occasion).toBe('new');
+    // Ce que dit la planche est gardé, l'hypothèse n'est pas posée par-dessus.
+    expect(a.hotWater).toBe('separate-electric');
+    const heating = selectOpenDoubts(m.store.getState()).find((d) => d.id === 'heating');
+    expect(heating?.contradiction).toMatch(/Chauffe-eau électrique/);
+    // Menuiseries et ventilation deviennent des hypothèses.
+    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id).sort()).toEqual(['ventilation', 'windows']);
   });
 });
 
-// ───────────────────────────── Dossier ─────────────────────────────
+// ───────────────────────────── Contradiction répondue ─────────────────────────────
 
-describe('dossier', () => {
-  it('le pli des valeurs d’usage montre un groupe « Hypothèses de construction neuve », un « Modifier » par hypothèse', async () => {
-    newBuild();
-    const m = await readPlanche();
+describe('question posée parce que la planche contredit l’hypothèse, puis répondue (vrai moteur)', () => {
+  const simpleFlux = (d: PlanDocument): void => void writeOnPlan(d, { topic: 'ventilation', value: 'exhaust', raw: 'VMC simple flux' });
+  const groupIds = (): (string | null)[] => all('newbuild-assumption').map((x) => x.getAttribute('data-assumption'));
+
+  it('« VMC simple flux » acceptée : une réponse ordinaire, jamais dans le groupe « Hypothèses de construction neuve »', async () => {
+    const m = await read('planche_A1_archicad', simpleFlux);
+    const vent = selectOpenDoubts(m.store.getState()).find((d) => d.id === 'ventilation')!;
+    expect(vent.contradiction).toMatch(/VMC simple flux/);
+    act(() => m.store.getState().answerDoubt(vent, DOUBT_CONFIRM));
+    expect(selectProject(m.store.getState()).answers.ventilation).toBe('exhaust');
+    // Ni carte d'hypothèse ni carte « confirmée par vous ».
+    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id).sort()).toEqual(['heating', 'windows']);
+    act(() => m.store.getState().goTo('overview'));
+    expect(q('trust', field('ventilation')).getAttribute('data-assumed')).toBeNull();
+    expect(has('field-assumption', field('ventilation'))).toBe(false);
+    act(() => m.store.getState().goTo('dossier'));
+    expect(groupIds()).toEqual(['windows', 'heating']);
+    expect(q('newbuild-assumptions').textContent).not.toContain('Extraction');
+    // Après un rechargement aussi.
+    m.store.getState().flushAutosave();
+    const saved = m.storage.dump();
+    await unmount(m);
+    const again = await mount(testStore({}, saved));
+    expect(selectAssumptionCards(again.store.getState()).map((d) => d.id).sort()).toEqual(['heating', 'windows']);
+    act(() => again.store.getState().goTo('dossier'));
+    expect(groupIds()).toEqual(['windows', 'heating']);
+  });
+
+  it('acceptation groupée sur une planche contredite : ventilation et chauffage restent hors du groupe', async () => {
+    const m = await read('planche_A1_archicad', (d) => {
+      simpleFlux(d);
+      writeOnPlan(d, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
+    });
+    const asked = selectOpenDoubts(m.store.getState()).map((d) => d.id);
+    expect(asked).toEqual(expect.arrayContaining(['ventilation', 'heating']));
+    act(() => m.store.getState().confirmAllDoubts(selectOpenDoubts(m.store.getState())));
+    const a = selectProject(m.store.getState()).answers;
+    expect([a.resolvedDoubts?.ventilation, a.resolvedDoubts?.heating]).toEqual(['user', 'user']);
+    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id)).toEqual(['windows']);
+    act(() => m.store.getState().goTo('dossier'));
+    expect(groupIds()).toEqual(['windows']);
+  });
+
+  it('« je ne sais pas » sur un chauffage contredit : ni « confirmés par vous », ni « hypothèse · construction neuve »', async () => {
+    const m = await read('planche_A1_archicad', (d) => writeOnPlan(d, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' }));
+    const heating = selectOpenDoubts(m.store.getState()).find((d) => d.id === 'heating')!;
+    act(() => m.store.getState().answerDoubt(heating, DOUBT_UNKNOWN));
+    expect(selectAssumptionCards(m.store.getState()).map((d) => d.id)).not.toContain('heating');
+    act(() => m.store.getState().goTo('overview'));
+    for (const id of ['heating', 'hotWater']) expect(q('trust', field(id)).getAttribute('data-assumed'), id).toBeNull();
+  });
+});
+
+describe('toutes les hypothèses tranchées par l’expert', () => {
+  it('le bloc du dossier ne se dit plus « hypothèses » ; chaque entrée reste modifiable', async () => {
+    const m = await read('planche_A1_archicad');
+    for (const id of ['windows', 'heating', 'ventilation'] as const) {
+      const card = selectAssumptionCards(m.store.getState()).find((d) => d.id === id)!;
+      act(() => m.store.getState().saveAssumption(card, card.proposal!.value));
+    }
+    const cards = selectAssumptionCards(m.store.getState());
+    expect(cards.map((d) => [d.id, d.confirmed === true, d.assumed === true])).toEqual(
+      expect.arrayContaining([
+        ['windows', true, false],
+        ['heating', true, false],
+        ['ventilation', true, false],
+      ]),
+    );
     act(() => m.store.getState().goTo('dossier'));
     const group = q('newbuild-assumptions');
-    expect(group.closest('[data-testid="dossier-assumptions"]')).not.toBeNull();
-    expect(group.textContent).toContain('Hypothèses de construction neuve');
-    expect(all('newbuild-assumption').map((x) => x.getAttribute('data-assumption'))).toEqual(['windows', 'heating', 'ventilation']);
-    expect(all('newbuild-edit')).toHaveLength(3);
-    const vent = all('newbuild-assumption')[2]!;
-    expect(vent.textContent).toContain('Zehnder ComfoAir Q350');
-    expect(txt(q('trust', vent))).toBe('hypothèse · construction neuve');
-
-    await click(all('newbuild-edit')[2]!);
-    expect(q('assumption-card').getAttribute('data-doubt')).toBe('ventilation');
-    await act(async () => {
-      unit('zehnder-comfoair-q450').click();
-    });
-    await click(saveButton());
-    // Retour au dossier, d'où l'on venait.
-    expect(m.store.getState().step).toBe('dossier');
-    expect(has('assumption-dialog')).toBe(false);
-    expect(all('newbuild-assumption')[2]!.textContent).toContain('Zehnder ComfoAir Q450');
-    expect(q('trust', all('newbuild-assumption')[2]!).getAttribute('data-trust')).toBe('user');
-    await click('undo');
-    expect(m.store.getState().step).toBe('dossier');
-    expect(all('newbuild-assumption')[2]!.textContent).toContain('Zehnder ComfoAir Q350');
+    const entries = all('newbuild-assumption').map((x) => [x.getAttribute('data-assumption'), q('trust', x).getAttribute('data-trust')]);
+    expect(entries).toEqual([
+      ['windows', 'user'],
+      ['heating', 'user'],
+      ['ventilation', 'user'],
+    ]);
+    expect(all('assumption', group)).toHaveLength(0);
+    expect(group.getAttribute('data-settled')).toBe('true');
+    expect(group.querySelector('h3')!.textContent).toBe('Construction neuve : valeurs tranchées par vous');
+    expect(group.textContent).not.toContain('Valeurs supposées pour un bâtiment neuf');
+    expect(all('newbuild-edit', group)).toHaveLength(3);
   });
 });
 
-// ───────────────────────────── Rien ne change ailleurs ─────────────────────────────
+// ───────────────────────────── Bâtiment existant ─────────────────────────────
 
-describe('bâtiment existant, ou moteur sans hypothèse', () => {
-  it('bâtiment existant : les trois questions restent des cartes, sans hypothèse ni règle', async () => {
-    engine.occasion = 'existing';
-    engine.assumedAnswers = {};
-    engine.doubts = [card.windows({ proposal: null }), card.heating(), card.ventilation()];
-    engine.assumed = [card.windows({ assumed: true }), card.heating({ assumed: true }), card.ventilation({ assumed: true })];
-    const m = await readPlanche();
+describe('bâtiment existant (vrai moteur) : comme avant', () => {
+  it('les trois questions restent posées, sans hypothèse, sans règle, sans gamme, sans bornes nouvelles', async () => {
+    const m = await read('planche_A1_archicad', existing);
     expect(selectAssumptionCards(m.store.getState())).toEqual([]);
     expect(has('assume-rule')).toBe(false);
     expect(has('field-assumption')).toBe(false);
     expect(document.querySelector('[data-assumed="new-build"]')).toBeNull();
-    expect(q('answer-doubts').textContent).toContain('3');
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(expect.arrayContaining(['windows', 'heating', 'ventilation']));
     act(() => m.store.getState().showDoubt('ventilation'));
     expect(q('doubt-card').getAttribute('data-doubt')).toBe('ventilation');
-    // Pas de gamme proposée pour un bâtiment existant.
     expect(has('vent-units')).toBe(false);
+    await pick(choice('vent-kind', 'balanced-hr'));
+    // Saisie comme avant : un grand débit ou un rendement au-delà de la gamme n'est pas refusé.
+    await type(q('vent-flow'), '6000');
+    await type(q('vent-recovery'), '120');
+    expect(has('vent-flow-invalid')).toBe(false);
+    expect(has('vent-recovery-invalid')).toBe(false);
+    expect((q('doubt-ok') as HTMLButtonElement).disabled).toBe(false);
+    // Une saisie qui n'est pas un nombre reste refusée.
+    await type(q('vent-power'), 'abc');
+    expect((q('doubt-ok') as HTMLButtonElement).disabled).toBe(true);
     act(() => m.store.getState().goTo('dossier'));
     expect(has('newbuild-assumptions')).toBe(false);
-  });
-
-  it('construction neuve mais moteur qui ne rend aucune hypothèse : comme avant', async () => {
-    engine.occasion = 'new';
-    engine.assumedAnswers = {};
-    engine.doubts = [card.windows(), card.heating(), card.ventilation()];
-    engine.assumed = [];
-    const m = await readPlanche();
-    expect(engine.assumedCalls).toBeGreaterThan(0);
-    expect(has('assume-rule')).toBe(false);
-    expect(has('field-assumption')).toBe(false);
-    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(['windows', 'heating', 'ventilation']);
-    expect(has('field-question', field('ventilation'))).toBe(true);
-  });
-
-  it('le moteur des hypothèses en échec : aucune carte, l’écran tient', async () => {
-    newBuild();
-    engine.assumed = [null as unknown as Doubt];
-    const m = await readPlanche();
-    expect(m.store.getState().step).toBe('overview');
-    expect(has('ov-lead')).toBe(true);
-  });
-});
-
-// ───────────────────────────── Allemand ─────────────────────────────
-
-describe('en allemand', () => {
-  it('lignes, règle, carte et ventilation en allemand', async () => {
-    newBuild();
-    const m = await readPlanche();
-    act(() => m.store.getState().setLang('de'));
-    expect(txt(q('trust', field('heating')))).toBe('Annahme · Neubau');
-    expect(field('glazing').textContent).toContain('Dreifachverglasung');
-    expect(field('hotWater').textContent).toContain('Speicher im beheizten Volumen');
-    expect(field('ventilation').textContent).toContain('Zu-/Abluftanlage — Zehnder ComfoAir Q350, 104 m³/h');
-    expect(q('assume-rule').textContent).toContain('Neubau: Ich gehe von einer Dreifachverglasung');
-    expect(q('field-assumption', field('heating')).textContent).toBe('Ändern');
-    await click(q('field-assumption', field('ventilation')));
-    expect(q('assumption-dialog').textContent).toContain('Diese Annahme ändern');
-    expect(q('assumption-save').textContent).toBe('Speichern');
-    expect(q('assumption-keep').textContent).toBe('Annahme behalten');
-    const q350 = document.querySelector('[data-testid="vent-unit"][data-value="zehnder-comfoair-q350"]')!;
-    expect(q350.textContent).toContain('70 bis 270 m³/h · Wärmerückgewinnung 90 % · 0,24 W/(m³/h)');
-    expect(q('vent-design').textContent).toContain('Auslegungsvolumenstrom');
-    expect(q('vent-source').textContent).toContain('Zertifikat des Passive House Institute');
-    expect(q('vent-source').textContent).not.toMatch(/certificat|remplacer/);
-    expect(q('assumption-dialog').textContent).not.toMatch(/\b(planche|hypothèse|vous)\b/i);
-  });
-
-  it('contradiction en allemand', async () => {
-    engine.occasion = 'new';
-    engine.assumedAnswers = { ...NEW_BUILD };
-    engine.doubts = [card.windows({ contradiction: '„Zweifachverglasung“' })];
-    engine.assumed = [];
-    const m = await readPlanche();
-    act(() => m.store.getState().setLang('de'));
-    act(() => m.store.getState().showDoubt('windows'));
-    expect(q('doubt-contradiction').textContent).toBe('Das Planblatt zeigt „Zweifachverglasung“: Deshalb gehe ich nicht von einer Dreifachverglasung aus.');
   });
 });

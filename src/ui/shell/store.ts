@@ -13,7 +13,8 @@ import type { StoreApi } from 'zustand/vanilla';
 import { createContext, useContext } from 'react';
 import type { SheetReading } from '../../core/reading';
 import type { BottomKind, Lang, PlanSheet, Project, ProjectAnswers, Storey, TopClosure } from '../../core/types';
-import { applyDoubtAnswer, buildAutoProject, carryOverFromPrevious, collectAssumptionCards, collectDoubts, createEmptyProject, doubtDecision } from '../../engine';
+import { applyDoubtAnswer, buildAutoProject, carryOverFromPrevious, collectAssumptionCards, collectDoubts, createEmptyProject, followNewBuildAssumptions } from '../../engine';
+import type { DoubtAnswerContext } from '../../engine';
 import type { AutoBuild, Doubt, DoubtId } from '../../engine';
 import { projectFileErrorMessage } from '../../export';
 import { t } from '../../i18n';
@@ -224,11 +225,6 @@ export interface ShellState {
    * dialogue par-dessus l'écran courant : on revient là d'où l'on vient) ; null sinon.
    */
   assumptionId: DoubtId | null;
-  /**
-   * Cartes d'hypothèse déjà ouvertes pendant la session, avec la planche suivie : une hypothèse confirmée que le
-   * moteur ne rend plus reste modifiable. Jamais enregistrées.
-   */
-  assumptionSeen: { docId: string | null; cards: Doubt[] };
 
   setLang(lang: Lang): void;
   goTo(step: Step): void;
@@ -422,13 +418,14 @@ export function selectDeck(s: ShellState): Doubt[] {
   return result;
 }
 
-let lastAssumed: { project: Project; documents: readonly LoadedDocument[]; lang: Lang; autoDocId: string | null; all: Doubt[]; seen: ShellState['assumptionSeen']; result: Doubt[] } | null = null;
+let lastAssumed: { project: Project; documents: readonly LoadedDocument[]; lang: Lang; autoDocId: string | null; all: Doubt[]; result: Doubt[] } | null = null;
 
 /**
  * Hypothèses de construction neuve appliquées SANS question (engine/assumptions `collectAssumptionCards`) : une carte
  * par hypothèse, pour la modifier. Jamais une question posée (la même donnée posée comme question l'emporte : la
- * planche contredit l'hypothèse), jamais dans le parcours guidé. Une hypothèse déjà confirmée que le moteur ne rend
- * plus garde la carte ouverte pendant la session (toujours modifiable), tant que le bâtiment reste neuf.
+ * planche contredit l'hypothèse), jamais dans le parcours guidé. Une hypothèse déjà tranchée par l'utilisateur
+ * (confirmée ou modifiée) garde sa carte, marquée `confirmed` par le moteur : elle reste modifiable, aussi après un
+ * rechargement (la réponse est dans le projet), tant que le bâtiment reste neuf.
  */
 const NO_ASSUMPTIONS: Doubt[] = [];
 
@@ -436,23 +433,18 @@ export function selectAssumptionCards(s: ShellState): Doubt[] {
   if (!selectAutoFlow(s)) return NO_ASSUMPTIONS;
   const project = selectProject(s);
   const all = selectAllDoubts(s);
-  const seen = s.assumptionSeen;
-  if (lastAssumed && lastAssumed.project === project && lastAssumed.documents === s.documents && lastAssumed.lang === s.lang && lastAssumed.autoDocId === s.autoDocId && lastAssumed.all === all && lastAssumed.seen === seen) return lastAssumed.result;
+  if (lastAssumed && lastAssumed.project === project && lastAssumed.documents === s.documents && lastAssumed.lang === s.lang && lastAssumed.autoDocId === s.autoDocId && lastAssumed.all === all) return lastAssumed.result;
   const asked = new Set(all.map((d) => d.id));
-  let fresh: Doubt[] = [];
+  let result: Doubt[] = [];
   try {
     const sheets: PlanSheet[] = selectProjectDocuments(s).flatMap((d) => d.doc.sheets);
-    fresh = collectAssumptionCards(selectReading(s).reading, project, sheets, s.lang).filter((d) => d.assumed !== false && !asked.has(d.id));
+    result = collectAssumptionCards(selectReading(s).reading, project, sheets, s.lang, { confirmed: true }).filter((d) => d.assumed !== false && !asked.has(d.id));
   } catch {
     // Moteur en échec : aucune hypothèse à modifier plutôt qu'un écran cassé (les questions restent posées).
-    fresh = [];
-  }
-  let result = [...fresh];
-  if (seen.docId === selectReading(s).docId && project.answers.occasion !== 'existing') {
-    for (const d of seen.cards) if (!asked.has(d.id) && !result.some((x) => x.id === d.id) && doubtDecision(project, d.id) !== null) result.push(d);
+    result = [];
   }
   if (result.length === 0) result = NO_ASSUMPTIONS;
-  lastAssumed = { project, documents: s.documents, lang: s.lang, autoDocId: s.autoDocId, all, seen, result };
+  lastAssumed = { project, documents: s.documents, lang: s.lang, autoDocId: s.autoDocId, all, result };
   return result;
 }
 
@@ -573,8 +565,19 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
     const apply = (updater: (workspace: Workspace) => Workspace, options: ApplyOptions = {}): void => {
       const state = get();
       const current = state.history.present;
-      const next = updater(current);
+      let next = updater(current);
       if (next === current || (next.project === current.project && next.marks === current.marks)) return;
+      // Ventilation encore supposée (construction neuve) : son débit et son appareil suivent An après TOUTE
+      // modification du projet, y compris une correction faite dans l'éditeur de plan (contour, pièces), dans le même
+      // pas d'annulation. Rend le même projet quand rien ne change (bâtiment existant, ventilation confirmée…).
+      if (next.project !== current.project) {
+        try {
+          const followed = followNewBuildAssumptions(next.project, state.lang);
+          if (followed !== next.project) next = { ...next, project: followed };
+        } catch {
+          // Calcul de An impossible sur ce projet : la ventilation reste telle quelle (le dossier la suit de toute façon).
+        }
+      }
       if (options.silent) {
         set({ history: { ...state.history, present: next } });
         scheduleSave(next);
@@ -595,6 +598,16 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const project = updater(ws.project);
         return project === ws.project ? ws : { ...ws, project };
       }, options);
+    };
+
+    /**
+     * Ce qui a servi à poser les questions (lecture de la planche suivie et feuilles du projet) : passé au moteur avec
+     * chaque réponse, pour qu'un « neuf » tranché par l'utilisateur applique les hypothèses de construction neuve avec
+     * l'analyse de la planche (contradictions comprises), comme à la lecture.
+     */
+    const answerContext = (): DoubtAnswerContext => {
+      const state = get();
+      return { reading: selectReading(state).reading, sheets: selectProjectDocuments(state).flatMap((d) => d.doc.sheets) };
     };
 
     const stepsOf = (storey: Storey): ReturnType<typeof storeySteps> => {
@@ -832,7 +845,6 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       locateBy: null,
       doubtRecap: null,
       assumptionId: null,
-      assumptionSeen: { docId: null, cards: [] },
 
       setLang(next) {
         const previous = get().lang;
@@ -1513,6 +1525,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
 
       answerDoubt(doubt, value, edit) {
         const lang = get().lang;
+        const context = answerContext();
         // Le paquet garde la question répondue (pour « précédent »), même si le moteur ne la pose plus.
         set((st) => ({ doubtSeen: selectDeck(st), doubtRecap: null }));
         let failed = false;
@@ -1520,7 +1533,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           (ws) => {
             let project = ws.project;
             try {
-              project = applyDoubtAnswer(edit ? edit(ws.project) : ws.project, doubt, value, lang);
+              project = applyDoubtAnswer(edit ? edit(ws.project) : ws.project, doubt, value, lang, context);
             } catch {
               failed = true;
             }
@@ -1546,6 +1559,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const list = bulkAcceptable(given);
         if (list.length === 0) return;
         const lang = get().lang;
+        const context = answerContext();
         set((st) => ({ doubtSeen: selectDeck(st) }));
         const before = get().history.present;
         let failed = false;
@@ -1556,7 +1570,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
             for (const d of list) {
               const value = confirmValueOf(d);
               try {
-                project = applyDoubtAnswer(project, d, value, lang);
+                project = applyDoubtAnswer(project, d, value, lang, context);
               } catch {
                 failed = true;
               }
@@ -1612,22 +1626,19 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           set({ assumptionId: null });
           return;
         }
-        const state = get();
-        const card = selectAssumptionCards(state).find((d) => d.id === id);
-        if (!card) return;
-        const docId = selectReading(state).docId;
-        const before = state.assumptionSeen.docId === docId ? state.assumptionSeen.cards : [];
-        set({ assumptionId: id, assumptionSeen: { docId, cards: [...before.filter((d) => d.id !== id), card] } });
+        if (!selectAssumptionCards(get()).some((d) => d.id === id)) return;
+        set({ assumptionId: id });
       },
 
       saveAssumption(doubt, value, edit) {
         const lang = get().lang;
+        const context = answerContext();
         let failed = false;
         apply(
           (ws) => {
             let project = ws.project;
             try {
-              project = applyDoubtAnswer(edit ? edit(ws.project) : ws.project, doubt, value, lang);
+              project = applyDoubtAnswer(edit ? edit(ws.project) : ws.project, doubt, value, lang, context);
             } catch {
               failed = true;
             }

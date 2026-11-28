@@ -130,6 +130,62 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
+/**
+ * Classe de performance ESTIMÉE par l'outil dans un texte (« Classe de performance énergétique : B », « classe
+ * d'isolation thermique B », « Energieeffizienzklasse A »). Le libellé de l'option d'étanchéité de LuxEeB-Tool
+ * (« classe A+ ou A avec ventilation », « Klasse A+ oder A mit Lüftung ») n'est pas une classe estimée : il est
+ * retiré avant la recherche.
+ */
+const LUXEEB_AIRTIGHTNESS_OPTION = /classe A\+ ou A avec ventilation|Klasse A\+ oder A mit Lüftung/gi;
+// Mot « classe » / « Klasse » (aussi en capitales, aussi au bout d'un composé : « Energieeffizienzklasse »), jusqu'à
+// quatre mots ou une parenthèse (« (estimée) »), un séparateur facultatif (« : », « = », tiret), puis une lettre de
+// classe EN CAPITALE A à I, seule (« A+ » compris) : « classe de vitrage à choisir » ne compte pas.
+const ESTIMATED_CLASS = /(?:\b[Cc]lasse|CLASSE|[Kk]lasse|KLASSE)(?:[\s'’]+[\p{L}-]+|\s*\([^)]{0,30}\)){0,4}\s*[:=—–-]?\s*[A-I](?:\+|(?![\p{L}\d]))/u;
+function estimatedClassIn(text: string): string | null {
+  return ESTIMATED_CLASS.exec(text.replace(LUXEEB_AIRTIGHTNESS_OPTION, ''))?.[0] ?? null;
+}
+
+describe('règle « aucune classe estimée à l’écran »', () => {
+  it.each([
+    'Classe de performance énergétique : B',
+    'classe d’isolation thermique B',
+    "classe d'isolation thermique : C",
+    'classe énergétique A+',
+    'Classe A',
+    'Energieeffizienzklasse A',
+    'Wärmeschutzklasse B',
+    'Klasse C',
+    'Effizienzklasse: D',
+    'Classe de Performance Énergétique : B',
+    'Classe énergétique (estimée) : B',
+    'Classe énergétique — B',
+    'CLASSE B',
+    'Effizienzklasse = C',
+    'Gesamtenergieeffizienzklasse (geschätzt): B',
+  ])('attrape « %s »', (text) => {
+    expect(estimatedClassIn(`Résultat. ${text}. Fin`)).not.toBeNull();
+  });
+
+  it.each([
+    'Classe A+ ou A avec ventilation (n50 = 0,6)',
+    'Option « classe A+ ou A avec ventilation » (n50 = 0,6)',
+    'Option „Klasse A+ oder A mit Lüftung“ (n50 = 0,6)',
+    'Le passeport officiel et ses classes sortent de LuxEeB-Tool',
+    'Plan2CPE n’estime aucune classe.',
+    'classe de vitrage à choisir dans l’outil',
+    'classe de vitrage a choisir',
+    'Klasse für die Dämmung wählen',
+    'Les classes sortent de LuxEeB-Tool',
+    'Classe du local : Habitation',
+  ])('laisse passer « %s »', (text) => {
+    expect(estimatedClassIn(text)).toBeNull();
+  });
+
+  it('le libellé d’option retiré, une vraie classe à côté est encore attrapée', () => {
+    expect(estimatedClassIn('Classe A+ ou A avec ventilation (n50 = 0,6) · Classe de performance énergétique : B')).not.toBeNull();
+  });
+});
+
 describe('confiance d’une ligne', () => {
   it('mesurée avec une part supposée : « lu · dont n valeur supposée », jamais « hypothèse » pour toute la ligne', () => {
     expect(lineTrust([{ text: '1,20', from: 'plan', confidence: 0.7 }, { text: '0,50', from: 'default', confidence: 0 }])).toEqual({ trust: 'read', assumed: 1 });
@@ -177,7 +233,8 @@ describe.each(['planche_A1_archicad', 'planche_A2_de_titres_dessus', 'planche_2p
     expect(document.querySelector('[data-sheet="envelope"] [data-testid="copy-block"]')).not.toBeNull();
     // Le pied : ce qui reste à faire, jamais de classe.
     expect(q('still-in-luxeeb').textContent).toContain('signés par vous');
-    expect(document.body.textContent).not.toMatch(/classe\s+[A-I]\b|Klasse\s+[A-I]\b/);
+    // Jamais de classe de performance estimée (le libellé de l'option d'étanchéité de l'outil n'en est pas une).
+    expect(estimatedClassIn(document.body.textContent ?? '')).toBeNull();
   });
 });
 

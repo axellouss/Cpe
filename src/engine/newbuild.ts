@@ -62,6 +62,10 @@ const MESSAGES: Dictionary = {
     'newbuild.unitSource.phi': 'certificat Passive House Institute (base des composants, consultée le 28.11.2026)',
     'doubt.newbuild.confirmed': 'Confirmé par la planche : {what}',
     'doubt.newbuild.notWritten': 'Rien d’écrit sur la planche à ce sujet : hypothèse de construction neuve.',
+    'doubt.newbuild.byUser': 'Tranché par vous ; vous pouvez encore le modifier.',
+    'doubt.windows.questionConfirmed': 'Menuiseries : valeurs confirmées par vous. À modifier ?',
+    'doubt.heating.questionConfirmed': 'Chauffage et eau chaude : confirmés par vous. À modifier ?',
+    'doubt.ventilation.questionConfirmed': 'Ventilation : confirmée par vous. À modifier ?',
     'doubt.windows.questionAssumed': 'Construction neuve : triple vitrage supposé ({count} types de fenêtres, valeurs d’usage). À modifier ?',
     'doubt.windows.questionAssumed.one': 'Construction neuve : triple vitrage supposé ({count} type de fenêtre, valeurs d’usage). À modifier ?',
     'doubt.windows.questionContradiction': 'Menuiseries ({count} types) : la planche ne dit pas triple vitrage. Quelles valeurs prendre ?',
@@ -105,6 +109,10 @@ const MESSAGES: Dictionary = {
     'newbuild.unitSource.phi': 'Zertifikat des Passive House Institute (Komponentendatenbank, abgerufen am 28.11.2026)',
     'doubt.newbuild.confirmed': 'Vom Plan bestätigt: {what}',
     'doubt.newbuild.notWritten': 'Der Plan sagt dazu nichts: Annahme für einen Neubau.',
+    'doubt.newbuild.byUser': 'Von Ihnen festgelegt; weiterhin änderbar.',
+    'doubt.windows.questionConfirmed': 'Fenster: von Ihnen bestätigte Werte. Ändern?',
+    'doubt.heating.questionConfirmed': 'Heizung und Warmwasser: von Ihnen bestätigt. Ändern?',
+    'doubt.ventilation.questionConfirmed': 'Lüftung: von Ihnen bestätigt. Ändern?',
     'doubt.windows.questionAssumed': 'Neubau: Dreifachverglasung angenommen ({count} Fenstertypen, Erfahrungswerte). Ändern?',
     'doubt.windows.questionAssumed.one': 'Neubau: Dreifachverglasung angenommen ({count} Fenstertyp, Erfahrungswerte). Ändern?',
     'doubt.windows.questionContradiction': 'Fenster ({count} Typen): Der Plan nennt keine Dreifachverglasung. Welche Werte?',
@@ -184,10 +192,19 @@ export function unitSourceText(unit: VentilationUnit, lang: Lang): string {
   return unit.source;
 }
 
-/** Appareil de la gamme d'après son nom affiché (« Zehnder ComfoAir Q350 »). */
+/**
+ * Appareil de la gamme d'une désignation enregistrée dans `answers.ventilationUnit`.
+ *
+ * CONVENTION (moteur, interface, dossier, fichier de projet) : `answers.ventilationUnit` porte le NOM AFFICHÉ de
+ * l'appareil (« Zehnder ComfoAir Q350 »), ou le nom libre d'un autre appareil tel que l'expert l'a écrit. C'est ce
+ * que le dossier montre et ce que l'expert reporte dans LuxEeB-Tool. Pour rouvrir un projet écrit autrement, la
+ * lecture accepte aussi l'identifiant de la gamme (« zehnder-comfoair-q350 ») et ignore la casse et les espaces en
+ * trop. null : autre appareil (hors de la gamme) ou rien.
+ */
 export function ventilationUnitByName(name: string | null | undefined): VentilationUnit | null {
-  if (!name) return null;
-  return VENTILATION_UNITS.find((u) => ventilationUnitName(u) === name) ?? null;
+  const d = (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!d) return null;
+  return VENTILATION_UNITS.find((u) => u.id === d || ventilationUnitName(u).toLowerCase() === d) ?? null;
 }
 
 /**
