@@ -187,6 +187,13 @@ export interface Doubt {
   effectShare: number | null;
   confidence: number;
   signals: Signal[];
+  /**
+   * Vrai pour une hypothèse de construction neuve appliquée SANS question (triple vitrage, pompe à chaleur
+   * air/eau et ballon dans le volume chauffé, ventilation double flux par défaut) : la carte sert à la modifier.
+   */
+  assumed?: boolean;
+  /** Raison lue sur la planche qui contredit une hypothèse de construction neuve (la question est alors posée). */
+  contradiction?: string | null;
   /** Endroit de la planche qui appuie la question (page à partir de 1, boîte en uf), quand il est connu. */
   where?: { page: number; box: BBox; sheetId?: string | null };
   /**

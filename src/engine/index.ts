@@ -126,3 +126,15 @@ export function roofRidgeChoices(model: BuildingModel): RidgeChoice[] {
 }
 export type { RidgeChoice } from './roof';
 export { applyDoubtAnswer, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild } from './auto';
+export { collectAssumptionCards, NEW_BUILD_ASSUMED, type NewBuildAssumedId } from './assumptions';
+export {
+  AIR_VOLUME_HEIGHT,
+  MIN_AIR_CHANGE,
+  VENTILATION_HOURS_PER_DAY,
+  VENTILATION_UNITS,
+  designAirFlow,
+  pickVentilationUnit,
+  ventilationUnitById,
+  ventilationUnitName,
+  type VentilationUnit,
+} from './ventilation';

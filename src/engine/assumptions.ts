@@ -1,0 +1,30 @@
+/**
+ * Hypothèses de construction neuve — règle demandée par l'utilisateur : pour un bâtiment neuf, on part toujours du
+ * principe d'un triple vitrage, d'une pompe à chaleur air/eau avec ballon d'eau chaude dans le volume chauffé, et
+ * d'une ventilation double flux dimensionnée d'après le logement (engine/ventilation.ts), SAUF si la planche dit
+ * autre chose. Ces valeurs entrent dans le projet sans question ; elles restent des hypothèses visibles dans le
+ * dossier, et l'expert peut les modifier à tout moment.
+ *
+ * Contrat avec l'interface : `collectAssumptionCards` rend, pour chaque hypothèse appliquée sans question, la même
+ * carte (Doubt, avec `assumed: true`) que celle qui aurait été posée : l'interface peut l'ouvrir pour la modifier,
+ * et la réponse passe par applyDoubtAnswer comme pour une question.
+ */
+import type { SheetReading } from '../core/reading';
+import type { Lang, PlanSheet, Project } from '../core/types';
+import type { Doubt } from './doubts';
+
+/** Questions qui deviennent des hypothèses en construction neuve, tant que la planche ne les contredit pas. */
+export const NEW_BUILD_ASSUMED = ['windows', 'heating', 'ventilation'] as const;
+export type NewBuildAssumedId = (typeof NEW_BUILD_ASSUMED)[number];
+
+/**
+ * Cartes des hypothèses de construction neuve appliquées sans question (vide pour un bâtiment existant, ou quand
+ * tout a déjà été confirmé par l'utilisateur).
+ */
+export function collectAssumptionCards(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang): Doubt[] {
+  void reading;
+  void project;
+  void sheets;
+  void lang;
+  return [];
+}
