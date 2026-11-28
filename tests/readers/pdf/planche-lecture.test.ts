@@ -11,7 +11,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { ReadProgress } from '../../../src/readers';
 import type { DetectedOpening, PlanDocument, PlanSheet, Vec2 } from '../../../src/core/types';
-import { buildAutoProject, collectDoubts, createEmptyProject, deriveSheets, MAX_AUTO_DOUBTS } from '../../../src/engine';
+import { buildAutoProject, collectAssumptionCards, collectDoubts, createEmptyProject, deriveSheets, designAirFlow, MAX_AUTO_DOUBTS, pickVentilationUnit, ventilationUnitName } from '../../../src/engine';
+import { buildDossier } from '../../../src/export';
 import { readPdfDetailed } from '../../../src/readers/pdf';
 import type { PdfReadDetails } from '../../../src/readers/pdf';
 import { ringArea } from '../../../src/readers/pdf/planar';
@@ -342,5 +343,41 @@ describe.each(KEYS)('planche %s : projet automatique et questions restantes', (k
     expect(ids, key).not.toContain('scale');
     if ((doc.reading!.north?.marginDeg ?? 0) >= 10) expect(ids, key).not.toContain('north');
     for (const d of doubts) expect(d.question.length, `${key} ${d.id}`).toBeGreaterThan(0);
+  });
+});
+
+// ───────────────────────────── Construction neuve : hypothèses sur le document lu ─────────────────────────────
+
+describe.each(['A1', 'A2', 'P2'] as const)('planche %s lue : hypothèses de construction neuve', (key) => {
+  it('ni menuiseries, ni chauffage, ni ventilation à demander ; trois cartes ; hypothèses dans le dossier avec leurs sources', async () => {
+    const { doc } = await load(key);
+    const lang = key === 'A2' ? 'de' : 'fr';
+    const p = buildAutoProject(doc, createEmptyProject(lang), lang).project;
+    expect(p.answers.occasion, key).toBe('new');
+    const ids = collectDoubts(doc.reading, p, doc.sheets, lang).map((d) => d.id as string);
+    for (const id of ['windows', 'heating', 'ventilation']) expect(ids, `${key} ${ids.join(', ')}`).not.toContain(id);
+    const cards = collectAssumptionCards(doc.reading, p, doc.sheets, lang);
+    expect(cards.map((d) => d.id).sort(), key).toEqual(['heating', 'ventilation', 'windows']);
+    const flow = designAirFlow(deriveSheets(p, lang).totals.an);
+    expect(p.answers.ventilationFlow).toBe(flow);
+    expect(p.answers.ventilationUnit).toBe(ventilationUnitName(pickVentilationUnit(flow)!));
+    const d = buildDossier(p, doc.sheets, lang, { reading: doc.reading! });
+    const group = d.assumptions.filter((x) => x.group === 'new-build').map((x) => x.key);
+    expect(group).toEqual(expect.arrayContaining(['proposed:windowGeneration', 'proposed:heatGenerator', 'proposed:ventilationUnit', 'proposed:ventilationFlow']));
+    const vent = d.sections.find((s) => s.key === 'ventilation')!;
+    expect(vent.fields.find((f) => f.key === 'unit')!.value).toMatchObject({ text: p.answers.ventilationUnit, from: 'default' });
+    // Planche A1 : « PAC » dessinée dehors et « Boiler » dans le local technique confirment l'hypothèse du chauffage.
+    if (key === 'A1') expect(p.answers.proposed!['heatGenerator']!.source).toMatch(/confirmée par la planche : « PAC »/);
+  });
+
+  it('le même document, pour un bâtiment existant : les questions restent', async () => {
+    const { doc } = await load(key);
+    const lang = key === 'A2' ? 'de' : 'fr';
+    const existing = structuredClone(doc);
+    existing.reading!.titleBlock = { ...existing.reading!.titleBlock!, occasion: { value: 'existing', confidence: 0.9, evidence: [{ source: 'title-block' }] } };
+    const p = buildAutoProject(existing, createEmptyProject(lang), lang).project;
+    const ids = collectDoubts(existing.reading, p, existing.sheets, lang).map((d) => d.id as string);
+    expect(ids, key).toEqual(expect.arrayContaining(['windows', 'heating', 'ventilation']));
+    expect(collectAssumptionCards(existing.reading, p, existing.sheets, lang)).toEqual([]);
   });
 });

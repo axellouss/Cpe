@@ -202,6 +202,7 @@ export function integrateReading(pages: readonly RawPage[], doc: PlanDocument, o
     reading.north = text.north;
     reading.equipment = text.equipment;
     reading.systems = text.systems;
+    if (text.systemMentions.length > 0) reading.systemMentions = text.systemMentions;
     reading.openingPairs = text.openingPairs;
     reading.glazing = text.glazing;
     log.push(...text.log);

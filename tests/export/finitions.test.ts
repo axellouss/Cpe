@@ -6,9 +6,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Dossier, DossierValue } from '../../src/core/cpe';
 import type { Lang, PlanDocument, Project } from '../../src/core/types';
-import { applyDoubtAnswer, buildAutoProject, collectDoubts, createEmptyProject, deriveSheets, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtId } from '../../src/engine';
+import { applyDoubtAnswer, buildAutoProject, collectAssumptionCards, collectDoubts, createEmptyProject, deriveSheets, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtId } from '../../src/engine';
 import { buildDossier, buildGuide, countAssumptions, parseProject, reportHtml, serializeProject, sheetsToCsv } from '../../src/export';
-import { documentFromTruth, readPlancheTruth, type Truth } from '../engine/auto-planche';
+import { documentFromTruth, readPlancheTruth, writeOnPlan, type Truth } from '../engine/auto-planche';
 
 let truth: Truth;
 beforeAll(async () => {
@@ -21,7 +21,8 @@ const setup = (lang: Lang = 'fr'): { doc: PlanDocument; project: Project } => {
 };
 const dossierOf = (doc: PlanDocument, p: Project, lang: Lang = 'fr'): Dossier => buildDossier(p, doc.sheets, lang, { reading: doc.reading! });
 const answer = (doc: PlanDocument, p: Project, id: DoubtId, value: string, lang: Lang = 'fr'): Project => {
-  const d = collectDoubts(doc.reading, p, doc.sheets, lang).find((x) => x.id === id);
+  // Une question posée, ou la carte d'une hypothèse de construction neuve appliquée sans question.
+  const d = [...collectDoubts(doc.reading, p, doc.sheets, lang), ...collectAssumptionCards(doc.reading, p, doc.sheets, lang)].find((x) => x.id === id);
   if (!d) throw new Error(`question ${id} absente`);
   return applyDoubtAnswer(p, d, value, lang);
 };
@@ -96,7 +97,9 @@ describe('exports : la provenance suit les réponses, comme à l’écran', () =
   });
 
   it('réponse seulement proposée (émission, températures) : « valeur par défaut » dans le CSV, jamais « confirmé par l’expert »', () => {
-    const { doc, project } = setup();
+    // La QUESTION du chauffage (et non la carte d'hypothèse) : posée parce que la planche écrit un chauffe-eau électrique.
+    const doc = writeOnPlan(documentFromTruth(truth), { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
+    const project = buildAutoProject(doc, createEmptyProject('fr'), 'fr').project;
     const next = answer(doc, project, 'heating', DOUBT_CONFIRM);
     const csv = sheetsToCsv(deriveSheets(next, 'fr'), next, 'fr');
     expect(csvLine(csv, /^Installation de chauffage;/)).toMatch(/confirmé par l'expert$/);

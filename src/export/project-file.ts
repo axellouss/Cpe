@@ -20,6 +20,7 @@
  */
 import { LUXEEB_ELEMENT_TYPES, MATERIAL_KEYS, type ConstructionLayer, type FacadeView, type GroundData, type WindowGeometry } from '../core/cpe';
 import type {
+  ProposedAnswer,
   BottomClosure,
   BuildingModel,
   Construction,
@@ -344,9 +345,12 @@ function recordOf<T>(reader: Reader<T>): Reader<Record<string, T>> {
   };
 }
 
-const readProposal: Reader<{ confidence: number; source: string }> = (value, path) => {
+const readProposal: Reader<ProposedAnswer> = (value, path) => {
   const o = asObject(value, path);
-  return { confidence: field(o, 'confidence', path, asNumber), source: field(o, 'source', path, asString) };
+  const out: ProposedAnswer = { confidence: field(o, 'confidence', path, asNumber), source: field(o, 'source', path, asString) };
+  // Hypothèse de construction neuve (champ facultatif) : gardée, pour qu'elle reste une hypothèse à la reprise.
+  if (o.assumption === 'new-build') out.assumption = 'new-build';
+  return out;
 };
 
 const readStorey: Reader<Storey> = (value, path) => {

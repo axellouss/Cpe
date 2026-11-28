@@ -480,6 +480,11 @@ export interface DossierAssumption {
   sheet: DossierSheetKey;
   text: string;
   source: string;
+  /**
+   * 'new-build' : hypothèse de construction neuve (menuiseries, chauffage, eau chaude, ventilation), à montrer sous
+   * l'intitulé « Hypothèses de construction neuve » (clé de message export.dossier.assumptions.newBuild).
+   */
+  group?: 'new-build';
 }
 
 export interface DossierSection {

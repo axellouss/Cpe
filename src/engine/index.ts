@@ -128,6 +128,18 @@ export type { RidgeChoice } from './roof';
 export { applyDoubtAnswer, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild } from './auto';
 export { collectAssumptionCards, NEW_BUILD_ASSUMED, type NewBuildAssumedId } from './assumptions';
 export {
+  analyzeNewBuild,
+  applyNewBuildAssumptions,
+  followNewBuildAssumptions,
+  isNewBuildAssumed,
+  newBuildApplied,
+  NEW_BUILD_MARK,
+  removeNewBuildAssumptions,
+  ventilationUnitByName,
+  type NewBuildFinding,
+} from './newbuild';
+export { newBuildSettled } from './doubts';
+export {
   AIR_VOLUME_HEIGHT,
   MIN_AIR_CHANGE,
   VENTILATION_HOURS_PER_DAY,

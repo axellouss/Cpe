@@ -9,6 +9,7 @@ import type { Lang, PlanDocument, Project } from '../../src/core/types';
 import {
   applyDoubtAnswer,
   buildAutoProject,
+  collectAssumptionCards,
   collectDoubts,
   createEmptyProject,
   deriveSheets,
@@ -18,7 +19,7 @@ import {
   type Doubt,
   type DoubtId,
 } from '../../src/engine';
-import { documentFromTruth, readPlancheTruth, type DocOptions, type PlancheName, type Truth } from './auto-planche';
+import { documentFromTruth, readPlancheTruth, writeOnPlan, type DocOptions, type PlancheName, type Truth } from './auto-planche';
 import { deepFreeze } from './helpers';
 import type { OpeningHeights } from '../../src/engine/provenance';
 
@@ -41,8 +42,9 @@ function scenario(name: PlancheName, options: DocOptions = {}, patch?: (doc: Pla
 }
 
 const doubtsOf = (s: Scenario, project: Project = s.project): Doubt[] => collectDoubts(s.doc.reading, project, s.doc.sheets, s.lang);
+// Une question posée, ou la carte d'une hypothèse de construction neuve appliquée sans question.
 const ask = (s: Scenario, id: DoubtId): Doubt => {
-  const d = doubtsOf(s).find((x) => x.id === id);
+  const d = [...doubtsOf(s), ...collectAssumptionCards(s.doc.reading, s.project, s.doc.sheets, s.lang)].find((x) => x.id === id);
   if (!d) throw new Error(`question ${id} absente`);
   return d;
 };
@@ -51,9 +53,10 @@ const ask = (s: Scenario, id: DoubtId): Doubt => {
 const SCENARIOS: Record<DoubtId, { make: () => Scenario; free?: string[] }> = {
   'an-unlabelled': { make: () => scenario('planche_A1_archicad'), free: ['7,5'] },
   materials: { make: () => scenario('planche_A1_archicad') },
-  windows: { make: () => scenario('planche_A1_archicad') },
-  ventilation: { make: () => scenario('planche_A1_archicad') },
-  heating: { make: () => scenario('planche_A1_archicad') },
+  // Construction neuve : ces trois questions ne sont posées que si la planche contredit l'hypothèse (sinon, carte).
+  windows: { make: () => scenario('planche_A1_archicad', {}, (doc) => writeOnPlan(doc, { topic: 'glazing', value: 'double', raw: 'Double vitrage' })) },
+  ventilation: { make: () => scenario('planche_A1_archicad', {}, (doc) => writeOnPlan(doc, { topic: 'ventilation', value: 'exhaust', raw: 'VMC simple flux' })) },
+  heating: { make: () => scenario('planche_A1_archicad', {}, (doc) => writeOnPlan(doc, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' })) },
   'thermal-bridges': { make: () => scenario('planche_A1_archicad') },
   occasion: { make: () => scenario('planche_sans_titres') },
   attached: {

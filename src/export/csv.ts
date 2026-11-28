@@ -182,7 +182,13 @@ export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang):
   blank();
   lines.push(line([t(lang, 'export.csv.section.dossierAssumptions')]));
   lines.push(line([t(lang, 'export.common.value'), t(lang, 'export.dossier.col.source')]));
-  for (const a of dossier.assumptions) lines.push(line([a.text, a.source]));
+  let group: string | undefined;
+  for (const a of dossier.assumptions) {
+    // Hypothèses de construction neuve : sous leur intitulé.
+    if (a.group && a.group !== group) lines.push(line([t(lang, 'export.dossier.assumptions.newBuild')]));
+    group = a.group;
+    lines.push(line([a.text, a.source]));
+  }
   if ((dossier.answeredDoubts ?? []).length > 0) {
     blank();
     lines.push(line([t(lang, 'export.dossier.doubts.title')]));

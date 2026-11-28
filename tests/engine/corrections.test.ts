@@ -7,7 +7,7 @@ import type { PlanDocument, Project } from '../../src/core/types';
 import { applyDoubtAnswer, buildAutoProject, collectDoubts, createEmptyProject, deriveSheets, DOUBT_CONFIRM, DOUBT_UNKNOWN, isPlanDoubt, MAX_AUTO_DOUBTS } from '../../src/engine';
 import type { OpeningHeights } from '../../src/engine/provenance';
 import { outwardSide, partyEvidence } from '../../src/engine/party';
-import { documentFromTruth, PLANCHES, readPlancheTruth, type DocOptions, type PlancheName, type Truth } from './auto-planche';
+import { documentFromTruth, PLANCHES, readPlancheTruth, writeOnPlan, type DocOptions, type PlancheName, type Truth } from './auto-planche';
 
 const truths = new Map<PlancheName, Truth>();
 beforeAll(async () => {
@@ -254,7 +254,8 @@ describe('surfaces sans étiquette : réponse globale ou niveau par niveau', () 
 
 describe('mineurs du verdict', () => {
   it('réponse « chauffage » : seul le générateur est « vous » ; eau chaude, ballon, émission restent proposés', () => {
-    const doc = docOf('planche_A1_archicad');
+    // Construction neuve : la question n'est posée que si la planche contredit l'hypothèse (ici, chauffe-eau écrit).
+    const doc = writeOnPlan(docOf('planche_A1_archicad'), { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
     const auto = build(doc);
     const q = doubts(doc, auto.project).find((d) => d.id === 'heating')!;
     const next = applyDoubtAnswer(auto.project, q, 'heat-pump-air', 'fr').answers;

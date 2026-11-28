@@ -14,7 +14,7 @@
  */
 import type { ConstructionSummary, EnvelopeRow, Lang, LuxeebSheets, Project, Provenance, Sourced, WindowSummary } from '../core/types';
 import { t } from '../i18n';
-import { enumText, generatorText, insulationText, integerText, yesNoText } from './answers';
+import { answerProvenance, enumText, generatorText, insulationText, integerText, yesNoText } from './answers';
 import {
   cleanText,
   excelSafeText,
@@ -131,8 +131,8 @@ function numberItem(key: string, label: string, value: number, unit: string, fro
 }
 
 /** Réponse en clair pour une liste déroulante de l'outil : rien à coller. */
-function hintItem(lang: Lang, key: string, label: string, answer: string | null, note: string): GuideItem {
-  return answer === null ? item(key, label, DASH, '', null, `${t(lang, 'export.note.missing')} ${note}`) : item(key, label, answer, '', 'user', note);
+function hintItem(lang: Lang, key: string, label: string, answer: string | null, note: string, from: Provenance = 'user'): GuideItem {
+  return answer === null ? item(key, label, DASH, '', null, `${t(lang, 'export.note.missing')} ${note}`) : item(key, label, answer, '', from, note);
 }
 
 function quoteList(lang: Lang, terms: readonly string[]): string {
@@ -335,7 +335,7 @@ function windowsSection(sheets: LuxeebSheets, project: Project, lang: Lang): Gui
   const items: GuideItem[] = [];
   const generation = enumText(lang, 'windowGeneration', project.answers.windowGeneration);
   if (generation !== null) {
-    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', 'user', t(lang, 'export.note.windowGeneration')));
+    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', answerProvenance(project.answers, 'windowGeneration').from, t(lang, 'export.note.windowGeneration')));
   }
   const table = guideTable(
     'windowTypes',
@@ -621,7 +621,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
           ventilationLabel,
           enumText(lang, 'ventilation', a.ventilation) ?? DASH,
           '',
-          'user',
+          answerProvenance(a, 'ventilation').from,
           tr(`export.note.ventilation.${a.ventilation}`, ventilationParams),
         ),
   );
@@ -653,6 +653,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       termLabel(lang, PA.control, 'export.tr.emission'),
       enumText(lang, 'emission', a.heatEmission),
       tr('export.note.emission', { field: PA.control }),
+      answerProvenance(a, 'heatEmission').from,
     ),
   );
 
@@ -663,7 +664,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       : a.occasion === 'new'
         ? tr('export.note.heating.new', { sheet: S.heating, fields: quoteList(lang, [H.system, H.mainDistribution, H.risers, H.generator, H.subsystem, H.carrier]) })
         : tr('export.note.heating.unknown', { sheet: S.heating, sheetExisting: S.heatingExisting });
-  items.push(hintItem(lang, 'remaining.heating', termLabel(lang, M.heating, 'export.tr.heating'), generatorText(lang, project), heatingNote));
+  items.push(hintItem(lang, 'remaining.heating', termLabel(lang, M.heating, 'export.tr.heating'), generatorText(lang, project), heatingNote, answerProvenance(a, 'heatGenerator').from));
   const heatingYear = integerText(a.heatGeneratorYear);
   if (heatingYear !== null) {
     items.push(item('remaining.heatingYear', tr('export.label.heatingYear'), heatingYear, heatingYear, 'user', tr('export.note.heatingYear')));
@@ -675,6 +676,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       termLabel(lang, H.solarThermal, 'export.tr.solarThermal'),
       yesNoText(lang, a.solarThermal),
       tr('export.note.solarThermal', { field: H.solarThermal }),
+      answerProvenance(a, 'solarThermal').from,
     ),
   );
 
@@ -686,6 +688,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       termLabel(lang, M.hotWater, 'export.tr.hotWater'),
       enumText(lang, 'hotWater', a.hotWater),
       tr('export.note.hotWater', { sheet: S.hotWater, fields: quoteList(lang, [HW.supply, HW.storageLocation, HW.storageKind, HW.generator, HW.subsystem]) }),
+      answerProvenance(a, 'hotWater').from,
     ),
   );
 
@@ -693,7 +696,7 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
   items.push(item('remaining.auxiliary', termLabel(lang, M.auxiliary, 'export.tr.auxiliary'), expertChoice, '', null, tr('export.note.auxiliary')));
 
   // Photovoltaïque (absent du manuel v1.7)
-  items.push(hintItem(lang, 'remaining.photovoltaic', tr('export.label.photovoltaic'), yesNoText(lang, a.photovoltaic), tr('export.note.photovoltaic')));
+  items.push(hintItem(lang, 'remaining.photovoltaic', tr('export.label.photovoltaic'), yesNoText(lang, a.photovoltaic), tr('export.note.photovoltaic'), answerProvenance(a, 'photovoltaic').from));
 
   return {
     key: 'remaining',

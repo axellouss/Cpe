@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Lang, PlanDocument, Project, Storey } from '../../src/core/types';
 import {
+  collectAssumptionCards,
   applyDoubtAnswer,
   buildAutoProject,
   collectDoubts,
@@ -34,6 +35,8 @@ beforeAll(async () => {
 
 const build = (doc: PlanDocument, lang: Lang = 'fr'): Project => buildAutoProject(doc, createEmptyProject(lang), lang).project;
 const doubtsOf = (doc: PlanDocument, p: Project): Doubt[] => collectDoubts(doc.reading, p, doc.sheets, 'fr');
+// Questions et cartes des hypothèses de construction neuve (menuiseries, chauffage, ventilation appliqués sans question).
+const cardsOf = (doc: PlanDocument, p: Project): Doubt[] => [...doubtsOf(doc, p), ...collectAssumptionCards(doc.reading, p, doc.sheets, 'fr')];
 const openingsOf = (p: Project): OpeningHeights[] => p.model.storeys.flatMap((s) => s.openings) as OpeningHeights[];
 
 // ───────────────────────────── 1. Hauteurs de baies sans proposition ─────────────────────────────
@@ -145,7 +148,7 @@ describe('convention des hauteurs de baies : tout suit le choix', () => {
     const doc = withHeights(0.1);
     let p = build(doc);
     // Menuiseries confirmées d'abord : leurs valeurs doivent suivre sur les types refaits.
-    const windows = doubtsOf(doc, p).find((d) => d.id === 'windows')!;
+    const windows = cardsOf(doc, p).find((d) => d.id === 'windows')!;
     p = applyDoubtAnswer(p, windows, DOUBT_CONFIRM, 'fr');
     const before = deriveSheets(p, 'fr');
     const q = doubtsOf(doc, p).find((d) => d.id === 'opening-heights')!;

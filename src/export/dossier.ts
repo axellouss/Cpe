@@ -36,7 +36,7 @@ import {
 } from '../core/cpe';
 import { CONFIDENCE_SINGLE_SOURCE, type SheetReading } from '../core/reading';
 import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, WindowType } from '../core/types';
-import { collectDoubts, deriveSheets } from '../engine';
+import { collectDoubts, deriveSheets, followNewBuildAssumptions, VENTILATION_HOURS_PER_DAY } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
 import { computeU, meanU, precalculatedUw } from '../engine/uvalue';
@@ -136,6 +136,12 @@ const PROPOSED_LABEL_KEY: Readonly<Record<string, string>> = {
   hotWaterStorageInside: 'export.dossier.proposed.hotWaterStorageInside',
   thermalBridges: 'export.dossier.proposed.thermalBridges',
   thermalMass: 'export.dossier.proposed.thermalMass',
+  windowGeneration: 'export.dossier.proposed.windowGeneration',
+  ventilationUnit: 'export.dossier.proposed.ventilationUnit',
+  ventilationFlow: 'export.dossier.proposed.ventilationFlow',
+  heatRecovery: 'export.dossier.proposed.heatRecovery',
+  fanPower: 'export.dossier.proposed.fanPower',
+  airtightness: 'export.dossier.proposed.airtightness',
 };
 /** Groupe de libellés (export.enum.<groupe>) de chaque réponse à choix. */
 const ENUM_GROUP: Readonly<Record<string, string>> = {
@@ -145,6 +151,7 @@ const ENUM_GROUP: Readonly<Record<string, string>> = {
   heatEmission: 'emission',
   hotWater: 'hotWater',
   ventilation: 'ventilation',
+  windowGeneration: 'windowGeneration',
 };
 const MASS_KEY = { heavy: 'export.dossier.thermalMass.heavy', other: 'export.dossier.thermalMass.other' } as const;
 
@@ -158,7 +165,9 @@ export interface DossierOptions {
 }
 
 /** Le dossier CPE complet, feuille par feuille dans l'ordre de LuxEeB-Tool 6.25. */
-export function buildDossier(project: Project, sheets: readonly PlanSheet[], lang: Lang, options: DossierOptions = {}): Dossier {
+export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang: Lang, options: DossierOptions = {}): Dossier {
+  // Ventilation encore supposée (construction neuve) : son débit et son appareil suivent la surface An du projet.
+  const project = followNewBuildAssumptions(input, lang);
   const derived = options.derived ?? deriveSheets(project, lang);
   const model = project.model;
   const a = project.answers;
@@ -170,9 +179,15 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
     listed.add(x.key);
     assumptions.push(x);
   };
+  // Menuiseries d'une construction neuve : le triple vitrage est une hypothèse de construction neuve ; les valeurs
+  // d'usage des fenêtres et des portes sont listées dans ce groupe, avec cette source.
+  const windowsNewBuild = a.proposed?.windowGeneration?.assumption === 'new-build';
+  const NEW_BUILD_KEY = /^(window:|own:door)/;
   const assume = (key: string, sheet: DossierSheetKey, what: string, s: { from: Provenance; source?: string; note?: string } | null | undefined): void => {
     if (s && (s.from === 'default' || s.from === 'estimate')) {
-      push({ key, sheet, text: what, source: s.source ?? s.note ?? t(lang, 'export.dossier.assumption.noSource') });
+      const source = s.source ?? s.note ?? t(lang, 'export.dossier.assumption.noSource');
+      if (windowsNewBuild && NEW_BUILD_KEY.test(key)) push({ key, sheet, text: what, source: t(lang, 'export.dossier.newBuild.windows', { source }), group: 'new-build' });
+      else push({ key, sheet, text: what, source });
     }
   };
 
@@ -184,6 +199,12 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
     if (!clean) return EMPTY;
     const how = answerFrom(...keys);
     return val(excelSafeText(clean), how.from, { ...(how.confidence !== undefined ? { confidence: how.confidence } : {}), ...(how.source ? { source: how.source } : {}) });
+  };
+
+  const answerNumber = (value: number | null | undefined, digits: number, ...keys: string[]): DossierValue => {
+    if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY;
+    const how = answerFrom(...keys);
+    return num(value, how.from, digits, { ...(how.confidence !== undefined ? { confidence: how.confidence } : {}), ...(how.source ? { source: how.source } : {}) });
   };
 
   const sections = new Map<DossierSheetKey, DossierSection>();
@@ -312,7 +333,7 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
       const clearCell = clear
         ? num(z.clearHeight, weakestOf([z.from, clear.from]) ?? z.from, 2, { ...(clear.confidence !== undefined ? { confidence: clear.confidence } : {}), ...(clear.note ? { source: clear.note } : {}) })
         : num(z.clearHeight, z.from);
-      return { id: z.id, cells: [text(z.label, 'plan'), num(1, 'calc', 0), EMPTY, num(z.area, z.from), clearCell, text(a.ventilationUnit ?? null)] };
+      return { id: z.id, cells: [text(z.label, 'plan'), num(1, 'calc', 0), EMPTY, num(z.area, z.from), clearCell, answerText(a.ventilationUnit ?? null, 'ventilationUnit')] };
     }),
   });
   const V = LUXEEB_COLUMNS.volumes;
@@ -331,10 +352,12 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
   };
   S('ventilation').fields.push(
     field('kind', L('Lüftung', 'Ventilation'), answerText(enumText(lang, 'ventilation', a.ventilation), 'ventilation')),
-    field('unit', VT.unit, text(a.ventilationUnit ?? null)),
-    field('flow', VT.flow, num(a.ventilationFlow, 'user', 1)),
-    field('recovery', VT.recovery, num(a.heatRecovery, 'user', 2)),
-    field('power', VT.power, num(a.fanPower, 'user', 2)),
+    field('unit', VT.unit, answerText(a.ventilationUnit ?? null, 'ventilationUnit')),
+    field('flow', VT.flow, answerNumber(a.ventilationFlow, 1, 'ventilationFlow')),
+    // Durée de fonctionnement d'une ventilation mécanique de logement : 24 h/j, avec la provenance du choix.
+    field('hours', VT.hours, a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust' ? answerNumber(VENTILATION_HOURS_PER_DAY, 0, 'ventilation') : EMPTY),
+    field('recovery', VT.recovery, answerNumber(a.heatRecovery, 2, 'heatRecovery')),
+    field('power', VT.power, answerNumber(a.fanPower, 2, 'fanPower')),
     field('airtightness', VT.airtightness, answerText(a.airtightness ? t(lang, AIRTIGHTNESS_KEY[a.airtightness]) : null, 'airtightness')),
     // Option « classe A » : n50 = 0,6 est fixé par l'outil (le choix de l'option, lui, est celui de l'utilisateur).
     field('n50', VT.n50, a.airtightness === 'class-a-with-ventilation' ? n50OfOption() : num(a.n50, 'user')),
@@ -415,9 +438,17 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
     solarThermal: 'photovoltaic',
     thermalBridges: 'other',
     thermalMass: 'other',
+    windowGeneration: 'windows',
+    ventilationUnit: 'ventilation',
+    ventilationFlow: 'ventilation',
+    heatRecovery: 'ventilation',
+    fanPower: 'ventilation',
+    airtightness: 'ventilation',
   };
   for (const [key, how] of Object.entries(a.proposed ?? {})) {
-    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE) continue;
+    // Une hypothèse de construction neuve reste listée même confirmée par une mention de la planche.
+    const newBuild = how.assumption === 'new-build';
+    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE && !newBuild) continue;
     const value = (a as unknown as Record<string, unknown>)[key];
     if (value === null || value === undefined || value === '') continue;
     const labelKey = PROPOSED_LABEL_KEY[key];
@@ -426,12 +457,17 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
       key: `proposed:${key}`,
       sheet: PROPOSED_SHEET[key] ?? 'general',
       text: `${label} : ${answerLabel(lang, key, value)}`,
-      source:
-        how.confidence > 0
+      source: newBuild
+        ? how.source
+        : how.confidence > 0
           ? t(lang, 'export.dossier.proposed.weak', { pct: String(Math.round(how.confidence * 100)), source: how.source })
           : t(lang, 'export.dossier.proposed.source', { source: how.source }),
+      ...(newBuild ? { group: 'new-build' as const } : {}),
     });
   }
+  // Les hypothèses de construction neuve forment un bloc, après les autres (ordre gardé dans chaque bloc).
+  const grouped = [...assumptions.filter((x) => x.group !== 'new-build'), ...assumptions.filter((x) => x.group === 'new-build')];
+  assumptions.splice(0, assumptions.length, ...grouped);
 
   // ── Questions déjà tranchées (réponse ou « je ne sais pas ») ──
   const answeredDoubts = Object.entries(a.resolvedDoubts ?? {}).map(([id, how]) => {
@@ -464,6 +500,12 @@ function answerLabel(lang: Lang, key: string, value: unknown): string {
   if (key === 'attachment' && (v === 'one-side' || v === 'other')) return t(lang, ATTACHMENT_KEY[v]);
   if (key === 'thermalBridges' && v in BRIDGES_KEY) return t(lang, BRIDGES_KEY[v as keyof typeof BRIDGES_KEY]);
   if (key === 'thermalMass' && v in MASS_KEY) return t(lang, MASS_KEY[v as keyof typeof MASS_KEY]);
+  if (key === 'airtightness' && v in AIRTIGHTNESS_KEY) return t(lang, AIRTIGHTNESS_KEY[v as keyof typeof AIRTIGHTNESS_KEY]);
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (key === 'ventilationFlow') return `${luxeebNumber(value, 0)} m³/h`;
+    if (key === 'heatRecovery') return `${luxeebNumber(value * 100, 0)} %`;
+    if (key === 'fanPower') return `${luxeebNumber(value, 2)} W/(m³/h)`;
+  }
   const group = ENUM_GROUP[key];
   return group ? (enumText(lang, group, v) ?? v) : v;
 }

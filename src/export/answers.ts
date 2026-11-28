@@ -2,7 +2,7 @@
  * Réponses de l'expert « en clair » (FR / DE) : textes communs au guide, au CSV et au dossier imprimable.
  * Ce sont NOS mots, pas les libellés des listes de LuxEeB-Tool.
  */
-import type { Lang, Project, ProjectAnswers, Provenance } from '../core/types';
+import type { Lang, Project, ProjectAnswers, ProposedAnswer, Provenance } from '../core/types';
 import { t } from '../i18n';
 import { cleanText, luxeebNumber, termLabel } from './format';
 import { LUXEEB_PROJECT } from './luxeeb-terms';
@@ -55,10 +55,13 @@ export interface AnswerProvenance {
  * clés : la plus faible.
  */
 export function answerProvenance(answers: ProjectAnswers, ...keys: string[]): AnswerProvenance {
-  const hows = keys.map((k) => answers.proposed?.[k]).filter((h): h is { confidence: number; source: string } => h !== undefined);
+  const hows = keys.map((k) => answers.proposed?.[k]).filter((h): h is ProposedAnswer => h !== undefined);
   if (hows.length === 0) return { from: 'user' };
   const weakest = hows.reduce((x, y) => (y.confidence < x.confidence ? y : x));
-  return { from: weakest.confidence > 0 ? 'plan' : 'default', confidence: weakest.confidence, source: weakest.source };
+  // Hypothèse de construction neuve : toujours une hypothèse, même confirmée par une mention de la planche (sa
+  // confiance le dit) — jamais présentée comme lue.
+  const assumed = hows.some((h) => h.assumption === 'new-build');
+  return { from: assumed || !(weakest.confidence > 0) ? 'default' : 'plan', confidence: weakest.confidence, source: weakest.source };
 }
 
 /** Une donnée du projet, telle qu'elle figure dans le CSV et le dossier. */
@@ -97,7 +100,7 @@ export function projectFacts(project: Project, lang: Lang): ProjectFact[] {
   add('insulationWalls', t(lang, 'export.label.insulationWalls'), insulationText(lang, a.insulationWallsCm));
   add('insulationRoof', t(lang, 'export.label.insulationRoof'), insulationText(lang, a.insulationRoofCm));
   add('insulationFloor', t(lang, 'export.label.insulationFloor'), insulationText(lang, a.insulationFloorCm));
-  add('windowGeneration', t(lang, 'export.label.windowGeneration'), enumText(lang, 'windowGeneration', a.windowGeneration));
+  add('windowGeneration', t(lang, 'export.label.windowGeneration'), enumText(lang, 'windowGeneration', a.windowGeneration), 'user', 'windowGeneration');
   add('heating', t(lang, 'export.fact.heating'), generatorText(lang, project), 'user', 'heatGenerator');
   add('emission', t(lang, 'export.fact.emission'), enumText(lang, 'emission', a.heatEmission), 'user', 'heatEmission');
   add('hotWater', t(lang, 'export.fact.hotWater'), enumText(lang, 'hotWater', a.hotWater), 'user', 'hotWater');

@@ -7,10 +7,10 @@
  * Les doutes (questions à poser) sont rassemblés dans `doubts`, dans la langue demandée ; le journal `log` sert au
  * diagnostic et n'est jamais montré tel quel.
  */
-import type { ReadComposition, ReadEquipment, ReadGlazingBox, ReadLevels, ReadNorth, ReadOpeningPair, ReadSiteAreas, ReadSystems, ReadTitleBlock, ReadView } from '../../core/reading';
+import type { ReadComposition, ReadEquipment, ReadGlazingBox, ReadLevels, ReadNorth, ReadOpeningPair, ReadSiteAreas, ReadSystemMention, ReadSystems, ReadTitleBlock, ReadView } from '../../core/reading';
 import type { Lang, Vec2 } from '../../core/types';
 import { readCompositions } from '../../semantics/compositions';
-import { equipmentMentions, proposeSystems } from '../../semantics/equipment';
+import { equipmentMentions, proposeSystems, systemMentions } from '../../semantics/equipment';
 import { glazingBoxes, roomsFromLines, type HeatedGuess, type RoomLine } from '../../semantics/labels';
 import { grossHeightEstimate, readLevels } from '../../semantics/levels';
 import { siteAreaTable } from '../../semantics/siteareas';
@@ -50,6 +50,8 @@ export interface SheetTextRead {
   north: ReadNorth | null;
   equipment: ReadEquipment[];
   systems: ReadSystems | null;
+  /** Vitrage, type de ventilation, générateur et eau chaude écrits. */
+  systemMentions: ReadSystemMention[];
   openingPairs: ReadOpeningPair[];
   glazing: ReadGlazingBox[];
   /** Pièces par vue : clé = ReadView.id, ou `p{page}` pour une pièce hors de toute vue connue. */
@@ -152,6 +154,8 @@ export function readSheetText(pages: readonly RawPage[], views: readonly ReadVie
   const systems = proposeSystems(equipment, views, lang);
   for (const r of [systems.heatGenerator, systems.hotWater, systems.ventilation, systems.photovoltaic, systems.solarThermal]) if (r?.doubt) doubts.push({ topic: 'systems', text: r.doubt });
   log.push(`équipements : ${equipment.map((e) => e.kind).join(', ') || 'aucun'}`);
+  const mentions = systemMentions(all, views);
+  if (mentions.length > 0) log.push(`mentions d'installations : ${mentions.map((m) => `${m.topic}:${m.value}`).join(', ')}`);
 
-  return { titleBlock, titleBlockDetails, siteAreas, levels, compositions, north, equipment, systems, openingPairs: pairs, glazing, rooms, grossHeight, doubts, log };
+  return { titleBlock, titleBlockDetails, siteAreas, levels, compositions, north, equipment, systems, systemMentions: mentions, openingPairs: pairs, glazing, rooms, grossHeight, doubts, log };
 }

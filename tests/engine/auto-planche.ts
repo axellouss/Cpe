@@ -429,3 +429,16 @@ export function documentFromTruth(truth: Truth, options: DocOptions = {}): PlanD
   if (reading.north) doc.northAngle = { value: up, from: 'plan' };
   return doc;
 }
+
+/**
+ * Ajoute à la lecture d'un document une mention écrite (vitrage, ventilation, générateur, eau chaude), posée au
+ * milieu du premier plan d'étage : ce qu'un lecteur rendrait d'une ligne « Double vitrage » ou « Abluftanlage ».
+ */
+export function writeOnPlan(doc: PlanDocument, mention: { topic: 'glazing' | 'ventilation' | 'heating' | 'hot-water'; value: string; raw: string; number?: number }): PlanDocument {
+  const reading = doc.reading!;
+  const view = reading.views.find((v) => v.kind === 'floor-plan');
+  const box = view?.box ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+  const at = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+  (reading.systemMentions ??= []).push({ ...mention, viewId: view?.id ?? null, page: view?.page ?? 1, at });
+  return doc;
+}

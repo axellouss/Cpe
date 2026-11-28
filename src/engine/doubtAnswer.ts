@@ -38,6 +38,7 @@ import { heightFromOf, weakest, type OpeningHeights } from './provenance';
 import { doorHypothesis } from './materials';
 import { precalculatedU, precalculatedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
+import { applyNewBuildAssumptions, followNewBuildAssumptions, isNewBuildAssumed, removeNewBuildAssumptions } from './newbuild';
 
 /** Réponse spéciale « je ne sais pas » : la proposition est gardée, étiquetée hypothèse, et la question n'est plus posée. */
 export const DOUBT_UNKNOWN = 'unknown';
@@ -72,7 +73,9 @@ export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, 
   // Un gestionnaire peut ramener une réponse à « je ne sais pas » (valider sans donner la valeur demandée).
   const how = step.mode;
   const answers = step.project.answers;
-  return { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: how } } };
+  const next = { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: how } } };
+  // Ventilation encore supposée : son débit et son appareil suivent An (réponse sur l'escalier, sur un local…).
+  return followNewBuildAssumptions(next, lang);
 }
 
 /**
@@ -156,6 +159,9 @@ const HANDLERS: Record<DoubtId, Handler> = {
     const o = OPTION(['new', 'existing'] as const, v);
     if (!o) return false;
     setAnswer(s, 'occasion', o);
+    // Neuf : les hypothèses de construction neuve s'appliquent (sans la planche ici : une proposition de la lecture
+    // qui les contredit est gardée, et la question correspondante reste posée). Existant : elles sont retirées.
+    s.project = o === 'new' ? applyNewBuildAssumptions(s.project, undefined, [], s.lang) : removeNewBuildAssumptions(s.project);
     return true;
   },
 
@@ -342,6 +348,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
   windows: (s, v) => {
     if (!(isConfirm(v) || v === 'triple-new')) return false;
     if (s.mode === 'unknown') return true;
+    // Hypothèse de construction neuve (triple vitrage) confirmée : la génération des fenêtres l'est aussi.
+    if (isNewBuildAssumed(s.project.answers, 'windowGeneration') && s.project.answers.windowGeneration) setAnswer(s, 'windowGeneration', s.project.answers.windowGeneration);
     const m = s.project.model;
     const mine = <T>(x: Sourced<T> | null | undefined): Sourced<T> | null | undefined => (x ? { value: x.value, from: 'user' } : x);
     m.windowTypes = m.windowTypes.map((w): WindowType => {
@@ -361,18 +369,62 @@ const HANDLERS: Record<DoubtId, Handler> = {
     return true;
   },
 
-  ventilation: (s, v) => {
+  ventilation: (s, v, doubt) => {
     const o = OPTION(['windows', 'exhaust', 'balanced-hr'] as const, v);
     if (!o) return false;
     setAnswer(s, 'ventilation', o);
+    const a = s.project.answers;
+    const assumed = (k: keyof ProjectAnswers): boolean => isNewBuildAssumed(a, k);
+    // Hypothèses de construction neuve de la ventilation : confirmées avec la double flux depuis leur carte ; sans
+    // objet pour une autre ventilation (appareil, rendement, puissance ; débit et étanchéité « avec ventilation »
+    // pour une aération par les fenêtres) : retirées.
+    const drop = (k: 'ventilationUnit' | 'ventilationFlow' | 'heatRecovery' | 'fanPower' | 'airtightness'): void => {
+      if (!assumed(k)) return;
+      a[k] = null;
+      const proposed = { ...(a.proposed ?? {}) };
+      delete proposed[k];
+      if (Object.keys(proposed).length > 0) a.proposed = proposed;
+      else delete a.proposed;
+    };
+    if (o === 'balanced-hr') {
+      if (doubt.assumed && s.mode === 'user') {
+        for (const k of ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness'] as const) {
+          const value = a[k];
+          if (assumed(k) && value !== null && value !== undefined) setAnswer(s, k, value);
+        }
+      }
+    } else {
+      for (const k of ['ventilationUnit', 'heatRecovery', 'fanPower'] as const) drop(k);
+      if (o === 'windows') {
+        drop('ventilationFlow');
+        drop('airtightness');
+      }
+    }
     return true;
   },
 
-  heating: (s, v) => {
+  heating: (s, v, doubt) => {
     const generators: readonly HeatGenerator[] = ['gas-condensing', 'gas-low-temp', 'oil-condensing', 'oil-low-temp', 'old-boiler', 'heat-pump-air', 'heat-pump-ground', 'pellets', 'wood-logs', 'district-heating', 'electric-direct', 'other'];
     const g = OPTION(generators, v);
     if (!g) return false;
     setAnswer(s, 'heatGenerator', g);
+    // Hypothèses de construction neuve de la carte (eau chaude par la pompe à chaleur, ballon dans le volume chauffé,
+    // émission et températures d'usage) : confirmées avec la pompe à chaleur ; pour un autre générateur, l'eau chaude
+    // reste une hypothèse et l'émission et les températures d'une pompe à chaleur sont retirées (à choisir).
+    const a = s.project.answers;
+    const pump = g === 'heat-pump-air' || g === 'heat-pump-ground';
+    for (const k of ['hotWater', 'hotWaterStorageInside', 'heatEmission', 'emissionTemps'] as const) {
+      if (!isNewBuildAssumed(a, k)) continue;
+      const value = a[k];
+      if (pump && doubt.assumed && s.mode === 'user' && value !== null && value !== undefined) setAnswer(s, k, value);
+      else if (!pump && (k === 'heatEmission' || k === 'emissionTemps')) {
+        a[k] = null;
+        const proposed = { ...(a.proposed ?? {}) };
+        delete proposed[k];
+        if (Object.keys(proposed).length > 0) a.proposed = proposed;
+        else delete a.proposed;
+      }
+    }
     // La carte SUGGÈRE aussi l'émission et l'eau chaude (plancher chauffant basse température pour une pompe à
     // chaleur, eau chaude par le même générateur, ballon dans le volume chauffé) : l'utilisateur ne les a pas
     // données, elles restent des hypothèses (confiance 0) à confirmer dans le dossier.

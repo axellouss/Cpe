@@ -8,23 +8,22 @@
  * Contrat avec l'interface : `collectAssumptionCards` rend, pour chaque hypothèse appliquée sans question, la même
  * carte (Doubt, avec `assumed: true`) que celle qui aurait été posée : l'interface peut l'ouvrir pour la modifier,
  * et la réponse passe par applyDoubtAnswer comme pour une question.
+ *
+ * Ce que la planche dit de chaque hypothèse (contradiction, confirmation) et l'application au projet :
+ * engine/newbuild.ts.
  */
 import type { SheetReading } from '../core/reading';
 import type { Lang, PlanSheet, Project } from '../core/types';
-import type { Doubt } from './doubts';
+import { collectNewBuildCards, type Doubt } from './doubts';
 
 /** Questions qui deviennent des hypothèses en construction neuve, tant que la planche ne les contredit pas. */
 export const NEW_BUILD_ASSUMED = ['windows', 'heating', 'ventilation'] as const;
 export type NewBuildAssumedId = (typeof NEW_BUILD_ASSUMED)[number];
 
 /**
- * Cartes des hypothèses de construction neuve appliquées sans question (vide pour un bâtiment existant, ou quand
- * tout a déjà été confirmé par l'utilisateur).
+ * Cartes des hypothèses de construction neuve appliquées sans question (vide pour un bâtiment existant, tant que la
+ * question « neuf ou existant » est ouverte, ou quand tout a déjà été confirmé par l'utilisateur).
  */
 export function collectAssumptionCards(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang): Doubt[] {
-  void reading;
-  void project;
-  void sheets;
-  void lang;
-  return [];
+  return collectNewBuildCards(reading, project, sheets, lang);
 }

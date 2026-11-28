@@ -6,7 +6,7 @@
  * Signaux : le mot (FR / DE, mots entiers, sur une ligne courte), la vue (plan, façade) et la position par rapport
  * au bâtiment (une pompe à chaleur dessinée DEHORS est une unité extérieure, donc air/eau).
  */
-import type { EquipmentKind, Read, ReadEquipment, ReadSystems, ReadView } from '../core/reading';
+import type { EquipmentKind, Read, ReadEquipment, ReadSystemMention, ReadSystems, ReadView } from '../core/reading';
 import type { HeatGenerator, HotWater, Lang, Ventilation } from '../core/types';
 import { registerMessages, t, type Dictionary } from '../i18n';
 import { isCompositionHeader, parseLayer } from './compositions';
@@ -146,4 +146,57 @@ export function proposeSystems(eq: readonly ReadEquipment[], views: readonly Rea
   const st = of('solar-thermal');
   const solarThermal = st.length > 0 ? read(true, 0.7, ['equipment-text'], t(lang, 'read.equip.solar')) : read(false, 0.5, ['no-mention'], t(lang, 'read.equip.noSolar'));
   return { heatGenerator, hotWater, ventilation, photovoltaic, solarThermal };
+}
+
+// ───────────────────────────── Mentions : vitrage, ventilation, générateur, eau chaude ─────────────────────────────
+
+/** Fabricants de centrales de ventilation : un nom de fabricant SUIVI d'un chiffre sur la ligne désigne un appareil. */
+const VENT_MAKERS = /\b(zehnder|vallox|helios|pluggit|brink|stiebel|vitovent|aldes|maico|nilan|komfovent|systemair|swegon|dantherm|lunos|ostberg|blauberg|renson|comfoair)\b/;
+
+/** Vocabulaire replié, mots entiers ; une ligne peut porter plusieurs mentions (vitrage ET ventilation). */
+const MENTIONS: { topic: ReadSystemMention['topic']; value: string; re: RegExp }[] = [
+  { topic: 'glazing', value: 'triple', re: /triple[- ]vitrage|vitrage triple|dreifach|\b3-?fach\b|3-scheiben|dreischeiben/ },
+  { topic: 'glazing', value: 'double', re: /double[- ]vitrage|vitrage double|zweifach|\b2-?fach\b|2-scheiben|zweischeiben|doppelverglasung/ },
+  { topic: 'ventilation', value: 'exhaust', re: /simple flux|vmc simple|ventilation (?:mecanique )?par extraction|extraction d'air|vmc hygro|abluftanlage|abluftventilator/ },
+  { topic: 'ventilation', value: 'windows', re: /ventilation naturelle|aeration naturelle|fensterluftung|freie luftung|naturliche luftung|manuelle luftung/ },
+  { topic: 'ventilation', value: 'balanced-hr', re: /double flux|\bkwl\b|kontrollierte wohnraumluftung|warmeruckgewinnung|\bwrg\b|recuperat(?:eur|ion) de chaleur/ },
+  { topic: 'heating', value: 'heat-pump-ground', re: /sondes? geotherm|geothermi|erdsonde|erdwarme|tiefenbohrung|sole[/ -](?:eau|wasser)/ },
+  { topic: 'heating', value: 'stove', re: /\bpoele\b|kaminofen|schwedenofen|kachelofen|holzofen/ },
+  { topic: 'hot-water', value: 'heat-pump-water-heater', re: /chauffe[- ]eau thermodynamique|ballon thermodynamique|warmwasser-?warmepumpe|brauchwasser-?warmepumpe/ },
+  { topic: 'hot-water', value: 'electric', re: /chauffe[- ]eau electrique|ballon electrique|boiler electrique|\bcumulus\b|elektroboiler|elektro-?warmwasser|elektrospeicher|durchlauferhitzer|elektrische[rn]? (?:warmwasser)?speicher/ },
+];
+
+/** Vues où un texte ne dit rien du projet (cartouche, photo) ; une légende ou des notes, elles, le disent. */
+const NOT_PROJECT_TEXT: readonly string[] = ['title-block', 'photo'];
+
+/** Valeur Ug / Uw écrite (« Ug = 0,6 W/m²K », « Uw: 0,8 ») ; null si la ligne n'en porte pas ou si elle est hors plage. */
+export function writtenGlazingValue(text: string): { kind: 'ug' | 'uw'; value: number } | null {
+  const m = /\bu[ -]?([gw])\b\s*(?:=|:|≤|<=)?\s*(\d+(?:[.,]\d+)?)/.exec(fold(text));
+  if (!m) return null;
+  const value = Number(m[2]!.replace(',', '.'));
+  if (!Number.isFinite(value) || value < 0.3 || value > 6) return null;
+  return { kind: m[1] === 'g' ? 'ug' : 'uw', value };
+}
+
+/**
+ * Ce que la planche écrit du vitrage, du type de ventilation (ou de l'appareil nommé), du générateur (sondes
+ * géothermiques, poêle) et de l'eau chaude (chauffe-eau électrique ou thermodynamique). Lignes courtes seulement
+ * (≤ 120 caractères), ni couche de paroi, ni cartouche, ni photo.
+ */
+export function systemMentions(lines: readonly SheetLine[], views: readonly ReadView[]): ReadSystemMention[] {
+  const out: ReadSystemMention[] = [];
+  for (const l of lines) {
+    const f = fold(l.text);
+    if (f.length > 120 || f.length < 2) continue;
+    if (parseLayer(l.text) || isCompositionHeader(l.text)) continue;
+    const at = lineCenter(l);
+    const view = viewAt(views, l.page, at);
+    if (view && NOT_PROJECT_TEXT.includes(view.kind)) continue;
+    const base = { raw: l.text.trim(), viewId: view?.id ?? null, page: l.page, at };
+    for (const m of MENTIONS) if (m.re.test(f)) out.push({ topic: m.topic, value: m.value, ...base });
+    const written = writtenGlazingValue(l.text);
+    if (written) out.push({ topic: 'glazing', value: written.kind, number: written.value, ...base });
+    if (VENT_MAKERS.test(f) && /\d/.test(f)) out.push({ topic: 'ventilation', value: 'unit', ...base });
+  }
+  return out;
 }

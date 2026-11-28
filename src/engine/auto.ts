@@ -57,7 +57,8 @@ import { formatNumber, t } from '../i18n';
 import { guessStorey, isRoofLevelName } from '../semantics/labels';
 import { DEFAULT_CONSTRUCTION_IDS, DEFAULT_DOOR_HEIGHT, DEFAULT_WINDOW_HEIGHT, defaultBottom, defaultTop, emptyModel } from './defaults';
 import { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes } from './derive';
-import { DOUBT_CATALOG, collectDoubts, isPlanDoubt, type Doubt } from './doubts';
+import { DOUBT_CATALOG, collectDoubts, isPlanDoubt, newBuildSettled, type Doubt } from './doubts';
+import { applyNewBuildAssumptions, followNewBuildAssumptions } from './newbuild';
 import {
   constructionFromComposition,
   doorHypothesis,
@@ -202,7 +203,11 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
   const resolved = keptResolutions(base, model.storeys);
   if (resolved) answers.resolvedDoubts = resolved;
   else delete answers.resolvedDoubts;
-  const project: Project = { version: 2, model: withTypes, answers };
+  let project: Project = { version: 2, model: withTypes, answers };
+  // Construction neuve tranchée (lue avec assez de confiance, ou confirmée) : triple vitrage, pompe à chaleur air/eau
+  // avec ballon dans le volume chauffé, ventilation double flux dimensionnée d'après An — sauf ce que la planche
+  // contredit. Des hypothèses proposées, jamais confirmées.
+  if (newBuildSettled(reading, project, doc.sheets, lang)) project = followNewBuildAssumptions(applyNewBuildAssumptions(project, reading, doc.sheets, lang), lang);
 
   // ── Le parcours par cartes de doute est-il possible ? ──
   const doubts: Doubt[] = collectDoubts(reading, project, doc.sheets, lang);

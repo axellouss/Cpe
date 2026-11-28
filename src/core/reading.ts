@@ -260,6 +260,27 @@ export interface ReadEquipment {
   at: Vec2;
 }
 
+/**
+ * Ce que la planche ÉCRIT des menuiseries, de la ventilation, du générateur et de l'eau chaude, au-delà des
+ * équipements : sert à confirmer ou à contredire les hypothèses de construction neuve (engine/newbuild).
+ *  - glazing : 'triple' (« triple vitrage », « Dreifachverglasung »), 'double' (« double vitrage », « Zweifach… »),
+ *    'ug' / 'uw' (valeur écrite, dans `number`) ;
+ *  - ventilation : 'balanced-hr' (« double flux », « KWL »), 'exhaust' (« simple flux », « Abluftanlage »),
+ *    'windows' (« ventilation naturelle », « Fensterlüftung »), 'unit' (appareil nommé : fabricant et modèle) ;
+ *  - heating : 'heat-pump-ground' (sondes géothermiques), 'stove' (poêle écrit) ;
+ *  - hot-water : 'electric' (chauffe-eau électrique), 'heat-pump-water-heater' (chauffe-eau thermodynamique).
+ */
+export interface ReadSystemMention {
+  topic: 'glazing' | 'ventilation' | 'heating' | 'hot-water';
+  value: string;
+  /** Valeur écrite (Ug, Uw en W/(m²K)) ; absente sinon. */
+  number?: number;
+  raw: string;
+  viewId: string | null;
+  page: number;
+  at: Vec2;
+}
+
 /** Installations PROPOSÉES d'après les équipements écrits : toujours à confirmer. */
 export interface ReadSystems {
   heatGenerator: Read<HeatGenerator> | null;
@@ -377,6 +398,8 @@ export interface SheetReading {
   north: ReadNorth | null;
   equipment: ReadEquipment[];
   systems: ReadSystems | null;
+  /** Vitrage, type de ventilation, générateur et eau chaude écrits (absent : lecture qui ne les cherche pas). */
+  systemMentions?: ReadSystemMention[];
   openingPairs: ReadOpeningPair[];
   glazing: ReadGlazingBox[];
   elevations: ReadElevation[];

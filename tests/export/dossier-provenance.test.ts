@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Dossier } from '../../src/core/cpe';
 import type { PlanDocument, Project } from '../../src/core/types';
-import { applyDoubtAnswer, buildAutoProject, collectDoubts, createEmptyProject, DOUBT_CONFIRM, DOUBT_UNKNOWN } from '../../src/engine';
+import { applyDoubtAnswer, buildAutoProject, collectAssumptionCards, collectDoubts, createEmptyProject, DOUBT_CONFIRM, DOUBT_UNKNOWN } from '../../src/engine';
 import { buildDossier } from '../../src/export';
 import { documentFromTruth, readPlancheTruth, type Truth } from '../engine/auto-planche';
 
@@ -68,7 +68,8 @@ describe('dossier : hypothèses à confirmer', () => {
     expect(a).toBeDefined();
     expect(a.text).toContain('Accolé d’un côté');
     expect(a.source).toContain('40 %');
-    const vent = collectDoubts(doc.reading, project, doc.sheets, 'fr').find((x) => x.id === 'ventilation')!;
+    // Construction neuve : la ventilation est une hypothèse appliquée sans question, sa carte sert à la modifier.
+    const vent = [...collectDoubts(doc.reading, project, doc.sheets, 'fr'), ...collectAssumptionCards(doc.reading, project, doc.sheets, 'fr')].find((x) => x.id === 'ventilation')!;
     const unknown = applyDoubtAnswer(project, vent, DOUBT_UNKNOWN, 'fr');
     const d2 = buildDossier(unknown, doc.sheets, 'de');
     const v = d2.assumptions.find((x) => x.key === 'proposed:ventilation')!;

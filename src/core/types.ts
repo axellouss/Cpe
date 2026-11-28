@@ -489,6 +489,17 @@ export type HotWater = 'with-heating' | 'separate-electric' | 'separate-heat-pum
 export type Ventilation = 'windows' | 'exhaust' | 'balanced-hr';
 export type WindowGeneration = 'single' | 'double-old' | 'double-lowe' | 'triple';
 
+/** Réponse proposée par l'outil, pas encore confirmée : confiance (0 = hypothèse) et source citée. */
+export interface ProposedAnswer {
+  confidence: number;
+  source: string;
+  /**
+   * 'new-build' : hypothèse de construction neuve appliquée sans question (triple vitrage, pompe à chaleur air/eau,
+   * ballon dans le volume chauffé, ventilation double flux par défaut ; engine/newbuild). Absent : autre proposition.
+   */
+  assumption?: 'new-build';
+}
+
 export interface ProjectAnswers {
   projectName: string;
   street: string;
@@ -541,7 +552,7 @@ export interface ProjectAnswers {
    * par nom de champ (« occasion », « street »…) : confiance de la lecture (0 = hypothèse) et source citée. Une
    * réponse listée ici n'est jamais tenue pour une réponse de l'utilisateur. Absent = aucune proposition.
    */
-  proposed?: Record<string, { confidence: number; source: string }>;
+  proposed?: Record<string, ProposedAnswer>;
   /**
    * Questions de doute que la LECTURE a tranchées (recoupements suffisants : non posées après la lecture), par
    * identifiant. Un projet rouvert sans sa planche ne les repose pas ; leurs valeurs restent des lectures, jamais des

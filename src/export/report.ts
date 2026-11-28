@@ -227,7 +227,14 @@ function findingsBlock(sheets: LuxeebSheets, lang: Lang): string {
 function dossierAssumptionsBlock(dossier: Dossier, lang: Lang): string {
   const title = `<h3>${e(t(lang, 'export.report.section.dossierAssumptions'))}</h3>`;
   if (dossier.assumptions.length === 0) return `${title}<p class="empty">${e(t(lang, 'export.report.dossierAssumptions.empty'))}</p>`;
-  const rows = dossier.assumptions.map((a) => `<tr>${td(a.text)}<td><span class="note">${e(a.source)}</span></td></tr>`);
+  // Hypothèses de construction neuve : sous leur intitulé, en fin de liste.
+  const rows: string[] = [];
+  let group: string | undefined;
+  for (const a of dossier.assumptions) {
+    if (a.group && a.group !== group) rows.push(`<tr><th colspan="2">${e(t(lang, 'export.dossier.assumptions.newBuild'))}</th></tr>`);
+    group = a.group;
+    rows.push(`<tr>${td(a.text)}<td><span class="note">${e(a.source)}</span></td></tr>`);
+  }
   return title + tableHtml([t(lang, 'export.common.value'), t(lang, 'export.dossier.col.source')], rows, '');
 }
 

@@ -8,7 +8,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { EnvelopeRow, Lang, Orientation, PlanDocument, Vec2 } from '../../src/core/types';
-import { buildAutoProject, collectDoubts, confirmedAnswers, createEmptyProject, deriveSheets, isPlanDoubt, MAX_AUTO_DOUBTS, modelFromDocument, type AutoBuild } from '../../src/engine';
+import { buildAutoProject, collectAssumptionCards, collectDoubts, confirmedAnswers, createEmptyProject, deriveSheets, isPlanDoubt, MAX_AUTO_DOUBTS, modelFromDocument, type AutoBuild } from '../../src/engine';
 import { readCadDetailed } from '../../src/readers/cad';
 import { fixtureBytes } from '../readers/cad/helpers';
 import { documentFromTruth, PLANCHES, readPlancheTruth, sheetIdOf, truthPlans, truthStoreys, type PlancheName, type Truth, type TruthView } from './auto-planche';
@@ -410,21 +410,28 @@ describe('fermetures, parois, nord, identité', () => {
 // ───────────────────────────── Questions restantes ─────────────────────────────
 
 describe('questions restantes', () => {
-  const expected: Record<PlancheName, { sufficient: boolean; doubts: string[] }> = {
-    planche_A1_archicad: { sufficient: true, doubts: ['an-unlabelled', 'heating', 'materials', 'thermal-bridges', 'ventilation', 'windows'] },
+  // Construction neuve : menuiseries, chauffage et ventilation sont des hypothèses appliquées sans question (cartes
+  // `assumed`), tant que la planche ne les contredit pas ; sans titre de vue, la question « neuf ou existant » est
+  // posée d'abord et les hypothèses attendent sa réponse.
+  const expected: Record<PlancheName, { sufficient: boolean; doubts: string[]; cards: string[] }> = {
+    planche_A1_archicad: { sufficient: true, doubts: ['an-unlabelled', 'materials', 'thermal-bridges'], cards: ['heating', 'ventilation', 'windows'] },
     // Maisons isolées (baies sur toutes les façades) : la mitoyenneté n'est pas demandée.
-    planche_A2_de_titres_dessus: { sufficient: true, doubts: ['an-unlabelled', 'heating', 'materials', 'renewables', 'thermal-bridges', 'ventilation', 'windows'] },
-    planche_2pages: { sufficient: true, doubts: ['an-unlabelled', 'heating', 'materials', 'renewables', 'thermal-bridges', 'ventilation', 'windows'] },
+    planche_A2_de_titres_dessus: { sufficient: true, doubts: ['an-unlabelled', 'materials', 'renewables', 'thermal-bridges'], cards: ['heating', 'ventilation', 'windows'] },
+    planche_2pages: { sufficient: true, doubts: ['an-unlabelled', 'materials', 'renewables', 'thermal-bridges'], cards: ['heating', 'ventilation', 'windows'] },
     // Ni toiture ni plancher bas lus : les fermetures manquent à la géométrie, parcours guidé.
     planche_sans_titres: {
       sufficient: false,
-      doubts: ['an-unlabelled', 'bottom', 'heating', 'heights', 'materials', 'occasion', 'renewables', 'thermal-bridges', 'top', 'ventilation', 'windows'],
+      doubts: ['an-unlabelled', 'bottom', 'heights', 'materials', 'occasion', 'renewables', 'thermal-bridges', 'top'],
+      cards: [],
     },
   };
   it.each(PLANCHES)('%s : nombre et nature des questions, parcours possible ou non', (name) => {
     const { doc, auto } = get(name);
     const doubts = collectDoubts(doc.reading, auto.project, doc.sheets, langOf(name));
     expect(doubts.map((d) => d.id).sort()).toEqual(expected[name].doubts);
+    const cards = collectAssumptionCards(doc.reading, auto.project, doc.sheets, langOf(name));
+    expect(cards.map((d) => d.id).sort()).toEqual(expected[name].cards);
+    for (const c of cards) expect(c.assumed, `${name} ${c.id}`).toBe(true);
     expect(auto.sufficient).toBe(expected[name].sufficient);
     // Le plafond ne compte que les questions sur le plan lu : les valeurs d'usage se confirment d'un geste.
     if (auto.sufficient) expect(doubts.filter(isPlanDoubt).length).toBeLessThanOrEqual(MAX_AUTO_DOUBTS);
