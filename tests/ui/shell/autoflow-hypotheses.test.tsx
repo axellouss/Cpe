@@ -14,7 +14,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanDocument, Storey } from '../../../src/core/types';
-import { deriveSheets, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, pickVentilationUnit, ventilationUnitName } from '../../../src/engine';
+import { deriveSheets, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, isNewBuildAssumed, pickVentilationUnit, ventilationUnitName } from '../../../src/engine';
 import { buildDossier, countAssumptions } from '../../../src/export';
 import { App } from '../../../src/ui/shell';
 import { serializeWorkspace } from '../../../src/ui/shell/autosave';
@@ -533,7 +533,7 @@ describe('question posée parce que la planche contredit l’hypothèse, puis r�
     expect(groupIds()).toEqual(['windows', 'heating']);
   });
 
-  it('acceptation groupée sur une planche contredite : ventilation et chauffage restent hors du groupe', async () => {
+  it('acceptation groupée sur une planche contredite : ce qui est lu ou répondu sort du groupe, ce qui reste supposé y reste', async () => {
     const m = await read('planche_A1_archicad', (d) => {
       simpleFlux(d);
       writeOnPlan(d, { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
@@ -544,8 +544,17 @@ describe('question posée parce que la planche contredit l’hypothèse, puis r�
     const a = selectProject(m.store.getState()).answers;
     expect([a.resolvedDoubts?.ventilation, a.resolvedDoubts?.heating]).toEqual(['user', 'user']);
     expect(selectAssumptionCards(m.store.getState()).map((d) => d.id)).toEqual(['windows']);
+    // Le chauffe-eau électrique lu et le générateur répondu ne sont plus des hypothèses ; l'émission et ses
+    // températures, dont la planche ne dit rien, le restent : la contradiction ne portait que sur l'eau chaude.
+    expect(a.hotWater).toBe('separate-electric');
+    expect(isNewBuildAssumed(a, 'hotWater')).toBe(false);
+    expect(isNewBuildAssumed(a, 'heatGenerator')).toBe(false);
+    expect(isNewBuildAssumed(a, 'heatEmission')).toBe(true);
     act(() => m.store.getState().goTo('dossier'));
-    expect(groupIds()).toEqual(['windows']);
+    expect(groupIds()).toEqual(['windows', 'heating']);
+    const heating = all('newbuild-assumption').find((x) => x.getAttribute('data-assumption') === 'heating')!;
+    expect(heating.textContent).not.toMatch(/électrique/i);
+    expect(groupIds()).not.toContain('ventilation');
   });
 
   it('« je ne sais pas » sur un chauffage contredit : ni « confirmés par vous », ni « hypothèse · construction neuve »', async () => {
