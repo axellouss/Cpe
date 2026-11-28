@@ -795,3 +795,29 @@ details[open] > .dfold__summary .dfold__hint {
     min-width: 44px;
   }
 }
+
+/* Hypothèses de construction neuve : une ligne par hypothèse, avec « Modifier ». */
+.dcheck__list--newbuild {
+  list-style: none;
+  padding: 0;
+}
+
+.dnewbuild {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+}
+
+.dnewbuild__what {
+  display: grid;
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.dnewbuild__value {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

@@ -14,7 +14,7 @@ import type { ChangeEvent } from 'react';
 import { budget, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
 import type { OverviewField, OverviewGroup, Trust } from '../auto';
 import { assumptionCount, derive } from '../compute';
-import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
+import { selectAssumptionCards, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { useT } from './common';
 import { Icon } from './icons';
 import { SheetThumb } from './SheetThumb';
@@ -29,12 +29,21 @@ const GROUP_TERM: Record<OverviewGroup, string> = {
   systems: 'Lüftung · Heizung · Warmwasser',
 };
 
-export function TrustBadge({ trust, check }: { trust: Trust; check?: boolean }) {
+export function TrustBadge({ trust, check, assumed }: { trust: Trust; check?: boolean; assumed?: boolean }) {
   const tr = useT();
+  // Hypothèse de construction neuve : « hypothèse · construction neuve » (jamais « lu », jamais « à vérifier »).
+  const newBuild = assumed === true && trust === 'assumption';
   return (
-    <span className={`trust trust--${trust} ${check ? 'trust--check' : ''}`} title={tr(`shell.trust.${trust}.title`)} data-testid="trust" data-trust={trust}>
+    <span
+      className={`trust trust--${trust} ${check ? 'trust--check' : ''} ${newBuild ? 'trust--newbuild' : ''}`}
+      title={tr(newBuild ? 'shell.assume.badge.title' : `shell.trust.${trust}.title`)}
+      data-testid="trust"
+      data-trust={trust}
+      data-assumed={newBuild ? 'new-build' : undefined}
+    >
       {tr(`shell.trust.${trust}`)}
-      {check ? <span className="trust__check">{` · ${tr('shell.trust.toCheck')}`}</span> : null}
+      {newBuild ? <span className="trust__check">{` · ${tr('shell.assume.newBuild')}`}</span> : null}
+      {check && !newBuild ? <span className="trust__check">{` · ${tr('shell.trust.toCheck')}`}</span> : null}
     </span>
   );
 }
@@ -66,7 +75,7 @@ export function bringThumb(): void {
   window.scrollBy({ top: r.top - top - offset, behavior: reduce ? 'auto' : 'smooth' });
 }
 
-function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canLocate: boolean; answerHere: boolean }) {
+function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewField; canLocate: boolean; answerHere: boolean; editHere: boolean }) {
   const tr = useT();
   const store = useShellStore();
   // Allumée par CETTE ligne (une autre ligne au même endroit ne passe pas pour active : son toucher rallume).
@@ -79,7 +88,7 @@ function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canL
           {field.label}
           {field.term && field.term !== field.label ? <span className="term">{field.term}</span> : null}
         </span>
-        <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} />
+        <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} assumed={field.assumed !== undefined} />
       </div>
       <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr('shell.overview.missing')}</span>}</div>
       {field.note ? (
@@ -87,7 +96,7 @@ function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canL
           {tr('shell.overview.note', { reason: field.note })}
         </p>
       ) : null}
-      {(canLocate && field.anchor) || (field.doubt && answerHere) || canFix ? (
+      {(canLocate && field.anchor) || (field.doubt && answerHere) || canFix || (field.assumed && editHere) ? (
         <div className="ov-field__actions">
           {canLocate && field.anchor ? (
             <button
@@ -111,6 +120,19 @@ function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canL
               {tr('shell.ov.question')}
             </button>
           ) : null}
+          {field.assumed && editHere ? (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => store.getState().openAssumption(field.assumed!)}
+              aria-label={tr('shell.assume.edit.named', { what: field.label })}
+              data-testid="field-assumption"
+              data-assumption={field.assumed}
+            >
+              <Icon name="edit" size={15} />
+              {tr('shell.assume.edit')}
+            </button>
+          ) : null}
           {canFix && field.fix ? (
             <button
               type="button"
@@ -129,14 +151,14 @@ function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canL
   );
 }
 
-function GroupBlock({ group, fields, canLocate, answerFirst }: { group: OverviewGroup; fields: readonly OverviewField[]; canLocate: boolean; answerFirst: ReadonlySet<string> }) {
+function GroupBlock({ group, fields, canLocate, answerFirst, rule }: { group: OverviewGroup; fields: readonly OverviewField[]; canLocate: boolean; answerFirst: ReadonlySet<string>; rule: boolean }) {
   const tr = useT();
   if (fields.length === 0) return null;
   const counts = overviewCounts(fields);
   const shown: Trust[] = ['crossChecked', 'read', 'user', 'assumption', 'missing'];
   const sure = fields.filter(isSure);
   const rest = fields.filter((f) => !isSure(f));
-  const row = (f: OverviewField) => <FieldRow key={f.id} field={f} canLocate={canLocate} answerHere={answerFirst.has(f.id)} />;
+  const row = (f: OverviewField) => <FieldRow key={f.id} field={f} canLocate={canLocate} answerHere={answerFirst.has(f.id)} editHere={answerFirst.has(f.id)} />;
   return (
     <section className="ov-group" aria-labelledby={`ov-${group}`} data-testid="ov-group" data-group={group}>
       <h2 id={`ov-${group}`} className="ov-group__title">
@@ -152,6 +174,12 @@ function GroupBlock({ group, fields, canLocate, answerFirst }: { group: Overview
             </span>
           ))}
       </p>
+      {rule ? (
+        <p className="ov-group__rule" data-testid="assume-rule">
+          <Icon name="info" size={16} />
+          <span>{tr('shell.assume.rule')}</span>
+        </p>
+      ) : null}
       {rest.length > 0 ? <ul className="ov-group__list">{rest.map(row)}</ul> : null}
       {sure.length > 0 ? (
         <details className="ov-sure" data-testid="ov-sure">
@@ -172,12 +200,13 @@ export function OverviewScreen() {
   const documents = useShell(selectProjectDocuments);
   const { reading } = useShell(selectReading);
   const open = useShell(selectOpenDoubts);
+  const assumedCards = useShell(selectAssumptionCards);
   const locate = useShell((s) => s.locate);
   const busy = useShell((s) => s.busy);
   const input = useRef<HTMLInputElement>(null);
   const sheets = useMemo(() => documents.flatMap((d) => d.doc.sheets), [documents]);
   const derived = derive(project, lang).sheets;
-  const fields = useMemo(() => overviewFields({ project, derived, reading, sheets, open, marks, lang }), [project, derived, reading, sheets, open, marks, lang]);
+  const fields = useMemo(() => overviewFields({ project, derived, reading, sheets, open, marks, lang, assumed: assumedCards }), [project, derived, reading, sheets, open, marks, lang, assumedCards]);
   const pages = useMemo(() => pageThumbs(reading, sheets), [reading, sheets]);
   const counts = overviewCounts(fields);
   // Hypothèses à relire : LE compte du dossier (le même que la barre du haut et le dossier).
@@ -185,7 +214,8 @@ export function OverviewScreen() {
   const b = budget(open);
   // Sans image de la page (planche reprise de l'enregistrement), pas de miniature : les données restent là.
   const canLocate = pages.some((p) => p.image !== null);
-  // Un seul « Répondre » par question : sur la première donnée qu'elle concerne.
+  // Un seul « Répondre » par question : sur la première donnée qu'elle concerne. De même un seul « Modifier » par
+  // hypothèse de construction neuve (sur la première de ses lignes, repliée ou non).
   const answerFirst = useMemo(() => {
     const seen = new Set<string>();
     const out = new Set<string>();
@@ -196,8 +226,18 @@ export function OverviewScreen() {
           out.add(f.id);
         }
       }
+    const edited = new Set<string>();
+    for (const g of OVERVIEW_GROUPS)
+      for (const f of fields.filter((x) => x.group === g)) {
+        if (f.assumed && !edited.has(f.assumed)) {
+          edited.add(f.assumed);
+          out.add(f.id);
+        }
+      }
     return out;
   }, [fields]);
+  // La règle de construction neuve se lit une fois, en tête du premier groupe qui porte une hypothèse encore supposée.
+  const ruleGroup = OVERVIEW_GROUPS.find((g) => fields.some((f) => f.group === g && f.assumed && f.trust === 'assumption')) ?? null;
 
   const onPick = (e: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(e.target.files ?? []);
@@ -260,7 +300,7 @@ export function OverviewScreen() {
 
         <div className="overview__data">
           {OVERVIEW_GROUPS.map((g) => (
-            <GroupBlock key={g} group={g} fields={fields.filter((f) => f.group === g)} canLocate={canLocate} answerFirst={answerFirst} />
+            <GroupBlock key={g} group={g} fields={fields.filter((f) => f.group === g)} canLocate={canLocate} answerFirst={answerFirst} rule={ruleGroup === g} />
           ))}
 
           <div className="overview__go">

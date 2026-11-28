@@ -40,7 +40,7 @@ function Counter({ open, deck }: { open: readonly Doubt[]; deck: readonly Doubt[
 }
 
 /** Choix ou saisie d'une carte sans contenu propre. */
-function GenericBody({ doubt, onPending, initial }: { doubt: Doubt; onPending: (p: Pending) => void; initial: string | null }) {
+export function GenericBody({ doubt, onPending, initial }: { doubt: Doubt; onPending: (p: Pending) => void; initial: string | null }) {
   const choices = choicesOf(doubt);
   const input = inputKindOf(doubt);
   const tr = useT();
@@ -72,6 +72,22 @@ function GenericBody({ doubt, onPending, initial }: { doubt: Doubt; onPending: (
       <span className="dcard__input-label">{doubt.datum}</span>
       <input className="input" type="text" inputMode={input === 'number' ? 'decimal' : 'text'} value={text} onChange={(e) => setText(e.target.value)} aria-invalid={!numberOk} data-testid="doubt-input" />
     </label>
+  );
+}
+
+/**
+ * Question posée parce que la planche contredit une hypothèse de construction neuve : la carte commence par ce que
+ * dit la planche (« La planche indique … : je ne suppose donc pas … »).
+ */
+export function Contradiction({ doubt }: { doubt: Pick<Doubt, 'id' | 'contradiction'> }) {
+  const tr = useT();
+  if (!doubt.contradiction) return null;
+  const what = doubt.id === 'windows' || doubt.id === 'heating' || doubt.id === 'ventilation' ? tr(`shell.assume.what.${doubt.id}`) : tr('shell.assume.what.other');
+  return (
+    <p className="dcard__contradiction" data-testid="doubt-contradiction">
+      <Icon name="info" size={16} />
+      <span>{tr('shell.assume.contradiction', { reason: doubt.contradiction, what })}</span>
+    </p>
   );
 }
 
@@ -157,6 +173,7 @@ function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number;
         <span data-testid="doubt-kicker">{tr('shell.doubt.kicker', { index, total })}</span> · {sheet.title}
         {sheet.luxeeb !== sheet.title ? <span className="term">{sheet.luxeeb}</span> : null}
       </p>
+      {doubt.contradiction ? <Contradiction doubt={doubt} /> : null}
       <h2 id={`dq-${doubt.id}`} className="dcard__question" tabIndex={-1} ref={head}>
         {doubt.question}
       </h2>

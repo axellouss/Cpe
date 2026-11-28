@@ -2,7 +2,8 @@
  * Contenus propres à certaines cartes de doute : chaque phrase interrogative y a son contrôle.
  *  - matériaux : tableau compact des couches par paroi, matériau (liste de la bibliothèque) et λ modifiables, U qui suit ;
  *  - menuiseries : Ug, Uf, g, cadre et U des portes ;
- *  - ventilation : type, étanchéité à l'air, valeurs de l'appareil (facultatives) ;
+ *  - ventilation : type, étanchéité à l'air, valeurs de l'appareil ; en construction neuve, l'appareil se choisit dans
+ *    la gamme proposée par défaut (engine/ventilation), présélectionné d'après le débit du logement, ou « autre » ;
  *  - chauffage : générateur, émission, températures, eau chaude, ballon ;
  *  - surfaces sans étiquette : une case par niveau ;
  *  - convention des hauteurs de baies : cote du plan et hauteur vue en façade, baie par baie.
@@ -13,10 +14,10 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MaterialKey } from '../../../../core/reading';
 import type { Airtightness } from '../../../../core/cpe';
 import type { HeatEmission, HotWater, Project, ProjectAnswers } from '../../../../core/types';
-import { DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY } from '../../../../engine';
-import type { Doubt } from '../../../../engine';
+import { AIR_VOLUME_HEIGHT, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY, pickVentilationUnit, VENTILATION_UNITS, ventilationUnitById, ventilationUnitName } from '../../../../engine';
+import type { Doubt, VentilationUnit } from '../../../../engine';
 import { formatNumber } from '../../../../i18n';
-import { choicesOf } from '../../auto';
+import { choicesOf, ventilationUnitOf } from '../../auto';
 import { derive } from '../../compute';
 import { thicknessCm } from '../../numbers';
 import { selectProject, useShell } from '../../store';
@@ -270,56 +271,183 @@ function Radios<T extends string>({ name, legend, options, value, onChange, prop
 
 type Tight = Airtightness | 'later';
 
+/** Bornes des valeurs de l'appareil saisies sur la carte (au-delà : saisie refusée, jamais retenue). */
+const FLOW_MAX = 5000;
+const RECOVERY_MAX = 100;
+const POWER_MAX = 3;
+
+/** Lecture d'un champ : null = vide, 'bad' = pas un nombre ou hors bornes. */
+function bounded(text: string, max: number): number | null | 'bad' {
+  if (text.trim() === '') return null;
+  const n = parseDecimal(text);
+  return n !== null && n > 0 && n <= max ? n : 'bad';
+}
+
+/** Source des valeurs d'un appareil, dans la langue de l'interface. */
+function unitSource(unit: VentilationUnit, tr: (key: string, params?: Record<string, string | number>) => string): string {
+  if (/^certificat Passive House Institute/i.test(unit.source)) {
+    const date = /\d{2}\.\d{2}\.\d{4}/.exec(unit.source)?.[0] ?? '';
+    return tr('shell.vent.source.phi', { date });
+  }
+  return unit.source;
+}
+
 function VentilationBody({ doubt, onPending }: BodyProps) {
   const tr = useT();
+  const lang = useShell((s) => s.lang);
   const project = useShell(selectProject);
   const a = project.answers;
   const choices = choicesOf(doubt);
   const [kind, setKind] = useState<string | null>(a.ventilation ?? doubt.proposal?.value ?? null);
   const isNew = (a.occasion ?? 'new') === 'new';
+  // Gamme proposée par défaut (engine/ventilation) : construction neuve seulement ; un bâtiment existant garde sa carte.
+  const withRange = doubt.assumed === true || a.occasion === 'new';
+  const an = derive(project, lang).sheets?.totals.an ?? 0;
+  const design = designAirFlow(an);
+  const [start] = useState(() => {
+    const known = ventilationUnitOf(a.ventilationUnit);
+    const flow = a.ventilationFlow != null && a.ventilationFlow > 0 ? a.ventilationFlow : design;
+    const other = !known && (a.ventilationUnit ?? '').trim() !== '';
+    const picked = known ?? (other ? null : pickVentilationUnit(flow));
+    const unit: string | null = picked ? picked.id : other ? 'other' : null;
+    return {
+      unit,
+      name: other ? (a.ventilationUnit ?? '').trim() : '',
+      flow: flow > 0 ? formatNumber(flow, 0) : '',
+      recovery: a.heatRecovery != null ? formatNumber(a.heatRecovery * 100, 0) : picked && withRange ? formatNumber(picked.heatRecovery * 100, 0) : '',
+      power: a.fanPower != null ? formatNumber(a.fanPower, 2) : picked && withRange ? formatNumber(picked.specificPower, 2) : '',
+    };
+  });
   const [tight, setTight] = useState<Tight>(a.airtightness ?? (isNew ? 'class-a-with-ventilation' : 'later'));
   const [n50, setN50] = useState(a.n50 !== null ? formatNumber(a.n50, 2) : '');
-  const [flow, setFlow] = useState(a.ventilationFlow != null ? formatNumber(a.ventilationFlow, 0) : '');
-  const [recovery, setRecovery] = useState(a.heatRecovery != null ? formatNumber(a.heatRecovery * 100, 0) : '');
-  const [power, setPower] = useState(a.fanPower != null ? formatNumber(a.fanPower, 2) : '');
+  const [unitId, setUnitId] = useState<string | null>(withRange ? start.unit : null);
+  const [name, setName] = useState(start.name);
+  const [flow, setFlow] = useState(withRange ? start.flow : a.ventilationFlow != null ? formatNumber(a.ventilationFlow, 0) : '');
+  const [recovery, setRecovery] = useState(start.recovery);
+  const [power, setPower] = useState(start.power);
   const num = (v: string): number | null | 'bad' => (v.trim() === '' ? null : (parseDecimal(v) ?? 'bad'));
   const n50v = num(n50);
-  const bad = [n50v, num(flow), num(recovery), num(power)].includes('bad') || (tight === 'measured' && n50v === null);
+  const flowV = bounded(flow, FLOW_MAX);
+  const recoveryV = bounded(recovery, RECOVERY_MAX);
+  const powerV = bounded(power, POWER_MAX);
+  const unit = ventilationUnitById(unitId);
+  const balanced = kind === 'balanced-hr';
+  const nameMissing = balanced && withRange && unitId === 'other' && name.trim() === '';
+  const bad = (balanced && [flowV, recoveryV, powerV].includes('bad')) || nameMissing || n50v === 'bad' || (tight === 'measured' && n50v === null);
 
   useEffect(() => {
     const patch: Partial<ProjectAnswers> = {};
     if (tight !== 'later') patch.airtightness = tight;
     if (tight === 'measured' && typeof n50v === 'number') patch.n50 = n50v;
-    if (kind === 'balanced-hr') {
-      const f = num(flow);
-      const r = num(recovery);
-      const p = num(power);
-      if (typeof f === 'number') patch.ventilationFlow = f;
-      if (typeof r === 'number') patch.heatRecovery = Math.round(r * 10) / 1000;
-      if (typeof p === 'number') patch.fanPower = p;
+    if (balanced) {
+      if (withRange && unitId !== null) patch.ventilationUnit = unitId === 'other' ? name.trim() : unit ? ventilationUnitName(unit) : null;
+      if (typeof flowV === 'number') patch.ventilationFlow = flowV;
+      if (typeof recoveryV === 'number') patch.heatRecovery = Math.round(recoveryV * 10) / 1000;
+      if (typeof powerV === 'number') patch.fanPower = powerV;
     }
     onPending({ value: kind ?? '', edit: (pr) => withUserAnswers(pr, patch), ok: kind !== null && !bad });
-  }, [kind, tight, n50, n50v, flow, recovery, power, bad, onPending]);
+  }, [kind, balanced, tight, n50v, flowV, recoveryV, powerV, unitId, unit, name, withRange, bad, onPending]);
+
+  const pick = (id: string): void => {
+    setUnitId(id);
+    const u = ventilationUnitById(id);
+    // Un appareil de la gamme : ses valeurs certifiées (le débit du logement reste celui saisi).
+    if (u) {
+      setRecovery(formatNumber(u.heatRecovery * 100, 0));
+      setPower(formatNumber(u.specificPower, 2));
+    }
+  };
+  const range = (u: VentilationUnit): string => tr('shell.vent.unit.range', { min: formatNumber(u.minFlow, 0), max: formatNumber(u.maxFlow, 0) });
+  const flowNow = typeof flowV === 'number' ? flowV : null;
+  const proposedUnit = pickVentilationUnit(flowNow ?? design);
+  const outOfRange = unit && flowNow !== null && (flowNow < unit.minFlow || flowNow > unit.maxFlow);
+  const beyond = flowNow !== null && pickVentilationUnit(flowNow) === null;
+
+  const field = (key: 'flow' | 'recovery' | 'power', label: string, unitText: string, value: string, set: (v: string) => void, state: number | null | 'bad') => (
+    <label className="kv" key={key}>
+      <span className="kv__label">{label}</span>
+      <span className="kv__input">
+        <input className="input input--small input--num" inputMode="decimal" value={value} placeholder={tr('shell.doubt.later.short')} aria-invalid={state === 'bad'} onChange={(e) => set(e.target.value)} data-testid={`vent-${key}`} />
+        <span className="kv__unit">{unitText}</span>
+      </span>
+      {state === 'bad' ? (
+        <span className="kv__error" data-testid={`vent-${key}-invalid`}>
+          {tr(`shell.vent.invalid.${key}`)}
+        </span>
+      ) : null}
+    </label>
+  );
 
   return (
     <div className="dcard__sub">
       <Radios name="vent-kind" legend={tr('shell.doubt.vent.kind')} options={choices} value={kind} onChange={setKind} proposed={doubt.proposal?.value ?? null} />
-      {kind === 'balanced-hr' ? (
-        <div className="kvs__grid">
-          {[
-            ['flow', tr('shell.doubt.vent.flow'), 'm³/h', flow, setFlow],
-            ['recovery', tr('shell.doubt.vent.recovery'), '%', recovery, setRecovery],
-            ['power', tr('shell.doubt.vent.power'), 'W/(m³/h)', power, setPower],
-          ].map(([k, label, unit, v, set]) => (
-            <label className="kv" key={k as string}>
-              <span className="kv__label">{label as string}</span>
-              <span className="kv__input">
-                <input className="input input--small input--num" inputMode="decimal" value={v as string} placeholder={tr('shell.doubt.later.short')} onChange={(e) => (set as (x: string) => void)(e.target.value)} data-testid={`vent-${k as string}`} />
-                <span className="kv__unit">{unit as string}</span>
+      {balanced && withRange ? (
+        <>
+          <p className="dcard__info vent__design" data-testid="vent-design">
+            {design > 0 ? (
+              <>
+                <strong>{tr('shell.vent.design', { flow: formatNumber(design, 0) })}</strong>
+                <span className="vent__rule">{tr('shell.vent.design.rule', { volume: formatNumber(an * AIR_VOLUME_HEIGHT, 0), an: formatNumber(an, 1) })}</span>
+              </>
+            ) : (
+              tr('shell.vent.design.none')
+            )}
+          </p>
+          <fieldset className="dcard__choices dcard__choices--compact" data-testid="vent-units">
+            <legend className="dcard__legend">{tr('shell.vent.unit.legend')}</legend>
+            {VENTILATION_UNITS.map((u) => (
+              <label key={u.id} className={`dchoice ${unitId === u.id ? 'is-selected' : ''}`} data-testid="vent-unit" data-value={u.id}>
+                <input type="radio" name="vent-unit" value={u.id} checked={unitId === u.id} onChange={() => pick(u.id)} />
+                <span className="dchoice__label">
+                  {ventilationUnitName(u)}
+                  <span className="dchoice__sub">{tr('shell.vent.unit.line', { range: range(u), recovery: formatNumber(u.heatRecovery * 100, 0), power: formatNumber(u.specificPower, 2) })}</span>
+                </span>
+                {proposedUnit?.id === u.id ? <span className="pill pill--proposed">{tr('shell.doubt.proposed')}</span> : null}
+              </label>
+            ))}
+            <label className={`dchoice ${unitId === 'other' ? 'is-selected' : ''}`} data-testid="vent-unit" data-value="other">
+              <input type="radio" name="vent-unit" value="other" checked={unitId === 'other'} onChange={() => setUnitId('other')} />
+              <span className="dchoice__label">
+                {tr('shell.vent.unit.other')}
+                <span className="dchoice__sub">{tr('shell.vent.unit.otherSub')}</span>
               </span>
             </label>
-          ))}
+          </fieldset>
+          {unitId === 'other' ? (
+            <label className="kv kv--wide">
+              <span className="kv__label">{tr('shell.vent.unit.otherName')}</span>
+              <span className="kv__input">
+                <input className="input input--small" value={name} aria-invalid={nameMissing} onChange={(e) => setName(e.target.value)} data-testid="vent-name" />
+              </span>
+              {nameMissing ? (
+                <span className="kv__error" data-testid="vent-name-invalid">
+                  {tr('shell.vent.invalid.name')}
+                </span>
+              ) : null}
+            </label>
+          ) : null}
+        </>
+      ) : null}
+      {balanced ? (
+        <div className="kvs__grid">
+          {field('flow', tr('shell.doubt.vent.flow'), 'm³/h', flow, setFlow, flowV)}
+          {field('recovery', tr('shell.doubt.vent.recovery'), '%', recovery, setRecovery, recoveryV)}
+          {field('power', tr('shell.doubt.vent.power'), 'W/(m³/h)', power, setPower, powerV)}
         </div>
+      ) : null}
+      {balanced && withRange && beyond ? (
+        <p className="dcard__info dcard__warn" data-testid="vent-beyond">
+          {tr('shell.vent.beyond')}
+        </p>
+      ) : balanced && withRange && unit && outOfRange ? (
+        <p className="dcard__info dcard__warn" data-testid="vent-out-of-range">
+          {tr('shell.vent.outOfRange', { range: range(unit) })}
+        </p>
+      ) : null}
+      {balanced && withRange && unit ? (
+        <p className="vent__source" data-testid="vent-source">
+          {tr('shell.vent.source', { source: unitSource(unit, tr) })}
+        </p>
       ) : null}
       <Radios<Tight>
         name="vent-tight"

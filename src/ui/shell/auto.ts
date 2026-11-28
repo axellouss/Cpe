@@ -17,8 +17,8 @@ import type { DossierSheetKey, LuxeebElementType } from '../../core/cpe';
 import type { ElementType, Read, ReadView, SheetReading, ViewKind } from '../../core/reading';
 import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, Vec2 } from '../../core/types';
 import { sectorOfAzimuth } from '../../core/geometry';
-import { DOUBT_CONFIRM, doubtDecision, evaluate } from '../../engine';
-import type { Doubt, DoubtId } from '../../engine';
+import { DOUBT_CONFIRM, doubtDecision, evaluate, VENTILATION_UNITS, ventilationUnitById, ventilationUnitName } from '../../engine';
+import type { Doubt, DoubtId, VentilationUnit } from '../../engine';
 import { formatNumber, t } from '../../i18n';
 import { thicknessCm } from './numbers';
 import type { Marks, PlanStepKey, ReadingStage, ReadingStageKey } from './types';
@@ -551,6 +551,11 @@ export interface OverviewField {
   note?: string;
   /** Où la corriger sur le plan (« Corriger sur le plan » depuis la ligne). */
   fix?: { planStep: PlanStepKey; storeyId: string | null };
+  /**
+   * Hypothèse de construction neuve appliquée sans question (carte de engine/assumptions) : la ligne se lit
+   * « hypothèse · construction neuve » tant que l'expert ne l'a pas enregistrée, et « Modifier » ouvre la carte.
+   */
+  assumed?: DoubtId;
 }
 
 export interface OverviewInput {
@@ -563,6 +568,37 @@ export interface OverviewInput {
   /** Gardé pour compatibilité : la décision « tranchée » vient du projet (answers.resolvedDoubts). */
   marks?: Pick<Marks, 'doubts'>;
   lang: Lang;
+  /** Hypothèses de construction neuve appliquées sans question (store.selectAssumptionCards) ; absent = aucune. */
+  assumed?: readonly Doubt[];
+}
+
+/** Lignes de l'écran « lu » que porte chaque hypothèse de construction neuve. */
+export const ASSUMED_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  windows: ['glazing', 'doors'],
+  heating: ['heating', 'hotWater'],
+  ventilation: ['ventilation'],
+};
+
+/**
+ * Appareil de ventilation d'une désignation enregistrée : identifiant de la gamme (« zehnder-comfoair-q350 ») ou nom
+ * affiché (« Zehnder ComfoAir Q350 ») ; null pour un autre appareil.
+ */
+export function ventilationUnitOf(designation: string | null | undefined): VentilationUnit | null {
+  const d = (designation ?? '').trim();
+  if (!d) return null;
+  return ventilationUnitById(d) ?? VENTILATION_UNITS.find((u) => ventilationUnitName(u).toLowerCase() === d.toLowerCase()) ?? null;
+}
+
+/** « Double flux — Zehnder ComfoAir Q350, 104 m³/h » : type, appareil et débit quand ils sont connus. */
+export function ventilationText(answers: Pick<Project['answers'], 'ventilation' | 'ventilationUnit' | 'ventilationFlow'>, lang: Lang): string {
+  if (!answers.ventilation) return '';
+  const kind = t(lang, `shell.q.ventilationKind.${answers.ventilation}`);
+  if (answers.ventilation !== 'balanced-hr') return kind;
+  const unit = ventilationUnitOf(answers.ventilationUnit);
+  const name = unit ? ventilationUnitName(unit) : (answers.ventilationUnit ?? '').trim();
+  const flow = answers.ventilationFlow != null && answers.ventilationFlow > 0 ? `${formatNumber(answers.ventilationFlow, 0)} m³/h` : '';
+  const tail = [name, flow].filter(Boolean).join(', ');
+  return tail ? `${kind} — ${tail}` : kind;
 }
 
 const m2 = (v: number): string => `${formatNumber(v, 2)} m²`;
@@ -733,8 +769,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     const storey = opening ? model.storeys.find((st) => st.openings.includes(opening)) : undefined;
     push({ id: `window:${w.windowTypeId}`, group: 'windows', label: w.name, term: 'Fenster', value: tr('shell.ov.v.window', { count: w.count, width: formatNumber(w.typicalWidth, 2), height: formatNumber(w.typicalHeight, 2), area: m2(w.area) }), trust, doubt: 'opening-heights', anchor: windowAnchor(project, w.windowTypeId, r, sheets) ?? viewAnchor(r, ['elevation']), fix: { planStep: 'opening', storeyId: storey?.id ?? null } });
   }
+  const assumedIds = new Set((input.assumed ?? []).filter((d) => !openIds.has(d.id)).map((d) => d.id));
   const glazing = model.windowTypes.find((w) => w.ug || w.uw || w.g);
-  if (glazing || openIds.has('windows')) {
+  if (glazing || openIds.has('windows') || assumedIds.has('windows')) {
     const parts = glazing ? [glazing.ug ? `Ug ${formatNumber(glazing.ug.value, 2)}` : null, glazing.uf ? `Uf ${formatNumber(glazing.uf.value, 2)}` : null, glazing.uw && !glazing.ug ? `Uw ${formatNumber(glazing.uw.value, 2)}` : null, glazing.g ? `g ${formatNumber(glazing.g.value, 2)}` : null].filter(Boolean) : [];
     const trust = glazing ? weakestTrust([glazing.ug, glazing.uf, glazing.uw, glazing.g].filter((x): x is Sourced<number> => !!x).map(trustOfSourced)) : 'missing';
     push({ id: 'glazing', group: 'windows', label: tr('shell.ov.f.glazing'), term: 'Ug · Uf · g', value: parts.join(' · '), trust: parts.length > 0 ? trust : 'missing', doubt: 'windows', anchor: null });
@@ -756,6 +793,27 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   answer('bridges', 'systems', 'shell.ov.f.bridges', 'Wärmebrücken', a.thermalBridges ? tr(`shell.ov.bridges.${a.thermalBridges.replace('.', '')}`) : null, null, 'thermal-bridges', null);
   const renew = a.photovoltaic === null && a.solarThermal === null ? null : a.photovoltaic || a.solarThermal ? [a.photovoltaic ? tr('shell.ov.v.pv') : null, a.solarThermal ? tr('shell.ov.v.solar') : null].filter(Boolean).join(' · ') : tr('shell.ov.v.none');
   answer('renewables', 'systems', 'shell.ov.f.renewables', 'Photovoltaik', renew, sys?.photovoltaic, 'renewables', doubtAnchor('renewables', r, sheets));
+
+  // ── Hypothèses de construction neuve : valeur en clair, « hypothèse · construction neuve » tant que l'expert ne
+  // les a pas enregistrées (alors « vous »), jamais « lu » ni « à vérifier ». ──
+  if (assumedIds.size > 0) {
+    for (const f of out) {
+      const id = Object.keys(ASSUMED_FIELDS).find((k) => assumedIds.has(k as DoubtId) && ASSUMED_FIELDS[k]!.includes(f.id)) as DoubtId | undefined;
+      if (!id) continue;
+      f.assumed = id;
+      f.doubt = null;
+      delete f.note;
+      f.trust = decisionOf(project, id) === 'user' ? 'user' : 'assumption';
+      if (f.id === 'glazing') {
+        const gen = a.windowGeneration ?? 'triple';
+        f.value = [tr(`shell.q.windowGeneration.${gen}`), f.value].filter(Boolean).join(' · ');
+      } else if (f.id === 'hotWater' && f.value && a.hotWaterStorageInside === true) {
+        f.value = `${f.value} · ${tr('shell.assume.tankInside')}`;
+      } else if (f.id === 'ventilation') {
+        f.value = ventilationText(a, lang) || f.value;
+      }
+    }
+  }
 
   return out;
 }

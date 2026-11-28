@@ -23,10 +23,11 @@ import type { GuideItem, GuideSection } from '../../../export';
 import { countAssumptions } from '../../../export/dossier';
 import { overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
 import type { Trust } from '../auto';
-import { dossierOf, dossierWithOpen } from '../compute';
+import { derive, dossierOf, dossierWithOpen } from '../compute';
 import '../messages-dossier';
-import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
+import { selectAssumptionCards, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { AnimatedNumber, CopyButton, useT } from './common';
+import { TrustBadge } from './OverviewScreen';
 import { Icon } from './icons';
 
 /** Dossier mémorisé pour le dernier état (compute.dossierOf) ; null si l'export a échoué (l'écran le dit sans s'effondrer). */
@@ -221,14 +222,61 @@ function groupAssumptions(dossier: Dossier): { sheet: DossierSection; groups: { 
 }
 
 /**
+ * Hypothèses de construction neuve appliquées sans question : une ligne par hypothèse (ce qu'elle suppose, dit comme
+ * sur l'écran « lu »), « Modifier » ouvre sa carte. Ce groupe ne compte rien à part : le seul compte d'hypothèses reste
+ * celui du dossier (barre du haut, titre du pli).
+ */
+function NewBuildAssumptions({ cards }: { cards: readonly Doubt[] }) {
+  const tr = useT();
+  const store = useShellStore();
+  const project = useShell(selectProject);
+  const lang = useShell((s) => s.lang);
+  const documents = useShell(selectProjectDocuments);
+  const { reading } = useShell(selectReading);
+  const open = useShell(selectOpenDoubts);
+  const derived = derive(project, lang).sheets;
+  const fields = useMemo(
+    () => overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open, lang, assumed: cards }),
+    [project, derived, reading, documents, open, lang, cards],
+  );
+  return (
+    <div className="dcheck dcheck--newbuild" data-testid="newbuild-assumptions">
+      <h3 className="dfold__sub">{tr('shell.assume.dossier.title')}</h3>
+      <p className="dcheck__source">{tr('shell.assume.dossier.lead')}</p>
+      <ul className="dcheck__list dcheck__list--newbuild">
+        {cards.map((card) => {
+          const rows = fields.filter((f) => f.assumed === card.id);
+          const value = rows.map((f) => f.value).filter(Boolean).join(' · ');
+          const trust: Trust = rows.some((f) => f.trust === 'assumption') ? 'assumption' : rows.length > 0 ? 'user' : 'assumption';
+          return (
+            <li key={card.id} className="dnewbuild" data-testid="newbuild-assumption" data-assumption={card.id}>
+              <span className="dnewbuild__what">
+                <strong>{card.datum}</strong>
+                {value ? <span className="dnewbuild__value">{value}</span> : null}
+              </span>
+              <TrustBadge trust={trust} assumed />
+              <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(card.id)} aria-label={tr('shell.assume.edit.named', { what: card.datum })} data-testid="newbuild-edit">
+                <Icon name="edit" size={15} />
+                {tr('shell.assume.edit')}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
  * Valeurs d'usage et lectures peu sûres, et les contrôles du relevé qui ne bloquent pas : repliés, avec un seul total
  * (celui des pastilles « hypothèses » des feuilles). Les contrôles bloquants restent hors du pli (voir ResultScreen).
  */
 export function CheckFold({ findings, findingCount }: { findings: ReactNode; findingCount: number }) {
   const tr = useT();
   const dossier = useDossier();
+  const assumed = useShell(selectAssumptionCards);
   const assumptions = dossier ? countAssumptions(dossier) : 0;
-  if (assumptions === 0 && findingCount === 0) return null;
+  if (assumptions === 0 && findingCount === 0 && assumed.length === 0) return null;
   const grouped = dossier ? groupAssumptions(dossier) : [];
   return (
     <details className="dfold dfold--check" data-testid="dossier-assumptions">
@@ -238,6 +286,7 @@ export function CheckFold({ findings, findingCount }: { findings: ReactNode; fin
       </summary>
       <div className="dfold__body">
         <p className="dfold__lead">{tr('shell.dossier.assumptions.lead')}</p>
+        {assumed.length > 0 ? <NewBuildAssumptions cards={assumed} /> : null}
         {grouped.length > 0 ? (
           <>
             <h3 className="dfold__sub">{tr('ui.dossier.check.values')}</h3>

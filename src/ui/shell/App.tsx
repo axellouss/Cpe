@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ClosedFormatDialog } from './components/ClosedFormatDialog';
+import { AssumptionDialog } from './components/AssumptionDialog';
 import { AnnounceProvider, useT } from './components/common';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DoubtsScreen } from './components/DoubtsScreen';
@@ -205,6 +206,7 @@ function Shell() {
       </main>
       <ExpertPanel />
       <ClosedFormatDialog />
+      <AssumptionDialog />
       <ReplaceDialog />
       <ToastView />
       {dragging && step !== 'home' ? (
