@@ -14,6 +14,7 @@ import type { SheetReading } from '../../../src/core/reading';
 import type { PlanDocument, Project } from '../../../src/core/types';
 import type { Doubt, DoubtId } from '../../../src/engine';
 import { App } from '../../../src/ui/shell';
+import { serializeWorkspace } from '../../../src/ui/shell/autosave';
 import { selectCanUndo, selectMarks, selectOpenDoubts, selectProject } from '../../../src/ui/shell/store';
 import { doc, houseDoc, rect, sheet, testStore } from './helpers';
 import type { TestStore } from './helpers';
@@ -371,7 +372,8 @@ describe('questions de doute', () => {
     const m = await readPlanche();
     await click('answer-doubts');
     expect(m.store.getState().step).toBe('doubts');
-    expect(q('doubt-counter').textContent).toContain('4 question');
+    expect(q('doubt-counter').textContent).toContain('Questions restantes : 4');
+    expect(q('doubt-counter').textContent).not.toContain('(s)');
     expect(card()).toBe('occasion');
     const radios = all('doubt-choice').map((c) => c.querySelector('input') as HTMLInputElement);
     expect(radios.map((r) => [r.value, r.checked])).toEqual([
@@ -390,7 +392,7 @@ describe('questions de doute', () => {
     expect(m.store.getState().history.past.length).toBe(before + 1);
     expect(selectProject(m.store.getState()).answers.occasion).toBe('existing');
     expect(card()).toBe('scale');
-    expect(q('doubt-counter').textContent).toContain('3 question');
+    expect(q('doubt-counter').textContent).toContain('Questions restantes : 3');
 
     act(() => m.store.getState().undo());
     expect(selectMarks(m.store.getState()).doubts?.occasion).toBeUndefined();
@@ -413,22 +415,54 @@ describe('questions de doute', () => {
     expect(m.store.getState().step).toBe('overview');
   });
 
-  it('questions regroupées : lignes de détail, puis « Tout confirmer » d’un geste et d’un seul pas d’annulation', async () => {
-    const m = await readPlanche();
+  it('« accepter les propositions » : action secondaire qui énumère ce qu’elle accepte, jamais une question sans proposition, puis un récapitulatif', async () => {
+    const windows = { ...WINDOWS, proposal: { value: 'triple-new', label: 'Triple vitrage neuf' } };
+    const ventilation = doubt('ventilation', { sheet: 'ventilation', grouped: true, proposal: { value: 'balanced-hr', label: 'Double flux' }, options: [{ value: 'windows', label: 'Fenêtres' }, { value: 'balanced-hr', label: 'Double flux' }] });
+    const m = await readPlanche([OCCASION, MATERIALS, windows, ventilation]);
     await click('answer-doubts');
+    // Le bouton principal ne valide que la carte affichée.
+    expect(q('doubt-ok').textContent).toContain('Valider et continuer');
     expect(has('confirm-all')).toBe(false);
     await click('doubt-ok');
-    await click('doubt-unknown');
     expect(card()).toBe('materials');
-    expect(q('doubt-details').textContent).toContain('Brique');
-    expect(q('confirm-all').textContent).toContain('2');
+    // Les matériaux n'ont pas de proposition : ils ne sont jamais acceptés d'un geste.
+    expect(q('bulk-open').textContent).toContain('2');
+    await click('bulk-open');
+    const listed = q('bulk-list').textContent ?? '';
+    expect(listed).toContain('Triple vitrage neuf');
+    expect(listed).toContain('Double flux');
+    expect(listed).not.toContain('materials');
     const before = m.store.getState().history.past.length;
     await click('confirm-all');
     expect(m.store.getState().history.past.length).toBe(before + 1);
-    expect(engine.answers.slice(-2).map((a) => a.id)).toEqual(['materials', 'windows']);
-    expect(selectOpenDoubts(m.store.getState())).toHaveLength(0);
-    expect(m.store.getState().step).toBe('dossier');
-    expect(q('doubts-left').textContent).toContain('Aucun doute');
+    expect(engine.answers.slice(-2).map((a) => a.id)).toEqual(['windows', 'ventilation']);
+    // Récapitulatif avant le dossier ; la question des matériaux reste posée.
+    expect(m.store.getState().step).toBe('doubts');
+    expect(q('doubts-recap').textContent).toContain('Propositions acceptées : 2');
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(['materials']);
+    await click('recap-continue');
+    expect(card()).toBe('materials');
+    // Annuler l'acceptation : un seul pas, les deux questions reviennent.
+    act(() => m.store.getState().undo());
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(['materials', 'windows', 'ventilation']);
+  });
+
+  it('annuler réaffiche la carte annulée ; compteur et « question n sur N » restent d’accord ; annuler la lecture ramène à l’accueil', async () => {
+    const m = await readPlanche();
+    await click('answer-doubts');
+    await click('doubt-ok');
+    expect(card()).toBe('scale');
+    expect(q('doubt-kicker').textContent).toContain('Question 2 sur 4');
+    act(() => m.store.getState().undo());
+    expect(card()).toBe('occasion');
+    expect(q('doubt-kicker').textContent).toContain('Question 1 sur 4');
+    expect(q('doubt-counter').textContent).toContain('Questions restantes : 4');
+    act(() => m.store.getState().redo());
+    expect(card()).toBe('scale');
+    act(() => m.store.getState().undo());
+    // Annuler encore : c'est la lecture de la planche qui est défaite ; on ne pose pas de questions en plus.
+    act(() => m.store.getState().undo());
+    expect(m.store.getState().step).toBe('home');
   });
 
   it('« corriger sur le plan » ouvre l’éditeur sur l’outil voulu, « Terminé, revenir » ramène à la carte ; la question corrigée disparaît', async () => {
@@ -480,10 +514,12 @@ describe('dossier', () => {
 // ───────────────────────────── Reprise, langue ─────────────────────────────
 
 describe('reprise et langue', () => {
-  it('après rechargement : même écran, réponses gardées, pas de miniature et proposition de redéposer la planche', async () => {
+  it('après rechargement : même écran sans rien demander, mêmes données lues, réponses gardées ; seule la miniature attend la planche', async () => {
     const first = await readPlanche();
+    const fieldsBefore = all('field').map((f) => `${f.getAttribute('data-field')}:${f.getAttribute('data-trust')}`);
     await click('answer-doubts');
     await click('doubt-ok');
+    const openBefore = selectOpenDoubts(first.store.getState()).map((d) => d.id);
     first.store.getState().flushAutosave();
     const saved = first.storage.dump();
     await act(async () => {
@@ -494,19 +530,44 @@ describe('reprise et langue', () => {
     mounted = null;
 
     const m = await mount(testStore({}, saved));
-    await click('resume-saved');
+    // Le rechargement reprend tout seul, à l'écran où l'on était.
+    expect(has('resume-saved')).toBe(false);
     expect(m.store.getState().step).toBe('doubts');
     expect(card()).toBe('scale');
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(openBefore);
     act(() => m.store.getState().goTo('overview'));
     expect(has('sheet-thumb')).toBe(false);
     expect(has('redrop')).toBe(true);
     expect(document.querySelector('[data-field="occasion"]')?.getAttribute('data-trust')).toBe('user');
+    // Les mêmes données lues, avec la même confiance (seule la réponse donnée devient « vous »).
+    const fieldsAfter = all('field').map((f) => `${f.getAttribute('data-field')}:${f.getAttribute('data-trust')}`);
+    expect(fieldsAfter.length).toBe(fieldsBefore.length);
+    expect(fieldsAfter.filter((f) => !f.startsWith('occasion:'))).toEqual(fieldsBefore.filter((f) => !f.startsWith('occasion:')));
 
     // La planche redéposée retrouve ses étages sans relecture du projet.
     await drop(m, planche());
     expect(engine.built).toBe(1);
     expect(has('sheet-thumb')).toBe(true);
     expect(selectMarks(m.store.getState()).doubts?.occasion?.value).toBe('new');
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(openBefore);
+  });
+
+  it('le fichier de projet garde la lecture : rouvert sans la planche, mêmes données et mêmes questions', async () => {
+    const m = await readPlanche();
+    const fieldsBefore = all('field').length;
+    const openBefore = selectOpenDoubts(m.store.getState()).map((d) => d.id);
+    const ws = m.store.getState().history.present;
+    const json = serializeWorkspace(ws, 'fr');
+    expect(JSON.parse(json).marks.planche.reading.views.length).toBe(5);
+    // Rien de lourd : ni traits, ni textes, ni image.
+    expect(json).not.toContain('blob:page-1');
+    act(() => m.store.getState().newProject());
+    expect(m.store.getState().documents).toHaveLength(0);
+    act(() => void m.store.getState().openProjectText(json));
+    expect(m.store.getState().step).toBe('overview');
+    expect(all('field').length).toBe(fieldsBefore);
+    expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(openBefore);
+    expect(q('redrop').textContent).toContain('miniature');
   });
 
   it('en allemand', async () => {

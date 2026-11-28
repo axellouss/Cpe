@@ -1,0 +1,197 @@
+/**
+ * Réponses DÉTAILLÉES des cartes de doute (logique pure, sans React) : ce que la carte montre et ce qu'elle change
+ * dans le projet avant de rendre la réponse au moteur (applyDoubtAnswer), le tout en UN pas d'annulation.
+ *
+ *  - matériaux : les couches de chaque paroi (libellé lu, épaisseur, matériau reconnu, λ proposée), le matériau
+ *    changé (bibliothèque d'usage ou du bureau, via lambdaFor) ou la λ saisie, puis le U pré-calculé (precalculatedU) ;
+ *  - menuiseries : Ug, Uf, g, largeur de cadre pour tous les types de fenêtres, U de chaque porte, puis le Uw
+ *    pré-calculé (precalculatedUw) ;
+ *  - installations : les réponses données sur la carte (émission, eau chaude, étanchéité…) sont posées comme
+ *    réponses de l'utilisateur (retirées des propositions).
+ * Une valeur changée ici prend la provenance « user » : c'est l'expert qui l'a donnée. Rien n'est inventé : sans λ
+ * dans la bibliothèque, la couche reste « à choisir dans LuxEeB-Tool ».
+ */
+import type { MaterialKey } from '../../../../core/reading';
+import type { Construction, Lang, LuxeebSheets, Project, ProjectAnswers, Sourced, WindowType } from '../../../../core/types';
+import { lambdaFor, MATERIAL_LIBRARY, precalculatedU, precalculatedUw } from '../../../../engine';
+import { trustOfSourced } from '../../auto';
+import type { Trust } from '../../auto';
+
+// ───────────────────────────── Matériaux ─────────────────────────────
+
+export interface LayerRow {
+  constructionId: string;
+  index: number;
+  /** Libellé lu sur la planche (sinon le nom de la couche). */
+  label: string;
+  thicknessCm: number | null;
+  material: MaterialKey | null;
+  lambda: number | null;
+  trust: Trust;
+  /** Raison du doute de la couche (moteur), ou null. */
+  doubt: string | null;
+}
+
+export interface WallRows {
+  id: string;
+  name: string;
+  rows: LayerRow[];
+  /** U pré-calculé (W/m²K), ou null s'il manque une λ ou une épaisseur. */
+  u: number | null;
+  /** Paroi de l'enveloppe sans aucune composition ni U : à saisir dans LuxEeB-Tool. */
+  missing: boolean;
+  /** Au moins une couche douteuse ou sans λ. */
+  doubtful: boolean;
+}
+
+/** Édition d'une couche sur la carte ; `lambda` null = vider la valeur (à choisir dans l'outil). */
+export interface LayerEdit {
+  material?: MaterialKey;
+  lambda?: number | null;
+}
+
+export type LayerEdits = Record<string, LayerEdit>;
+
+export const layerKey = (constructionId: string, index: number): string => `${constructionId}#${index}`;
+
+/** Matériaux proposés dans la liste (ordre de la bibliothèque), avec leur nom dans la langue de l'interface. */
+export function materialChoices(lang: Lang): { key: MaterialKey; label: string; lambda: number | null }[] {
+  return (Object.keys(MATERIAL_LIBRARY) as MaterialKey[]).map((key) => ({ key, label: MATERIAL_LIBRARY[key].name[lang], lambda: MATERIAL_LIBRARY[key].lambda }));
+}
+
+/** Parois montrées sur la carte : celles du dossier (hors portes), les douteuses et les manquantes en tête. */
+export function materialWalls(project: Project, derived: LuxeebSheets | null, edits: LayerEdits = {}, lang: Lang = 'fr'): WallRows[] {
+  const used = derived ? new Set(derived.constructions.map((c) => c.constructionId)) : null;
+  const out: WallRows[] = [];
+  for (const raw of project.model.constructions) {
+    if (raw.category === 'door') continue;
+    if (used && !used.has(raw.id)) continue;
+    const c = applyEditsTo(raw, edits, lang);
+    const layers = c.layers ?? [];
+    const rows: LayerRow[] = layers.map((l, index) => ({
+      constructionId: c.id,
+      index,
+      label: l.planText ?? l.name,
+      thicknessCm: l.thicknessUnknown ? null : l.thicknessCm.value,
+      material: l.material,
+      lambda: l.lambda?.value ?? null,
+      trust: l.lambda ? trustOfSourced(l.lambda) : 'missing',
+      doubt: edits[layerKey(c.id, index)] ? null : (l.doubt ?? null),
+    }));
+    const missing = layers.length === 0 && !c.u;
+    const doubtful = rows.some((r) => r.doubt !== null || r.lambda === null);
+    out.push({ id: c.id, name: c.name, rows, u: layers.length > 0 ? (precalculatedU(c)?.value ?? null) : (c.u?.value ?? null), missing, doubtful });
+  }
+  const rank = (w: WallRows): number => (w.missing ? 0 : w.doubtful ? 1 : 2);
+  return out.map((w, i) => ({ w, i })).sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i).map((x) => x.w);
+}
+
+function applyEditsTo(c: Construction, edits: LayerEdits, lang: Lang): Construction {
+  if (!c.layers || c.layers.length === 0) return c;
+  let changed = false;
+  const layers = c.layers.map((l, index) => {
+    const e = edits[layerKey(c.id, index)];
+    if (!e) return l;
+    changed = true;
+    let next = { ...l };
+    if (e.material !== undefined && e.material !== l.material) {
+      next = { ...next, material: e.material, name: MATERIAL_LIBRARY[e.material].name[lang] };
+      // Nouveau matériau : sa λ d'usage (ou du bureau), sauf si l'expert en donne une.
+      if (e.lambda === undefined) {
+        const proposed = lambdaFor(e.material, lang);
+        next.lambda = proposed ? { value: proposed.value, from: 'user' } : null;
+      }
+    }
+    if (e.lambda !== undefined) next.lambda = e.lambda === null ? null : { value: e.lambda, from: 'user' };
+    // La couche est tranchée par l'expert : plus de doute sur elle.
+    delete next.doubt;
+    return next;
+  });
+  if (!changed) return c;
+  const next: Construction = { ...c, layers };
+  next.u = precalculatedU(next);
+  return next;
+}
+
+/** Projet avec les couches changées sur la carte (U pré-calculé refait). */
+export function applyLayerEdits(project: Project, edits: LayerEdits, lang: Lang): Project {
+  if (Object.keys(edits).length === 0) return project;
+  const constructions = project.model.constructions.map((c) => applyEditsTo(c, edits, lang));
+  return { ...project, model: { ...project.model, constructions } };
+}
+
+// ───────────────────────────── Menuiseries ─────────────────────────────
+
+export interface WindowValues {
+  ug: number | null;
+  uf: number | null;
+  g: number | null;
+  /** Largeur de cadre (m). */
+  frame: number | null;
+}
+
+export interface DoorValue {
+  id: string;
+  name: string;
+  u: number | null;
+}
+
+/** Valeurs proposées des menuiseries : celles du premier type qui en porte (tous les types partagent les valeurs d'usage). */
+export function windowValues(project: Project): { values: WindowValues; trust: Trust; doors: DoorValue[]; types: number } {
+  const types = project.model.windowTypes.filter((w) => w.ug || w.uf || w.g || w.geometry);
+  const w = types[0] ?? project.model.windowTypes[0];
+  const values: WindowValues = { ug: w?.ug?.value ?? null, uf: w?.uf?.value ?? null, g: w?.g?.value ?? null, frame: w?.geometry?.frameWidth.value ?? null };
+  const sourced = [w?.ug, w?.uf, w?.g].filter((x): x is Sourced<number> => !!x);
+  const trust: Trust = sourced.length === 0 ? 'missing' : sourced.every((x) => trustOfSourced(x) === 'user') ? 'user' : sourced.some((x) => trustOfSourced(x) === 'assumption') ? 'assumption' : 'read';
+  const doors = project.model.constructions.filter((c) => c.category === 'door').map((c) => ({ id: c.id, name: c.name, u: c.u?.value ?? null }));
+  return { values, trust, doors, types: Math.max(1, types.length) };
+}
+
+/** Projet avec les valeurs de menuiseries données sur la carte (toutes provenance « user »), Uw pré-calculé refait. */
+export function applyWindowValues(project: Project, values: Partial<WindowValues>, doors: Readonly<Record<string, number | null>>): Project {
+  const mine = (v: number | null | undefined, old: Sourced<number> | null | undefined): Sourced<number> | null | undefined =>
+    v === undefined ? old : v === null ? null : { value: v, from: 'user' };
+  const windowTypes = project.model.windowTypes.map((w): WindowType => {
+    const next: WindowType = { ...w };
+    if (values.ug !== undefined) next.ug = mine(values.ug, w.ug) ?? null;
+    if (values.uf !== undefined) next.uf = mine(values.uf, w.uf) ?? null;
+    if (values.g !== undefined) next.g = mine(values.g, w.g) ?? null;
+    if (values.frame !== undefined && values.frame !== null && w.geometry) next.geometry = { ...w.geometry, frameWidth: { value: values.frame, from: 'user' } };
+    const uw = precalculatedUw(next);
+    if (uw) {
+      const { detail: _detail, ...value } = uw;
+      next.uw = value;
+    }
+    return next;
+  });
+  const constructions = project.model.constructions.map((c) => {
+    if (c.category !== 'door' || !Object.prototype.hasOwnProperty.call(doors, c.id)) return c;
+    const u = doors[c.id];
+    return { ...c, u: u === null || u === undefined ? null : { value: u, from: 'user' as const } };
+  });
+  return { ...project, model: { ...project.model, windowTypes, constructions } };
+}
+
+// ───────────────────────────── Réponses d'installation ─────────────────────────────
+
+/** Pose des réponses données sur la carte : réponses de l'utilisateur, retirées des propositions. */
+export function withUserAnswers(project: Project, patch: Partial<ProjectAnswers>): Project {
+  const keys = Object.keys(patch);
+  if (keys.length === 0) return project;
+  const answers: ProjectAnswers = { ...project.answers, ...patch };
+  if (answers.proposed) {
+    const proposed = { ...answers.proposed };
+    for (const k of keys) delete proposed[k];
+    if (Object.keys(proposed).length > 0) answers.proposed = proposed;
+    else delete answers.proposed;
+  }
+  return { ...project, answers };
+}
+
+/** Nombre écrit avec une virgule ou un point ; null sinon (vide compris). */
+export function parseDecimal(text: string): number | null {
+  const s = text.replace(/\s+/g, '').replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}

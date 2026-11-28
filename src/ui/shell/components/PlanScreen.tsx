@@ -290,17 +290,21 @@ const WHY_BY_STATUS: Record<string, string> = {
   'shell.plan.status.height.roof': 'shell.plan.step.height.why.roof',
 };
 
-function Checklist({ project, storey, steps, sheet }: { project: Project; storey: Storey; steps: PlanStepInfo[]; sheet: PlanSheet | null }) {
+function Checklist({ project, storey, steps: allSteps, sheet }: { project: Project; storey: Storey; steps: PlanStepInfo[]; sheet: PlanSheet | null }) {
   const tr = useT();
   const store = useShellStore();
   const fixing = useShell((s) => s.fixReturn !== null);
+  const fixStep = useShell((s) => (s.fixReturn !== null ? s.planStep : null));
+  // « Corriger sur le plan » : seule l'étape concernée, pas la liste guidée entière (les données lues ne sont pas
+  // « à confirmer » ici : l'écran « lu » les a déjà montrées avec leur confiance).
+  const steps = fixing && fixStep ? allSteps.filter((x) => x.key === fixStep) : allSteps;
   const announce = useAnnounce();
   const planStep = useShell((s) => s.planStep);
   const celebrate = useShell((s) => s.celebrate);
   const marks = useShell(selectMarks);
   const documents = useShell((s) => s.documents);
   const done = countDone(steps);
-  const storeyDone = done === steps.length;
+  const storeyDone = !fixing && done === steps.length;
   const everything = allStoreysDone(project, marks, documents);
   const nextStorey = storeyDone
     ? project.model.storeys.find((s) => s.id !== storey.id && storeySteps(project, s, marks, documents).some((x) => x.state !== 'done'))
@@ -380,9 +384,11 @@ function Checklist({ project, storey, steps, sheet }: { project: Project; storey
       <div className="guide__scroll" ref={column} data-testid="plan-guide-scroll">
         <header className="guide__head">
           <h2 className="guide__title">{tr('shell.plan.guide.title')}</h2>
-          <span className="guide__count" aria-label={tr('shell.plan.storey.progress', { done, total: steps.length })}>
-            {done}/{steps.length}
-          </span>
+          {fixing ? null : (
+            <span className="guide__count" aria-label={tr('shell.plan.storey.progress', { done, total: steps.length })}>
+              {done}/{steps.length}
+            </span>
+          )}
         </header>
         <ol className="checklist" ref={list}>
           {steps.map((step, i) => {

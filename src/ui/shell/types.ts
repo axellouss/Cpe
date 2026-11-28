@@ -2,7 +2,8 @@
  * Types propres à l'application qui entoure l'éditeur de plan (écrans, repères d'avancement, documents chargés).
  * Le modèle du bâtiment lui-même vit dans src/core/types.ts.
  */
-import type { Lang, PlanDocument, Project } from '../../core/types';
+import type { SheetReading } from '../../core/reading';
+import type { Lang, PlanDocument, PlanSheet, Project } from '../../core/types';
 import type { ClosedFormat } from '../../readers';
 
 /**
@@ -72,6 +73,29 @@ export interface Marks {
    * lecture manque, et le moteur demanderait ce que la planche lui avait appris ; seules ces questions restent posées.
    */
   asked?: string[];
+  /**
+   * Lecture de la planche gardée avec le projet (parcours automatique) : la lecture utile au parcours et une forme
+   * allégée des feuilles (sans traits, textes ni image). Après un rechargement ou l'ouverture du fichier de projet,
+   * elle redonne les mêmes données lues et les mêmes questions ; seules la miniature et les extraits manquent
+   * jusqu'à ce que la planche soit redéposée.
+   */
+  planche?: StoredPlanche;
+}
+
+/** Version du format de `Marks.planche`. */
+export const STORED_PLANCHE_VERSION = 1;
+
+/** Feuille allégée : identité, rôle, rang, page, boîte, échelle et détections ; ni traits, ni textes, ni image. */
+export type LightSheet = Omit<PlanSheet, 'segments' | 'texts' | 'image'>;
+
+export interface StoredPlanche {
+  v: number;
+  /** Identifiant du document lu (nom du fichier) : la même planche redéposée le remplace. */
+  docId: string;
+  fileName: string;
+  signature?: string;
+  reading: SheetReading;
+  sheets: LightSheet[];
 }
 
 export interface DoubtMark {
@@ -102,6 +126,8 @@ export interface LoadedDocument {
   readLang?: Lang;
   /** Vrai si le fichier d'origine est encore sous la main : il peut être relu d'un geste (dans une autre langue). */
   rereadable?: boolean;
+  /** Vrai pour une planche reprise de l'enregistrement (Marks.planche) : lecture sans image ni traits. */
+  restored?: boolean;
 }
 
 /** Étapes de la lecture d'une planche montrées pendant qu'elle se fait (celles du lecteur, puis les questions). */

@@ -16,6 +16,7 @@ import { SHEETS_625 } from '../../core/cpe';
 import type { DossierSheetKey, LuxeebElementType } from '../../core/cpe';
 import type { ElementType, Read, ReadView, SheetReading, ViewKind } from '../../core/reading';
 import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, Vec2 } from '../../core/types';
+import { sectorOfAzimuth } from '../../core/geometry';
 import { DOUBT_CONFIRM, evaluate } from '../../engine';
 import type { Doubt, DoubtId } from '../../engine';
 import { formatNumber, t } from '../../i18n';
@@ -64,6 +65,8 @@ export interface Anchor {
   page: number;
   box: BBox;
   viewId: string | null;
+  /** Autres endroits allumés avec celui-ci (la baie vue en façade, en plus de son plan d'étage). */
+  also?: Anchor[];
 }
 
 const PAD = 12;
@@ -228,6 +231,100 @@ export function doubtAnchor(id: DoubtId, reading: SheetReading | undefined, shee
   }
 }
 
+/** Boîte d'une preuve lue (cartouche : la ligne elle-même), quand elle en porte une. */
+function evidenceAnchor(reading: SheetReading | undefined, read: Pick<Read<unknown>, 'evidence'> | null | undefined): Anchor | null {
+  for (const e of read?.evidence ?? []) {
+    if (e.box) {
+      const a = anchor(reading, e.page ?? reading?.titleBlock?.page ?? 1, e.box);
+      if (a) return a;
+    }
+  }
+  return null;
+}
+
+/** Orientation d'un type de fenêtre nommé par façade (« window-W-101-120 »). */
+const orientationOfType = (id: string): string | null => /^window-(N|NE|E|SE|S|SW|W|NW)-/.exec(id)?.[1] ?? null;
+
+/**
+ * Endroit d'un type de fenêtre : la première de ses baies sur le plan de son étage (position sur l'arête du contour),
+ * et, quand la façade de son orientation est rattachée à une vue lue, la baie de mêmes dimensions sur cette façade.
+ */
+export function windowAnchor(project: Project, windowTypeId: string, reading: SheetReading | undefined, sheets: readonly PlanSheet[]): Anchor | null {
+  const facade = (): Anchor | null => {
+    const orient = orientationOfType(windowTypeId);
+    const fv = orient ? (project.model.facadeViews ?? []).find((f) => f.orientation === orient && f.viewId) : undefined;
+    const view = fv ? (reading?.views ?? []).find((v) => v.id === fv.viewId) : undefined;
+    if (!view) return null;
+    const type = project.model.windowTypes.find((w) => w.id === windowTypeId);
+    const el = (reading?.elevations ?? []).find((e) => e.viewId === view.id);
+    const w = type?.geometry?.width;
+    const h = type?.geometry?.height;
+    const bay = el && w && h ? el.bays.find((b) => Math.abs(b.widthM - w) < 0.08 && Math.abs(b.heightM - h) < 0.08) ?? null : null;
+    return anchor(reading, view.page, bay ? bay.box : (view.buildingBox ?? view.box), view.id);
+  };
+  for (const st of project.model.storeys) {
+    const n = st.outline.length;
+    const mpu = st.metresPerUnit.value;
+    for (const o of st.openings) {
+      if (o.kind !== 'window' || o.windowTypeId !== windowTypeId) continue;
+      const a = st.outline[o.edgeIndex];
+      const b = st.outline[(o.edgeIndex + 1) % n];
+      if (!a || !b || !(mpu > 0)) continue;
+      const t = Math.min(1, Math.max(0, o.position));
+      const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const half = Math.max(8, o.width / mpu / 2);
+      const plan = sheetAnchor(reading, sheets, st.sheetId, { minX: at.x - half, minY: at.y - half, maxX: at.x + half, maxY: at.y + half });
+      const f = facade();
+      if (plan) return f ? { ...plan, also: [f] } : plan;
+      return f;
+    }
+  }
+  return facade();
+}
+
+/** Un endroit à montrer dans une carte, avec son nom quand la question en vise plusieurs. */
+export interface DoubtPlace {
+  anchor: Anchor;
+  label: string | null;
+}
+
+/**
+ * Endroits d'une question, un extrait par endroit : chaque surface sans étiquette sur son étage ; la baie de chaque
+ * hauteur en question ; sinon l'endroit unique de la question.
+ */
+export function anchorsOfDoubt(d: Pick<Doubt, 'id' | 'where'>, reading: SheetReading | undefined, sheets: readonly PlanSheet[], project?: Project): DoubtPlace[] {
+  if (d.id === 'an-unlabelled') {
+    const out: DoubtPlace[] = [];
+    for (const s of sheets.filter((x) => !x.role || x.role === 'floor-plan')) {
+      const storey = project?.model.storeys.find((st) => st.sheetId === s.id);
+      if (project && !storey) continue;
+      for (const u of s.detected.unlabelledAreas ?? []) {
+        if (!(u.area >= 1) || !u.polygon || u.polygon.length < 3) continue;
+        const a = sheetAnchor(reading, sheets, s.id, boxOfPoints(u.polygon, PAD));
+        if (a) out.push({ anchor: a, label: `${storey?.name ?? s.name} · ${formatNumber(u.area, 1)} m²` });
+      }
+    }
+    if (out.length > 0) return out;
+  }
+  if (d.id === 'materials' && project) {
+    // Un extrait par paroi en question (couche douteuse ou sans λ), sur son bloc de composition.
+    const out: DoubtPlace[] = [];
+    const seenBox = new Set<string>();
+    for (const c of project.model.constructions) {
+      if (c.category === 'door' || !(c.layers ?? []).some((l) => l.doubt || l.lambda === null)) continue;
+      const a = c.luxeebType ? compositionAnchor(reading, COMPOSITION_OF[c.luxeebType] ?? []) : null;
+      const key = a ? `${a.page}:${a.box.minX}:${a.box.minY}` : '';
+      if (a && !seenBox.has(key)) {
+        seenBox.add(key);
+        out.push({ anchor: a, label: c.name });
+      }
+    }
+    if (out.length > 0) return out;
+  }
+  const one = anchorOfDoubt(d, reading, sheets);
+  return one ? [{ anchor: one, label: null }] : [];
+}
+
 // ───────────────────────────── Questions de doute → cartes ─────────────────────────────
 
 /** Empreinte d'une question (mémoire de la dernière réponse montrée sur la carte, jamais une décision). */
@@ -297,9 +394,32 @@ export function fixStepOf(id: DoubtId): PlanStepKey | null {
 /** Question qui ne porte que sur des valeurs d'usage (rien sur aucun plan) : elle se confirme d'un geste. */
 export const isUsual = (d: Pick<Doubt, 'grouped'>): boolean => d.grouped;
 
+/**
+ * Questions que « accepter les propositions » peut régler d'un geste : les hypothèses d'usage (questions
+ * regroupées) qui portent une PROPOSITION. Jamais une question sans proposition (matériaux à saisir, menuiseries
+ * existantes, générateur non lu), donc jamais une donnée manquante « confirmée ».
+ */
+export function bulkAcceptable(list: readonly Doubt[]): Doubt[] {
+  return list.filter((d) => d.grouped && d.proposal !== null && d.proposal.value !== '');
+}
+
 /** « Pourquoi je demande », d'après les signaux du moteur. */
 export function whyOf(d: Doubt): string {
-  if (d.grouped) return 'shell.doubt.why.notOnPlan';
+  // Un « pourquoi » propre à chaque question hors plan : ce que la planche ne dit pas, et ce que la réponse change.
+  if (d.grouped || d.id === 'renewables') {
+    const own: Partial<Record<DoubtId, string>> = {
+      materials: 'shell.doubt.why.materials',
+      windows: 'shell.doubt.why.windows',
+      ventilation: 'shell.doubt.why.ventilation',
+      heating: 'shell.doubt.why.heating',
+      'thermal-bridges': 'shell.doubt.why.bridges',
+      renewables: 'shell.doubt.why.renewables',
+    };
+    const key = own[d.id];
+    if (key) return key;
+    if (d.grouped) return 'shell.doubt.why.notOnPlan';
+  }
+  if (d.id === 'opening-heights' && d.options.some((o) => o.value === 'elevation')) return 'shell.doubt.why.heightConvention';
   // Surfaces sans étiquette : la géométrie les voit, les étiquettes non ; ce n'est pas une contradiction de la planche.
   if (d.id === 'an-unlabelled') return 'shell.doubt.why.unlabelled';
   const real = d.signals.filter((s) => s.strength !== 'hypothesis');
@@ -407,6 +527,10 @@ export interface OverviewField {
   /** Une question de doute encore ouverte porte sur cette donnée. */
   doubt: DoubtId | null;
   anchor: Anchor | null;
+  /** « À vérifier » signalé par les lecteurs à l'endroit de la donnée (vue sans titre, recoupement raté…). */
+  note?: string;
+  /** Où la corriger sur le plan (« Corriger sur le plan » depuis la ligne). */
+  fix?: { planStep: PlanStepKey; storeyId: string | null };
 }
 
 export interface OverviewInput {
@@ -459,10 +583,10 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   push({ id: 'designation', group: 'project', label: tr('shell.ov.f.designation'), term: 'Bezeichnung', value: designation, trust: designation ? (tb?.project ? trustOfRead({ confidence: tb.confidence }) : 'read') : 'missing', doubt: 'identity', anchor: tbAnchor });
   const address = [a.street.trim(), `${a.postcode} ${a.locality}`.trim()].filter(Boolean).join(', ');
   push({ id: 'address', group: 'project', label: tr('shell.ov.f.address'), term: 'Straße, PLZ, Ort', value: address, trust: address ? (tb?.street ? trustOfRead({ confidence: tb.confidence }) : 'read') : 'missing', doubt: 'identity', anchor: tbAnchor });
-  answer('buildingType', 'project', 'shell.ov.f.buildingType', 'Gebäudetyp', a.buildingType ? tr(`shell.q.buildingType.${a.buildingType}`) : null, tb?.buildingType, 'building-type', tbAnchor);
-  answer('occasion', 'project', 'shell.ov.f.occasion', 'Nachweisart', a.occasion ? tr(`shell.q.occasion.${a.occasion}`) : null, tb?.occasion, 'occasion', tbAnchor);
+  answer('buildingType', 'project', 'shell.ov.f.buildingType', 'Gebäudetyp', a.buildingType ? tr(`shell.q.buildingType.${a.buildingType}`) : null, tb?.buildingType, 'building-type', evidenceAnchor(r, tb?.buildingType) ?? tbAnchor);
+  answer('occasion', 'project', 'shell.ov.f.occasion', 'Nachweisart', a.occasion ? tr(`shell.q.occasion.${a.occasion}`) : null, tb?.occasion, 'occasion', evidenceAnchor(r, tb?.occasion) ?? tbAnchor);
   answer('year', 'project', 'shell.ov.f.year', 'Baujahr', a.yearBuilt !== null ? String(a.yearBuilt) : null, tb?.year ? { confidence: tb.confidence } : null, 'year', tbAnchor);
-  if (a.dwellings !== null || tb?.dwellings) answer('dwellings', 'project', 'shell.ov.f.dwellings', 'Wohneinheiten', a.dwellings !== null ? String(a.dwellings) : null, tb?.dwellings, null, tbAnchor);
+  if (a.dwellings !== null || tb?.dwellings) answer('dwellings', 'project', 'shell.ov.f.dwellings', 'Wohneinheiten', a.dwellings !== null ? String(a.dwellings) : null, tb?.dwellings, null, evidenceAnchor(r, tb?.dwellings) ?? tbAnchor);
   const floorViews = (r?.views ?? []).filter((v) => v.kind === 'floor-plan');
   if (model.storeys.length > 0) {
     const levels = r?.levels?.floors.length ?? 0;
@@ -481,7 +605,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
         ? 'missing'
         : weakestTrust(heated.map((x) => trustOfSourced(x.area)));
     const value = zone ? tr('shell.ov.v.zone', { area: m2(zone.area), rooms: heated.length }) : '';
-    push({ id: `zone:${st.id}`, group: 'areas', label: st.name, term: 'Zone', value, trust: value ? trust : 'missing', doubt: openIds.has('an-unlabelled') ? 'an-unlabelled' : 'room-heated', anchor: sheetAnchor(r, sheets, st.sheetId) });
+    const view = (r?.views ?? []).find((v) => v.sheetId !== null && v.sheetId === st.sheetId);
+    const note = view?.doubts.find((x) => x.trim().length > 0);
+    push({ id: `zone:${st.id}`, group: 'areas', label: st.name, term: 'Zone', value, trust: value ? trust : 'missing', doubt: openIds.has('an-unlabelled') ? 'an-unlabelled' : 'room-heated', anchor: sheetAnchor(r, sheets, st.sheetId), ...(note ? { note } : {}), fix: { planStep: 'rooms', storeyId: st.id } });
   }
   if (derived && derived.totals.an > 0) {
     push({ id: 'an', group: 'areas', label: tr('shell.ov.f.an'), term: 'Energiebezugsfläche An', value: m2(derived.totals.an), trust: weakestTrust(out.filter((f) => f.group === 'areas').map((f) => f.trust)), doubt: 'an-unlabelled', anchor: null });
@@ -496,7 +622,7 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     const ob = boxOfPoints(first.outline);
     const size = fp && fp.width > 0 ? `${formatNumber(fp.width, 2)} × ${formatNumber(fp.depth, 2)} m` : ob && mpu > 0 ? `${formatNumber((ob.maxX - ob.minX) * mpu, 2)} × ${formatNumber((ob.maxY - ob.minY) * mpu, 2)} m` : '';
     const conf = fp?.confidence ?? sheet?.detected.outlineConfidence;
-    push({ id: 'footprint', group: 'envelope', label: tr('shell.ov.f.footprint'), term: 'Gebäudehülle', value: size, trust: size ? (first.outline.length >= 3 ? trustOfProvenance('plan', conf) : 'missing') : 'missing', doubt: 'scale', anchor: sheetAnchor(r, sheets, first.sheetId) });
+    push({ id: 'footprint', group: 'envelope', label: tr('shell.ov.f.footprint'), term: 'Gebäudehülle', value: size, trust: size ? (first.outline.length >= 3 ? trustOfProvenance('plan', conf) : 'missing') : 'missing', doubt: 'scale', anchor: sheetAnchor(r, sheets, first.sheetId), fix: { planStep: 'outline', storeyId: first.id } });
     push({
       id: 'heights',
       group: 'envelope',
@@ -506,6 +632,7 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
       trust: weakestTrust(model.storeys.map((s) => trustOfSourced(s.grossHeight))),
       doubt: 'heights',
       anchor: viewAnchor(r, ['section']),
+      fix: { planStep: 'height', storeyId: first.id },
     });
   }
   const topReads = [r?.roof?.flat ?? null, r?.levels?.top ?? null].filter((x) => x !== null && x.confidence >= 0.65);
@@ -539,7 +666,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   }
   if (model.storeys.length > 0 || r?.north) {
     const az = ((model.northAngle.value % 360) + 360) % 360;
-    push({ id: 'north', group: 'envelope', label: tr('shell.ov.f.north'), term: 'Orientierung', value: tr('shell.ov.v.north', { angle: formatNumber(az, 0) }), trust: trustOfSourced(model.northAngle), doubt: 'north', anchor: r?.north ? anchor(r, r.north.page, r.north.box) : null });
+    // Dit en clair : vers où regarde le haut de la planche (secteur de LuxEeB-Tool), l'angle entre parenthèses.
+    const dir = tr(`shell.overview.dir.${sectorOfAzimuth(az)}`);
+    push({ id: 'north', group: 'envelope', label: tr('shell.ov.f.north'), term: 'Orientierung', value: tr('shell.overview.north', { dir, angle: formatNumber(az, 0) }), trust: trustOfSourced(model.northAngle), doubt: 'north', anchor: r?.north ? anchor(r, r.north.page, r.north.box) : null, fix: { planStep: 'north', storeyId: null } });
   }
   if (derived && derived.totals.envelopeArea > 0) {
     const rows = derived.envelope.filter((x) => !x.deduct);
@@ -578,7 +707,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     const type = model.windowTypes.find((x) => x.id === w.windowTypeId);
     const fromOpenings = model.storeys.flatMap((s) => s.openings.filter((o) => o.windowTypeId === w.windowTypeId || (o.windowTypeId === null && o.kind === 'window')));
     const trust = type?.geometry ? trustOfProvenance('plan', type.geometry.fensterTyp.confidence) : fromOpenings.length > 0 ? weakestTrust(fromOpenings.map((o) => trustOfProvenance(o.from))) : 'read';
-    push({ id: `window:${w.windowTypeId}`, group: 'windows', label: w.name, term: 'Fenster', value: tr('shell.ov.v.window', { count: w.count, width: formatNumber(w.typicalWidth, 2), height: formatNumber(w.typicalHeight, 2), area: m2(w.area) }), trust, doubt: 'opening-heights', anchor: viewAnchor(r, ['elevation']) });
+    const opening = fromOpenings.find((o) => o.windowTypeId === w.windowTypeId);
+    const storey = opening ? model.storeys.find((st) => st.openings.includes(opening)) : undefined;
+    push({ id: `window:${w.windowTypeId}`, group: 'windows', label: w.name, term: 'Fenster', value: tr('shell.ov.v.window', { count: w.count, width: formatNumber(w.typicalWidth, 2), height: formatNumber(w.typicalHeight, 2), area: m2(w.area) }), trust, doubt: 'opening-heights', anchor: windowAnchor(project, w.windowTypeId, r, sheets) ?? viewAnchor(r, ['elevation']), fix: { planStep: 'opening', storeyId: storey?.id ?? null } });
   }
   const glazing = model.windowTypes.find((w) => w.ug || w.uw || w.g);
   if (glazing || openIds.has('windows')) {
@@ -595,7 +726,10 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   const sys = r?.systems ?? null;
   const heatAnchor = doubtAnchor('heating', r, sheets);
   answer('heating', 'systems', 'shell.ov.f.heating', 'Wärmeerzeuger', a.heatGenerator ? tr(`shell.q.generator.${a.heatGenerator}`) : null, sys?.heatGenerator, 'heating', heatAnchor);
-  answer('hotWater', 'systems', 'shell.ov.f.hotWater', 'Warmwasser', a.hotWater ? tr(`shell.q.hotWaterKind.${a.hotWater}`) : null, sys?.hotWater, 'heating', heatAnchor);
+  // L'eau chaude se montre sur le ballon (local technique), pas sur l'unité extérieure de la pompe à chaleur.
+  const tank = (r?.equipment ?? []).find((x) => x.kind === 'hot-water-tank') ?? (r?.equipment ?? []).find((x) => x.kind === 'boiler');
+  const waterAnchor = tank ? pointAnchor(r, tank.page, tank.at, tank.viewId) : heatAnchor;
+  answer('hotWater', 'systems', 'shell.ov.f.hotWater', 'Warmwasser', a.hotWater ? tr(`shell.q.hotWaterKind.${a.hotWater}`) : null, sys?.hotWater, 'heating', waterAnchor);
   answer('ventilation', 'systems', 'shell.ov.f.ventilation', 'Lüftung', a.ventilation ? tr(`shell.q.ventilationKind.${a.ventilation}`) : null, sys?.ventilation, 'ventilation', doubtAnchor('ventilation', r, sheets));
   answer('bridges', 'systems', 'shell.ov.f.bridges', 'Wärmebrücken', a.thermalBridges ? tr(`shell.ov.bridges.${a.thermalBridges.replace('.', '')}`) : null, null, 'thermal-bridges', null);
   const renew = a.photovoltaic === null && a.solarThermal === null ? null : a.photovoltaic || a.solarThermal ? [a.photovoltaic ? tr('shell.ov.v.pv') : null, a.solarThermal ? tr('shell.ov.v.solar') : null].filter(Boolean).join(' · ') : tr('shell.ov.v.none');
@@ -648,6 +782,24 @@ export function viewLabel(v: Pick<ReadView, 'kind' | 'storeyRank'>, lang: Lang):
     return t(lang, 'shell.ov.view.upper', { rank: v.storeyRank });
   }
   return t(lang, `shell.ov.view.${v.kind}`);
+}
+
+/**
+ * Nom d'une vue tel qu'on le lit sur la planche, en casse de phrase (« Façade avant », « Coupe AA », « Plan 1er étage ») ;
+ * sans titre lu, son genre (viewLabel). Les sigles courts (AA, BB, 1/100) restent tels quels.
+ */
+export function viewName(v: Pick<ReadView, 'kind' | 'storeyRank' | 'title'>, lang: Lang): string {
+  const title = (v.title ?? '').replace(/\s+/g, ' ').trim();
+  if (!title || title.length > 40) return viewLabel(v, lang);
+  const german = /\b(ANSICHT|SCHNITT|GRUNDRISS|GESCHOSS|ERDGESCHOSS|OBERGESCHOSS|DACHAUFSICHT|KELLER|LAGEPLAN)/i.test(title);
+  const words = title.split(' ').map((w, i) => {
+    if (/^[A-ZÄÖÜ]{1,2}$/.test(w) && i > 0) return w;
+    const low = w.toLocaleLowerCase(lang === 'de' ? 'de' : 'fr');
+    // Titre écrit en allemand : les noms gardent leur majuscule (« Ansicht Süd »). La langue est celle du TITRE, pas
+    // celle de l'interface (une planche française lue en allemand garde « Plan rez-de-chaussée »).
+    return i === 0 || german ? low.charAt(0).toLocaleUpperCase() + low.slice(1) : low;
+  });
+  return words.join(' ');
 }
 
 /**

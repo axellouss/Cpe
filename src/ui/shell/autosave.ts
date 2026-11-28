@@ -5,8 +5,8 @@
  */
 import type { Lang } from '../../core/types';
 import { parseProject, serializeProject } from '../../export';
-import { ALL_STEPS, emptyMarks } from './types';
-import type { DoubtMark, Marks, PlanStepKey, QuestionId, Step, Workspace } from './types';
+import { ALL_STEPS, emptyMarks, STORED_PLANCHE_VERSION } from './types';
+import type { DoubtMark, LightSheet, LoadedDocument, Marks, PlanStepKey, QuestionId, Step, StoredPlanche, Workspace } from './types';
 import { PLAN_STEP_KEYS } from './types';
 
 /**
@@ -151,7 +151,75 @@ export function sanitizeMarks(raw: unknown): Marks {
     const asked = raw.asked.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z-]{1,40}$/.test(x)).slice(0, MAX_DOUBT_MARKS);
     if (asked.length > 0) marks.asked = [...new Set(asked)];
   }
+  const planche = sanitizePlanche(raw.planche);
+  if (planche) marks.planche = planche;
   return marks;
+}
+
+// ───────────────────────────── Planche gardée avec le projet ─────────────────────────────
+
+/** Taille maximale (caractères JSON) de la lecture gardée : au-delà, on ne la garde pas (le projet, lui, reste). */
+export const MAX_PLANCHE_CHARS = 2_000_000;
+
+/**
+ * Forme allégée d'une planche lue, à garder avec le projet : la lecture sans son journal, les feuilles sans traits,
+ * textes ni image. null si le document n'a pas de lecture ou si elle dépasse la taille permise.
+ */
+export function lightPlanche(loaded: Pick<LoadedDocument, 'id' | 'doc' | 'signature'>): StoredPlanche | null {
+  const reading = loaded.doc.reading;
+  if (!reading) return null;
+  const sheets: LightSheet[] = loaded.doc.sheets.map((sh) => {
+    const { segments: _s, texts: _t, image: _i, ...rest } = sh;
+    return rest;
+  });
+  const out: StoredPlanche = { v: STORED_PLANCHE_VERSION, docId: loaded.id, fileName: loaded.doc.fileName, reading: { ...reading, log: [] }, sheets };
+  if (loaded.signature !== undefined) out.signature = loaded.signature;
+  try {
+    if (JSON.stringify(out).length > MAX_PLANCHE_CHARS) return null;
+  } catch {
+    return null;
+  }
+  return out;
+}
+
+const isBox = (b: unknown): boolean => isRecord(b) && ['minX', 'minY', 'maxX', 'maxY'].every((k) => typeof b[k] === 'number' && Number.isFinite(b[k]));
+
+/** Relecture prudente : la forme attendue, sinon rien (le projet s'ouvre alors sans la lecture, comme avant). */
+export function sanitizePlanche(raw: unknown): StoredPlanche | null {
+  if (!isRecord(raw) || raw.v !== STORED_PLANCHE_VERSION) return null;
+  if (typeof raw.docId !== 'string' || raw.docId.length === 0 || raw.docId.length > 300) return null;
+  if (typeof raw.fileName !== 'string' || raw.fileName.length > 300) return null;
+  const r = raw.reading;
+  if (!isRecord(r) || !Array.isArray(r.views) || !Array.isArray(r.compositions) || !Array.isArray(r.equipment)) return null;
+  if (!r.views.every((v) => isRecord(v) && typeof v.id === 'string' && typeof v.page === 'number' && typeof v.kind === 'string' && isBox(v.box))) return null;
+  if (!Array.isArray(raw.sheets) || raw.sheets.length > 200) return null;
+  if (!raw.sheets.every((sh) => isRecord(sh) && typeof sh.id === 'string' && isBox(sh.bbox) && isRecord(sh.detected) && Array.isArray(sh.detected.rooms) && Array.isArray(sh.detected.openings))) return null;
+  try {
+    if (JSON.stringify(raw).length > MAX_PLANCHE_CHARS) return null;
+  } catch {
+    return null;
+  }
+  // Les tableaux facultatifs de la lecture manquent dans un enregistrement plus ancien : on les remet vides.
+  const reading = { openingPairs: [], glazing: [], elevations: [], alignment: [], titleBlock: null, siteAreas: null, levels: null, north: null, systems: null, roof: null, ...r, log: [] } as unknown as StoredPlanche['reading'];
+  const sheets = (raw.sheets as Record<string, unknown>[]).map((sh) => {
+    const { segments: _s, texts: _t, image: _i, ...rest } = sh;
+    return { ...rest, detected: { notes: [], ...(sh.detected as Record<string, unknown>) } } as unknown as LightSheet;
+  });
+  const out: StoredPlanche = { v: STORED_PLANCHE_VERSION, docId: raw.docId, fileName: raw.fileName, reading, sheets };
+  if (typeof raw.signature === 'string' && raw.signature.length < 300) out.signature = raw.signature;
+  return out;
+}
+
+/** Document rendu par une planche gardée : la lecture et les feuilles allégées, sans image ni adresse à libérer. */
+export function restoredDocument(p: StoredPlanche): LoadedDocument {
+  const doc: LoadedDocument = {
+    id: p.docId,
+    doc: { fileName: p.fileName, kind: 'pdf', sheets: p.sheets.map((s) => ({ ...s })), storeysAligned: false, warnings: [], reading: p.reading },
+    urls: [],
+    restored: true,
+  };
+  if (p.signature !== undefined) doc.signature = p.signature;
+  return doc;
 }
 
 // ───────────────────────────── Fichier projet (.json) ─────────────────────────────
@@ -221,7 +289,12 @@ export function saveWorkspace(storage: StorageLike | null, workspace: Workspace,
   }
   // La langue des noms par défaut voyage avec les repères (voir serializeWorkspace).
   const marks = lang ? { ...workspace.marks, lang } : workspace.marks;
-  const ok = write(storage, STORAGE_KEYS.project, json) && write(storage, STORAGE_KEYS.marks, JSON.stringify(marks));
+  let ok = write(storage, STORAGE_KEYS.project, json) && write(storage, STORAGE_KEYS.marks, JSON.stringify(marks));
+  // Stockage plein à cause de la lecture gardée : le projet passe avant, sans elle (la planche sera à redéposer).
+  if (!ok && marks.planche) {
+    const { planche: _p, ...lighter } = marks;
+    ok = write(storage, STORAGE_KEYS.project, json) && write(storage, STORAGE_KEYS.marks, JSON.stringify(lighter));
+  }
   return { ok, error: ok ? null : new Error('storage-write-failed') };
 }
 

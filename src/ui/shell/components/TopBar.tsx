@@ -4,8 +4,10 @@
  */
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Lang } from '../../../core/types';
+import { overviewCounts, overviewFields } from '../auto';
+import { derive } from '../compute';
 import { computeMeters, percent, stepsDone } from '../meters';
-import { selectAutoFlow, selectCanRedo, selectCanUndo, selectMarks, selectOpenDoubts, selectProject, useShell, useShellStore } from '../store';
+import { selectAutoFlow, selectCanRedo, selectCanUndo, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
 import { AUTO_STEPS, STEPS } from '../types';
 import type { Step } from '../types';
 import { Meter, useT } from './common';
@@ -46,10 +48,24 @@ export function TopBar() {
     return () => observer.disconnect();
   }, []);
   const autoFlow = useShell(selectAutoFlow);
-  const openCount = useShell((s) => selectOpenDoubts(s).length);
+  const open = useShell(selectOpenDoubts);
+  const openCount = open.length;
   const fixFrom = useShell((s) => s.fixReturn?.step ?? null);
+  // Lecture d'une planche en cours : la barre prend tout de suite le modèle du parcours automatique, et le garde.
+  const readingPlanche = useShell((s) => s.busy && s.stages.length > 0);
   // Parcours automatique : Lecture, Lu, Doutes, Dossier ; l'éditeur (« corriger sur le plan ») garde l'écran d'origine.
-  const autoBar = autoFlow && (AUTO_STEPS.includes(step) || step === 'plan');
+  const autoBar = readingPlanche || (autoFlow && (AUTO_STEPS.includes(step) || step === 'plan'));
+  const { reading } = useShell(selectReading);
+  // Hypothèses encore à relire : le même compte que l'écran « lu » (une seule vérité de confiance).
+  const assumptions = useMemo(() => {
+    if (!autoBar || openCount > 0) return 0;
+    try {
+      const sheets = documents.flatMap((d) => d.doc.sheets);
+      return overviewCounts(overviewFields({ project, derived: derive(project, lang).sheets, reading, sheets, open, lang })).assumption;
+    } catch {
+      return 0;
+    }
+  }, [autoBar, openCount, documents, project, lang, reading, open]);
   const current = STEPS.indexOf(step as (typeof STEPS)[number]);
   // Mêmes règles que `canGoTo` du magasin, exprimées sur ce que ce composant observe déjà.
   const reachable = (target: Step): boolean =>
@@ -67,7 +83,7 @@ export function TopBar() {
       </div>
 
       {autoBar ? (
-        <AutoSteps step={step === 'plan' ? (fixFrom ?? 'overview') : step} open={openCount} hasPlan={documentCount > 0 || project.model.storeys.length > 0} />
+        <AutoSteps step={readingPlanche ? 'home' : step === 'plan' ? (fixFrom ?? 'overview') : step} open={openCount} hasPlan={documentCount > 0 || project.model.storeys.length > 0} />
       ) : (
       <nav className="steps" aria-label={tr('shell.steps.label')}>
         <ol className="steps__list">
@@ -103,11 +119,13 @@ export function TopBar() {
       </nav>
       )}
 
-      {autoBar ? (
+      {readingPlanche ? (
+        <div className="topbar__meters topbar__doubts" />
+      ) : autoBar ? (
         <div className="topbar__meters topbar__doubts" data-testid="doubts-left">
           <button type="button" className={`doubt-chip ${openCount === 0 ? 'is-clear' : ''}`} onClick={() => store.getState().goTo(openCount > 0 ? 'doubts' : 'dossier')} title={tr('shell.auto.left.title')}>
             {openCount === 0 ? <Icon name="check" size={14} /> : <span className="doubt-chip__num">{openCount}</span>}
-            <span>{openCount === 0 ? tr('shell.auto.left.none') : tr('shell.auto.left', { count: openCount })}</span>
+            <span>{openCount > 0 ? tr('shell.auto.left', { count: openCount }) : assumptions > 0 ? tr('shell.top.doneAssumptions', { count: assumptions }) : tr('shell.top.done')}</span>
           </button>
         </div>
       ) : (

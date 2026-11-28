@@ -20,9 +20,9 @@ import { t } from '../../i18n';
 import { readPlanFile, UnsupportedFormatError } from '../../readers';
 import type { FileLike } from '../../readers';
 import type { PlanTool } from '../plan';
-import { confirmValueOf, doubtStamp, isAnswered, mergeDeck, openDoubts, pendingStages, setStage, stageDetails } from './auto';
+import { bulkAcceptable, confirmValueOf, doubtStamp, isAnswered, mergeDeck, openDoubts, pendingStages, setStage, stageDetails } from './auto';
 import type { Anchor } from './auto';
-import { browserStorage, clearWorkspace, dropLegacyEntered, initialLang, loadPosition, loadWorkspace, parseWorkspace, saveLang, savePosition, saveWorkspace } from './autosave';
+import { browserStorage, clearWorkspace, dropLegacyEntered, initialLang, lightPlanche, loadPosition, loadWorkspace, parseWorkspace, restoredDocument, saveLang, savePosition, saveWorkspace } from './autosave';
 import type { StorageLike, StoredWorkspace } from './autosave';
 import { dropStoreyMarks, firstOpenStep, markPlanStep, nextOpenStep, sameScaleStoreyIds, stepOfTool, storeySteps } from './checklist';
 import {
@@ -196,6 +196,8 @@ export interface ShellState {
   fixReturn: FixReturn | null;
   /** Endroit allumé sur la miniature de la planche (« voir sur la planche »). */
   locate: Anchor | null;
+  /** Questions acceptées d'un geste (« accepter les propositions ») : le récapitulatif les liste avant le dossier. */
+  doubtRecap: DoubtId[] | null;
 
   setLang(lang: Lang): void;
   goTo(step: Step): void;
@@ -252,9 +254,15 @@ export interface ShellState {
   jumpTo(target: JumpTarget): void;
   setExpert(open: boolean, tab?: ExpertTab): void;
 
-  /** Répond à une question de doute (un pas d'annulation), puis passe à la suivante ou au dossier. */
-  answerDoubt(doubt: Doubt, value: string): void;
-  /** Confirme d'un seul pas d'annulation toutes les questions données (leur proposition). */
+  /**
+   * Répond à une question de doute (un pas d'annulation), puis passe à la suivante ou au dossier. `edit` : ce que la
+   * carte a changé en détail (une couche, un Ug…), appliqué au projet dans le MÊME pas, avant la réponse.
+   */
+  answerDoubt(doubt: Doubt, value: string, edit?: (project: Project) => Project): void;
+  /**
+   * Accepte d'un seul pas d'annulation les propositions des questions données — seulement celles qui en ont une
+   * (voir auto.bulkAcceptable) — puis montre le récapitulatif avant le dossier.
+   */
   confirmAllDoubts(doubts: readonly Doubt[]): void;
   showDoubt(id: DoubtId | null): void;
   /** Question précédente du paquet de la session. */
@@ -306,9 +314,11 @@ export function selectAllDoubts(s: ShellState): Doubt[] {
     const sheets: PlanSheet[] = s.documents.flatMap((d) => d.doc.sheets);
     const reading = selectReading(s).reading;
     result = collectDoubts(reading, project, sheets, s.lang);
-    // Projet automatique repris sans sa planche : seules les questions posées avec la planche restent posées.
+    // Projet automatique repris sans sa planche (ou avec sa lecture gardée, sans les textes des feuilles) : seules
+    // les questions posées avec la planche restent posées.
     const asked = s.history.present.marks.asked;
-    if (!reading && s.history.present.marks.flow === 'auto' && asked) result = result.filter((d) => asked.includes(d.id));
+    const restored = s.documents.find((d) => d.id === selectReading(s).docId)?.restored === true;
+    if ((!reading || restored) && s.history.present.marks.flow === 'auto' && asked) result = result.filter((d) => asked.includes(d.id));
   } catch {
     // Moteur en échec : aucune question plutôt qu'un écran cassé (le dossier le dira).
     result = [];
@@ -522,6 +532,22 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       return project === workspace.project ? workspace : { ...workspace, project };
     };
 
+    /**
+     * Projet automatique rouvert (rechargement, fichier de projet) : sa planche gardée redevient un document lu, sans
+     * image ni traits. Les données lues, les questions et les endroits reviennent ; la miniature attend la planche.
+     */
+    const restorePlanche = (marks: Workspace['marks']): void => {
+      const p = marks.flow === 'auto' ? marks.planche : undefined;
+      if (!p) return;
+      const docs = get().documents;
+      const here = docs.find((d) => d.id === p.docId);
+      if (here && !here.restored) {
+        set({ autoDocId: here.id });
+        return;
+      }
+      set({ documents: [...docs.filter((d) => d.id !== p.docId), restoredDocument(p)], autoDocId: p.docId });
+    };
+
     const replaceWorkspace = (workspace: Workspace, label: string): void => {
       apply(() => workspace, { label });
       set((s) => ({ history: sealHistory(s.history) }));
@@ -598,13 +624,55 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       } catch {
         asked = [];
       }
-      replaceWorkspace({ project: built, marks: { ...emptyMarks(), flow: 'auto', asked } }, 'shell.undo.autoRead');
+      // La lecture utile au parcours est gardée avec le projet (rechargement, fichier de projet).
+      const planche = lightPlanche(loaded);
+      replaceWorkspace({ project: built, marks: { ...emptyMarks(), flow: 'auto', asked, ...(planche ? { planche } : {}) } }, 'shell.undo.autoRead');
       set({ autoDocId: loaded.id, doubtSeen: [], doubtId: null, fixReturn: null, locate: null, proposal: null });
       const count = selectOpenDoubts(get()).length;
       stage('doubts', 'done', { key: 'shell.reading.detail.doubts', params: { count } });
       if (wait > 0) await pause(wait);
       set({ busy: false, closedFiles: closed, step: 'overview', stages: [] });
       return true;
+    };
+
+    /**
+     * Après « annuler » ou « rétablir » dans le parcours automatique : une réponse = un pas. Annuler une réponse
+     * réaffiche SA carte ; rétablir passe à la carte suivante encore ouverte. Annuler la lecture de la planche
+     * elle-même ramène à l'accueil (le projet d'avant), au lieu de poser des questions sur un projet qui n'existe plus.
+     */
+    const afterHistoryMove = (before: Workspace, label: string | null, dir: 'undo' | 'redo'): void => {
+      const state = get();
+      const now = state.history.present;
+      if (label === 'shell.undo.autoRead') {
+        if (dir === 'undo') set({ step: now.marks.flow === 'auto' ? 'overview' : 'home', doubtSeen: [], doubtId: null, doubtRecap: null, locate: null });
+        else set({ step: 'overview', doubtSeen: [], doubtId: null, doubtRecap: null });
+        return;
+      }
+      if (now.marks.flow !== 'auto') return;
+      const was = before.project.answers.resolvedDoubts ?? {};
+      const is = now.project.answers.resolvedDoubts ?? {};
+      const undone = Object.keys(was).filter((id) => !Object.prototype.hasOwnProperty.call(is, id));
+      const redone = Object.keys(is).filter((id) => !Object.prototype.hasOwnProperty.call(was, id));
+      if (undone.length === 0 && redone.length === 0) return;
+      if (state.step !== 'doubts' && state.step !== 'dossier' && state.step !== 'overview') return;
+      const deck = selectDeck(state);
+      const open = selectOpenDoubts(state);
+      if (undone.length > 0) {
+        // La carte annulée revient à l'écran, à sa place dans le paquet.
+        const first = deck.find((d) => undone.includes(d.id)) ?? open.find((d) => undone.includes(d.id));
+        if (first && state.step !== 'overview') set({ step: 'doubts', doubtId: first.id, doubtSeen: deck, doubtRecap: null });
+        else set({ doubtSeen: deck });
+        return;
+      }
+      if (state.step !== 'doubts') {
+        set({ doubtSeen: deck });
+        return;
+      }
+      const last = deck.filter((d) => redone.includes(d.id)).pop();
+      const at = last ? deck.findIndex((d) => d.id === last.id) : -1;
+      const openIds = new Set(open.map((d) => d.id));
+      const next = deck.slice(at + 1).find((d) => openIds.has(d.id)) ?? deck.find((d) => openIds.has(d.id));
+      set({ doubtSeen: deck, doubtId: next?.id ?? null, doubtRecap: null });
     };
 
     /** Question suivante après une réponse : la prochaine ouverte du paquet, sinon le dossier. */
@@ -644,6 +712,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       doubtId: null,
       fixReturn: null,
       locate: null,
+      doubtRecap: null,
 
       setLang(next) {
         const previous = get().lang;
@@ -676,7 +745,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         if (step === 'doubts') {
           const open = selectOpenDoubts(state);
           const current = open.some((d) => d.id === state.doubtId) ? state.doubtId : (open[0]?.id ?? state.doubtId);
-          set({ step, doubtId: current, doubtSeen: selectDeck(state) });
+          set({ step, doubtId: current, doubtSeen: selectDeck(state), doubtRecap: null });
           return;
         }
         if (step === 'plan') {
@@ -703,6 +772,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       updateProject,
 
       undo() {
+        const before = get().history.present;
         const result = undoHistory(get().history);
         if (!result.changed) {
           toast(tr('shell.undo.nothing'));
@@ -711,10 +781,12 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const history = keepEntered(result.history, get().history.present, result.label);
         set({ history });
         scheduleSave(history.present);
+        afterHistoryMove(before, result.label, 'undo');
         toast(result.label ? tr('shell.undo.done', { what: tr(result.label) }) : tr('shell.undo.doneBare'));
       },
 
       redo() {
+        const before = get().history.present;
         const result = redoHistory(get().history);
         if (!result.changed) {
           toast(tr('shell.redo.nothing'));
@@ -723,6 +795,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const history = keepEntered(result.history, get().history.present, result.label);
         set({ history });
         scheduleSave(history.present);
+        afterHistoryMove(before, result.label, 'redo');
         toast(result.label ? tr('shell.redo.done', { what: tr(result.label) }) : tr('shell.redo.doneBare'));
       },
 
@@ -750,8 +823,9 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
             const doc = await readPlanFile(file, {
               lang: get().lang,
               onProgress: (p) => {
-                // Le lecteur dit où il en est ; le détail (ce qui a été trouvé) vient du document lu.
-                stage(p.stage, p.status === 'skipped' ? 'skipped' : p.status);
+                // Le lecteur dit où il en est ; une étape ne passe à « fait » qu'avec ce qu'elle a trouvé (le détail vient
+                // du document lu, une étape après l'autre) : pas six coches d'un coup.
+                if (p.status === 'running') stage(p.stage, 'running');
               },
             });
             const signature = documentSignature(doc, (file as { size?: number }).size);
@@ -859,7 +933,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         replaceWorkspace(opened, 'shell.undo.openProject');
         set({ saved: null, proposal: null });
         const state = get();
-        set({ autoDocId: null, doubtSeen: [], doubtId: null, fixReturn: null, locate: null });
+        set({ autoDocId: null, doubtSeen: [], doubtId: null, fixReturn: null, locate: null, doubtRecap: null });
+        restorePlanche(opened.marks);
         if (opened.marks.flow === 'auto') set({ step: 'overview' });
         else if (project.model.storeys.length > 0) enterPlan(null);
         else set({ step: 'questions', question: FIRST_QUESTION, questionPart: null });
@@ -884,7 +959,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         // Langue changée (ou jamais enregistrée) : on réécrit le projet avec la langue actuelle.
         if (current !== asSaved || workspace.lang !== get().lang) scheduleSave(current);
         const storeys = workspace.project.model.storeys;
-        set({ autoDocId: null, doubtSeen: [], doubtId: null, fixReturn: null, locate: null });
+        set({ autoDocId: null, doubtSeen: [], doubtId: null, fixReturn: null, locate: null, doubtRecap: null });
+        restorePlanche(current.marks);
         if (workspace.marks.flow === 'auto') {
           // Parcours automatique : on reprend sur son écran (la planche, elle, n'est pas enregistrée).
           const auto: readonly Step[] = ['overview', 'doubts', 'dossier'];
@@ -1264,16 +1340,16 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         set(tab ? { expertOpen: open, expertTab: tab } : { expertOpen: open });
       },
 
-      answerDoubt(doubt, value) {
+      answerDoubt(doubt, value, edit) {
         const lang = get().lang;
         // Le paquet garde la question répondue (pour « précédent »), même si le moteur ne la pose plus.
-        set((st) => ({ doubtSeen: selectDeck(st) }));
+        set((st) => ({ doubtSeen: selectDeck(st), doubtRecap: null }));
         let failed = false;
         apply(
           (ws) => {
             let project = ws.project;
             try {
-              project = applyDoubtAnswer(ws.project, doubt, value, lang);
+              project = applyDoubtAnswer(edit ? edit(ws.project) : ws.project, doubt, value, lang);
             } catch {
               failed = true;
             }
@@ -1294,7 +1370,9 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         advanceDoubt(doubt.id);
       },
 
-      confirmAllDoubts(list) {
+      confirmAllDoubts(given) {
+        // Jamais une question sans proposition, jamais une donnée manquante : seules les propositions d'usage.
+        const list = bulkAcceptable(given);
         if (list.length === 0) return;
         const lang = get().lang;
         set((st) => ({ doubtSeen: selectDeck(st) }));
@@ -1318,11 +1396,15 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           { label: 'shell.undo.confirmAll' },
         );
         if (failed) toast(tr('shell.doubt.applyFailed'), 'warn');
-        advanceDoubt(list[list.length - 1]!.id);
+        const accepted = list.filter((d) => isAnswered(d, selectProject(get()))).map((d) => d.id);
+        const state = get();
+        const open = selectOpenDoubts(state);
+        // Récapitulatif avant le dossier : ce qui vient d'être accepté, et ce qui reste éventuellement à répondre.
+        set({ doubtSeen: selectDeck(state), doubtRecap: accepted, step: 'doubts', doubtId: open[0]?.id ?? null });
       },
 
       showDoubt(id) {
-        set((st) => ({ doubtId: id, doubtSeen: selectDeck(st), step: 'doubts' }));
+        set((st) => ({ doubtId: id, doubtSeen: selectDeck(st), step: 'doubts', doubtRecap: null }));
       },
 
       previousDoubt() {
@@ -1381,6 +1463,10 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
     if (state.saved !== null || isEmptyWorkspace(state.history.present)) return;
     savePosition(deps.storage, { step: state.step, storeyId: state.storeyId, question: state.question, planStep: state.planStep });
   });
+
+  // Parcours automatique interrompu (rechargement de la page) : on reprend tout de suite à l'écran où l'on était,
+  // avec la lecture gardée ; rien à redemander.
+  if (found && saved !== null && found.marks.flow === 'auto') store.getState().resumeSaved();
 
   return store;
 }

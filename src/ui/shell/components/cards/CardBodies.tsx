@@ -1,0 +1,460 @@
+/**
+ * Contenus propres à certaines cartes de doute : chaque phrase interrogative y a son contrôle.
+ *  - matériaux : tableau compact des couches par paroi, matériau (liste de la bibliothèque) et λ modifiables, U qui suit ;
+ *  - menuiseries : Ug, Uf, g, cadre et U des portes ;
+ *  - ventilation : type, étanchéité à l'air, valeurs de l'appareil (facultatives) ;
+ *  - chauffage : générateur, émission, températures, eau chaude, ballon ;
+ *  - surfaces sans étiquette : une case par niveau ;
+ *  - convention des hauteurs de baies : cote du plan et hauteur vue en façade, baie par baie.
+ * Le contenu rend sa réponse à la carte par `onPending` : la valeur pour le moteur, et ce qu'il faut changer en détail
+ * dans le projet (appliqué dans le même pas d'annulation).
+ */
+import { useEffect, useMemo, useState } from 'react';
+import type { MaterialKey } from '../../../../core/reading';
+import type { Airtightness } from '../../../../core/cpe';
+import type { HeatEmission, HotWater, Project, ProjectAnswers } from '../../../../core/types';
+import { DOUBT_CONFIRM, MATERIAL_LIBRARY } from '../../../../engine';
+import type { Doubt } from '../../../../engine';
+import { formatNumber } from '../../../../i18n';
+import { choicesOf } from '../../auto';
+import { derive } from '../../compute';
+import { selectProject, useShell } from '../../store';
+import { useT } from '../common';
+import { applyLayerEdits, applyWindowValues, layerKey, materialChoices, materialWalls, parseDecimal, windowValues, withUserAnswers } from './edits';
+import type { LayerEdits, WindowValues } from './edits';
+
+export interface Pending {
+  value: string;
+  edit?: (project: Project) => Project;
+  ok: boolean;
+}
+
+export interface BodyProps {
+  doubt: Doubt;
+  onPending: (p: Pending) => void;
+}
+
+/** Cartes qui ont un contenu propre (les autres : choix ou saisie). */
+export function hasOwnBody(d: Doubt): boolean {
+  if (d.id === 'materials' || d.id === 'windows' || d.id === 'ventilation' || d.id === 'heating') return true;
+  if (d.id === 'an-unlabelled' && (d.parts?.length ?? 0) > 1) return true;
+  if (d.id === 'opening-heights' && d.options.some((o) => o.value === 'elevation')) return true;
+  return false;
+}
+
+export function CardBody(props: BodyProps) {
+  switch (props.doubt.id) {
+    case 'materials':
+      return <MaterialsBody {...props} />;
+    case 'windows':
+      return <WindowsBody {...props} />;
+    case 'ventilation':
+      return <VentilationBody {...props} />;
+    case 'heating':
+      return <HeatingBody {...props} />;
+    case 'an-unlabelled':
+      return <PartsBody {...props} />;
+    case 'opening-heights':
+      return <HeightsBody {...props} />;
+    default:
+      return null;
+  }
+}
+
+const fmt = (v: number | null, digits: number): string => (v === null ? '' : formatNumber(v, digits));
+
+// ───────────────────────────── Matériaux ─────────────────────────────
+
+function MaterialsBody({ onPending }: BodyProps) {
+  const tr = useT();
+  const lang = useShell((s) => s.lang);
+  const project = useShell(selectProject);
+  const derived = derive(project, lang).sheets;
+  const [edits, setEdits] = useState<LayerEdits>({});
+  /** Textes des λ en cours de frappe, par couche. */
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const walls = useMemo(() => materialWalls(project, derived, edits, lang), [project, derived, edits, lang]);
+  const choices = useMemo(() => materialChoices(lang), [lang]);
+  const bad = Object.entries(texts).some(([, v]) => v.trim() !== '' && parseDecimal(v) === null);
+
+  useEffect(() => {
+    onPending({ value: DOUBT_CONFIRM, edit: (p) => applyLayerEdits(p, edits, lang), ok: !bad });
+  }, [edits, bad, lang, onPending]);
+
+  const setEdit = (key: string, patch: LayerEdits[string]): void => setEdits((e) => ({ ...e, [key]: { ...e[key], ...patch } }));
+
+  if (walls.length === 0) return <p className="dcard__info">{tr('shell.doubt.materials.none')}</p>;
+  return (
+    <div className="mats" data-testid="materials-table">
+      {walls.map((w) => (
+        <section key={w.id} className={`mats__wall ${w.missing ? 'is-missing' : w.doubtful ? 'is-doubtful' : ''}`} data-testid="materials-wall" data-wall={w.id}>
+          <h3 className="mats__name">
+            <span>{w.name}</span>
+            <span className="mats__u" data-testid="materials-u">
+              {w.u !== null ? `U ${formatNumber(w.u, 3)}` : w.missing ? '' : tr('shell.doubt.materials.uMissing')}
+            </span>
+          </h3>
+          {w.missing ? (
+            <p className="mats__missing">{tr('shell.doubt.materials.missing')}</p>
+          ) : (
+            <table className="mats__table">
+              <thead>
+                <tr>
+                  <th scope="col">{tr('shell.doubt.materials.col.layer')}</th>
+                  <th scope="col" className="num">{tr('shell.doubt.materials.col.cm')}</th>
+                  <th scope="col">{tr('shell.doubt.materials.col.material')}</th>
+                  <th scope="col" className="num">λ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {w.rows.map((r) => {
+                  const key = layerKey(r.constructionId, r.index);
+                  const text = texts[key] ?? fmt(r.lambda, 3);
+                  const invalid = text.trim() !== '' && parseDecimal(text) === null;
+                  return (
+                    <tr key={key} className={r.doubt || r.lambda === null ? 'is-doubtful' : ''} data-testid="materials-row">
+                      <td>
+                        <span className="mats__label">{r.label}</span>
+                        {r.doubt ? <span className="mats__doubt">{r.doubt}</span> : r.lambda === null ? <span className="mats__doubt">{tr('shell.doubt.materials.noLambda')}</span> : null}
+                      </td>
+                      <td className="num">{r.thicknessCm === null ? '?' : formatNumber(r.thicknessCm, 1)}</td>
+                      <td>
+                        <select
+                          className="input input--small"
+                          value={r.material ?? ''}
+                          aria-label={tr('shell.doubt.materials.pick', { layer: r.label })}
+                          onChange={(e) => {
+                            const material = e.target.value as MaterialKey;
+                            setTexts((t) => {
+                              const { [key]: _drop, ...rest } = t;
+                              return rest;
+                            });
+                            setEdits((ed) => ({ ...ed, [key]: { material } }));
+                          }}
+                          data-testid="materials-pick"
+                        >
+                          {r.material === null ? <option value="">{tr('shell.doubt.materials.unknown')}</option> : null}
+                          {choices.map((c) => (
+                            <option key={c.key} value={c.key}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="num">
+                        <input
+                          className="input input--small input--num"
+                          inputMode="decimal"
+                          value={text}
+                          placeholder="?"
+                          aria-label={tr('shell.doubt.materials.lambda', { layer: r.label })}
+                          aria-invalid={invalid}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setTexts((t) => ({ ...t, [key]: v }));
+                            const n = parseDecimal(v);
+                            if (v.trim() === '') setEdit(key, { lambda: null });
+                            else if (n !== null && n > 0 && n < 10) setEdit(key, { lambda: n });
+                          }}
+                          data-testid="materials-lambda"
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ))}
+      <p className="dcard__info">{tr('shell.doubt.materials.note')}</p>
+    </div>
+  );
+}
+
+// ───────────────────────────── Menuiseries ─────────────────────────────
+
+function WindowsBody({ onPending }: BodyProps) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  const start = useMemo(() => windowValues(project), [project]);
+  const [vals, setVals] = useState<Record<keyof WindowValues, string>>({ ug: fmt(start.values.ug, 2), uf: fmt(start.values.uf, 2), g: fmt(start.values.g, 2), frame: fmt(start.values.frame, 3) });
+  const [doors, setDoors] = useState<Record<string, string>>(Object.fromEntries(start.doors.map((d) => [d.id, fmt(d.u, 2)])));
+  const parsed = (v: string): number | null | 'bad' => (v.trim() === '' ? null : (parseDecimal(v) ?? 'bad'));
+  const bad = [...Object.values(vals), ...Object.values(doors)].some((v) => parsed(v) === 'bad');
+
+  useEffect(() => {
+    const values: Partial<WindowValues> = {};
+    for (const k of ['ug', 'uf', 'g', 'frame'] as const) {
+      const p = parsed(vals[k]);
+      if (p !== 'bad') values[k] = p;
+    }
+    const doorU: Record<string, number | null> = {};
+    for (const [id, v] of Object.entries(doors)) {
+      const p = parsed(v);
+      if (p !== 'bad') doorU[id] = p;
+    }
+    onPending({ value: DOUBT_CONFIRM, edit: (p) => applyWindowValues(p, values, doorU), ok: !bad });
+  }, [vals, doors, bad, onPending]);
+
+  const field = (k: keyof WindowValues, label: string, unit: string) => (
+    <label className="kv" key={k}>
+      <span className="kv__label">{label}</span>
+      <span className="kv__input">
+        <input className="input input--small input--num" inputMode="decimal" value={vals[k]} placeholder="?" aria-invalid={parsed(vals[k]) === 'bad'} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} data-testid={`windows-${k}`} />
+        <span className="kv__unit">{unit}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <div className="kvs" data-testid="windows-values">
+      <p className="dcard__info">{tr('shell.doubt.windows.lead', { count: start.types })}</p>
+      <div className="kvs__grid">
+        {field('ug', 'Ug', 'W/(m²K)')}
+        {field('uf', 'Uf', 'W/(m²K)')}
+        {field('g', 'g', '')}
+        {field('frame', tr('shell.doubt.windows.frame'), 'm')}
+      </div>
+      {start.doors.length > 0 ? (
+        <div className="kvs__grid">
+          {start.doors.map((d) => (
+            <label className="kv" key={d.id}>
+              <span className="kv__label">{tr('shell.doubt.windows.door', { name: d.name })}</span>
+              <span className="kv__input">
+                <input className="input input--small input--num" inputMode="decimal" value={doors[d.id] ?? ''} placeholder="?" aria-invalid={parsed(doors[d.id] ?? '') === 'bad'} onChange={(e) => setDoors((v) => ({ ...v, [d.id]: e.target.value }))} data-testid="windows-door" />
+                <span className="kv__unit">W/(m²K)</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <p className="dcard__info">{tr('shell.doubt.windows.note')}</p>
+    </div>
+  );
+}
+
+// ───────────────────────────── Choix communs ─────────────────────────────
+
+function Radios<T extends string>({ name, legend, options, value, onChange, proposed }: { name: string; legend: string; options: { value: T; label: string }[]; value: T | null; onChange: (v: T) => void; proposed?: T | null }) {
+  const tr = useT();
+  return (
+    <fieldset className="dcard__choices dcard__choices--compact">
+      <legend className="dcard__legend">{legend}</legend>
+      {options.map((o) => (
+        <label key={o.value} className={`dchoice ${value === o.value ? 'is-selected' : ''}`} data-testid="doubt-choice" data-value={o.value} data-group={name}>
+          <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
+          <span className="dchoice__label">{o.label}</span>
+          {proposed === o.value ? <span className="pill pill--proposed">{tr('shell.doubt.proposed')}</span> : null}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+// ───────────────────────────── Ventilation ─────────────────────────────
+
+type Tight = Airtightness | 'later';
+
+function VentilationBody({ doubt, onPending }: BodyProps) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  const a = project.answers;
+  const choices = choicesOf(doubt);
+  const [kind, setKind] = useState<string | null>(a.ventilation ?? doubt.proposal?.value ?? null);
+  const isNew = (a.occasion ?? 'new') === 'new';
+  const [tight, setTight] = useState<Tight>(a.airtightness ?? (isNew ? 'class-a-with-ventilation' : 'later'));
+  const [n50, setN50] = useState(a.n50 !== null ? formatNumber(a.n50, 2) : '');
+  const [flow, setFlow] = useState(a.ventilationFlow != null ? formatNumber(a.ventilationFlow, 0) : '');
+  const [recovery, setRecovery] = useState(a.heatRecovery != null ? formatNumber(a.heatRecovery * 100, 0) : '');
+  const [power, setPower] = useState(a.fanPower != null ? formatNumber(a.fanPower, 2) : '');
+  const num = (v: string): number | null | 'bad' => (v.trim() === '' ? null : (parseDecimal(v) ?? 'bad'));
+  const n50v = num(n50);
+  const bad = [n50v, num(flow), num(recovery), num(power)].includes('bad') || (tight === 'measured' && n50v === null);
+
+  useEffect(() => {
+    const patch: Partial<ProjectAnswers> = {};
+    if (tight !== 'later') patch.airtightness = tight;
+    if (tight === 'measured' && typeof n50v === 'number') patch.n50 = n50v;
+    if (kind === 'balanced-hr') {
+      const f = num(flow);
+      const r = num(recovery);
+      const p = num(power);
+      if (typeof f === 'number') patch.ventilationFlow = f;
+      if (typeof r === 'number') patch.heatRecovery = Math.round(r * 10) / 1000;
+      if (typeof p === 'number') patch.fanPower = p;
+    }
+    onPending({ value: kind ?? '', edit: (pr) => withUserAnswers(pr, patch), ok: kind !== null && !bad });
+  }, [kind, tight, n50, n50v, flow, recovery, power, bad, onPending]);
+
+  return (
+    <div className="dcard__sub">
+      <Radios name="vent-kind" legend={tr('shell.doubt.vent.kind')} options={choices} value={kind} onChange={setKind} proposed={doubt.proposal?.value ?? null} />
+      {kind === 'balanced-hr' ? (
+        <div className="kvs__grid">
+          {[
+            ['flow', tr('shell.doubt.vent.flow'), 'm³/h', flow, setFlow],
+            ['recovery', tr('shell.doubt.vent.recovery'), '%', recovery, setRecovery],
+            ['power', tr('shell.doubt.vent.power'), 'W/(m³/h)', power, setPower],
+          ].map(([k, label, unit, v, set]) => (
+            <label className="kv" key={k as string}>
+              <span className="kv__label">{label as string}</span>
+              <span className="kv__input">
+                <input className="input input--small input--num" inputMode="decimal" value={v as string} placeholder={tr('shell.doubt.later.short')} onChange={(e) => (set as (x: string) => void)(e.target.value)} data-testid={`vent-${k as string}`} />
+                <span className="kv__unit">{unit as string}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <Radios<Tight>
+        name="vent-tight"
+        legend={tr('shell.doubt.vent.tight')}
+        options={[
+          { value: 'class-a-with-ventilation', label: tr('shell.doubt.vent.tight.classA') },
+          { value: 'measured', label: tr('shell.doubt.vent.tight.measured') },
+          { value: 'later', label: tr('shell.doubt.later') },
+        ]}
+        value={tight}
+        onChange={setTight}
+      />
+      {tight === 'measured' ? (
+        <label className="kv">
+          <span className="kv__label">n50</span>
+          <span className="kv__input">
+            <input className="input input--small input--num" inputMode="decimal" value={n50} onChange={(e) => setN50(e.target.value)} aria-invalid={n50v === 'bad' || n50v === null} data-testid="vent-n50" />
+            <span className="kv__unit">1/h</span>
+          </span>
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
+// ───────────────────────────── Chauffage et eau chaude ─────────────────────────────
+
+const EMISSIONS: readonly HeatEmission[] = ['floor-heating', 'radiators', 'mixed', 'air'];
+const HOT_WATER: readonly HotWater[] = ['with-heating', 'separate-electric', 'separate-heat-pump', 'separate-other'];
+const TEMPS = ['35/28', '55/45'] as const;
+
+function HeatingBody({ doubt, onPending }: BodyProps) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  const a = project.answers;
+  const choices = choicesOf(doubt);
+  const [gen, setGen] = useState<string | null>(a.heatGenerator ?? doubt.proposal?.value ?? null);
+  const pump = gen === 'heat-pump-air' || gen === 'heat-pump-ground';
+  const [emission, setEmission] = useState<HeatEmission | 'later'>(a.heatEmission ?? (pump ? 'floor-heating' : 'later'));
+  const [temps, setTemps] = useState<string>(a.emissionTemps ?? (pump ? '35/28' : 'later'));
+  const [water, setWater] = useState<HotWater | 'later'>(a.hotWater ?? 'with-heating');
+  const [inside, setInside] = useState<'yes' | 'no' | 'later'>(a.hotWaterStorageInside === true ? 'yes' : a.hotWaterStorageInside === false ? 'no' : 'yes');
+
+  useEffect(() => {
+    const patch: Partial<ProjectAnswers> = {};
+    if (emission !== 'later') patch.heatEmission = emission;
+    if (temps !== 'later') patch.emissionTemps = temps;
+    if (water !== 'later') patch.hotWater = water;
+    if (inside !== 'later') patch.hotWaterStorageInside = inside === 'yes';
+    onPending({ value: gen ?? '', edit: (p) => withUserAnswers(p, patch), ok: gen !== null });
+  }, [gen, emission, temps, water, inside, onPending]);
+
+  const later = { value: 'later' as const, label: tr('shell.doubt.later') };
+  return (
+    <div className="dcard__sub">
+      <Radios name="heat-gen" legend={tr('shell.doubt.heat.generator')} options={choices} value={gen} onChange={setGen} proposed={doubt.proposal?.value ?? null} />
+      <Radios<HeatEmission | 'later'> name="heat-emission" legend={tr('shell.doubt.heat.emission')} options={[...EMISSIONS.map((e) => ({ value: e, label: tr(`shell.q.emission.${e}`) })), later]} value={emission} onChange={setEmission} />
+      <Radios<string> name="heat-temps" legend={tr('shell.doubt.heat.temps')} options={[...TEMPS.map((x) => ({ value: x, label: x.replace('/', ' / ') + ' °C' })), later]} value={temps} onChange={setTemps} />
+      <Radios<HotWater | 'later'> name="heat-water" legend={tr('shell.doubt.heat.water')} options={[...HOT_WATER.map((w) => ({ value: w, label: tr(`shell.q.hotWaterKind.${w}`) })), later]} value={water} onChange={setWater} />
+      <Radios<'yes' | 'no' | 'later'>
+        name="heat-tank"
+        legend={tr('shell.doubt.heat.tank')}
+        options={[
+          { value: 'yes', label: tr('shell.yes') },
+          { value: 'no', label: tr('shell.no') },
+          later,
+        ]}
+        value={inside}
+        onChange={setInside}
+      />
+    </div>
+  );
+}
+
+// ───────────────────────────── Surfaces sans étiquette, niveau par niveau ─────────────────────────────
+
+function PartsBody({ doubt, onPending }: BodyProps) {
+  const tr = useT();
+  const parts = doubt.parts ?? [];
+  const [on, setOn] = useState<Record<string, boolean>>(() => Object.fromEntries(parts.map((p) => [p.key, doubt.proposal?.value !== 'exclude'])));
+
+  useEffect(() => {
+    const all = parts.every((p) => on[p.key]);
+    const none = parts.every((p) => !on[p.key]);
+    const value = all ? 'include' : none ? 'exclude' : parts.map((p) => `${p.key}=${on[p.key] ? 'include' : 'exclude'}`).join(';');
+    onPending({ value, ok: true });
+  }, [on, parts, onPending]);
+
+  return (
+    <fieldset className="dcard__choices" data-testid="doubt-parts">
+      <legend className="dcard__legend">{tr('shell.doubt.parts.legend')}</legend>
+      {parts.map((p) => (
+        <label key={p.key} className={`dchoice ${on[p.key] ? 'is-selected' : ''}`} data-testid="doubt-part" data-part={p.key}>
+          <input type="checkbox" checked={!!on[p.key]} onChange={(e) => setOn((o) => ({ ...o, [p.key]: e.target.checked }))} />
+          <span className="dchoice__label">
+            {tr('shell.doubt.parts.line', { level: p.label, area: formatNumber(p.amount, 1) })}
+            {p.effect ? <span className="dchoice__sub">{p.effect}</span> : null}
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+// ───────────────────────────── Convention des hauteurs de baies ─────────────────────────────
+
+function HeightsBody({ doubt, onPending }: BodyProps) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  const choices = choicesOf(doubt);
+  const [choice, setChoice] = useState<string>(doubt.proposal?.value ?? choices[0]?.value ?? '');
+  useEffect(() => onPending({ value: choice, ok: choice !== '' }), [choice, onPending]);
+  const rows = useMemo(() => {
+    const out: { key: string; storey: string; width: number; plan: number; elevation: number; count: number }[] = [];
+    for (const st of project.model.storeys)
+      for (const o of st.openings as (typeof st.openings[number] & { heightPlan?: number; heightElevation?: number })[]) {
+        if (o.heightPlan === undefined || o.heightElevation === undefined) continue;
+        out.push({ key: `${st.id}:${o.id}`, storey: st.name, width: o.width, plan: o.heightPlan, elevation: o.heightElevation, count: o.count });
+      }
+    return out;
+  }, [project]);
+  return (
+    <div className="dcard__sub">
+      {rows.length > 0 ? (
+        <table className="mats__table" data-testid="heights-table">
+          <thead>
+            <tr>
+              <th scope="col">{tr('shell.doubt.heights.col.bay')}</th>
+              <th scope="col" className="num">{tr('shell.doubt.heights.col.plan')}</th>
+              <th scope="col" className="num">{tr('shell.doubt.heights.col.elevation')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key} className={Math.abs(r.plan - r.elevation) > 0.05 ? 'is-doubtful' : ''}>
+                <td>
+                  {r.storey} · {formatNumber(r.width, 2)} m{r.count > 1 ? ` × ${r.count}` : ''}
+                </td>
+                <td className="num">{formatNumber(r.plan, 2)} m</td>
+                <td className="num">{formatNumber(r.elevation, 2)} m</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      <Radios name="heights-conv" legend={tr('shell.doubt.heights.legend')} options={choices} value={choice} onChange={setChoice} proposed={doubt.proposal?.value ?? null} />
+    </div>
+  );
+}
+
+/** Nom lisible d'un matériau (pour les tests et les récapitulatifs). */
+export const materialName = (key: MaterialKey, lang: 'fr' | 'de'): string => MATERIAL_LIBRARY[key].name[lang];

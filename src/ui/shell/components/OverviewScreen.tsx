@@ -1,14 +1,17 @@
 /**
- * « Voici ce que j'ai lu » : la planche en miniature avec ses vues reconnues, et les données lues regroupées comme les
- * feuilles de LuxEeB-Tool. Chaque donnée dit à quel point elle est sûre (lu et recoupé, lu, hypothèse, manquant,
- * vous) et, quand la lecture sait où elle l'a trouvée, « voir sur la planche » allume la vue et l'endroit.
- * Un gros bouton mène aux seules questions de doute, ou directement au dossier s'il n'y en a pas.
- * Après un rechargement, la planche n'est plus là (elle n'est jamais enregistrée) : on montre les données du projet et
- * on propose de la redéposer.
+ * « Voici ce que j'ai lu » : la planche en miniature (collante sur bureau, ouvrable en grand) avec ses vues reconnues,
+ * et les données lues regroupées comme les feuilles de LuxEeB-Tool.
+ *  - en tête : « 38 données lues, 6 questions, environ 3 min — Commencer » ;
+ *  - par groupe, les lignes sûres sont repliées ; hypothèses, questions, manquants et « à vérifier » restent dépliés ;
+ *  - chaque donnée dit à quel point elle est sûre (une seule échelle : auto.trustOf…) ; un seul « Répondre » par
+ *    question ; « Voir sur la planche » allume l'endroit (et amène la miniature à l'écran sur mobile) ;
+ *    « Corriger sur le plan » quand la donnée s'y corrige.
+ * Après un rechargement, la lecture est gardée avec le projet : seules la miniature et les extraits attendent la
+ * planche, qu'on propose de redéposer.
  */
 import { useMemo, useRef } from 'react';
 import type { ChangeEvent } from 'react';
-import { OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
+import { budget, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
 import type { OverviewField, OverviewGroup, Trust } from '../auto';
 import { derive } from '../compute';
 import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
@@ -31,43 +34,77 @@ export function TrustBadge({ trust, check }: { trust: Trust; check?: boolean }) 
   return (
     <span className={`trust trust--${trust} ${check ? 'trust--check' : ''}`} title={tr(`shell.trust.${trust}.title`)} data-testid="trust" data-trust={trust}>
       {tr(`shell.trust.${trust}`)}
-      {check ? <span className="trust__check"> · {tr('shell.trust.toCheck')}</span> : null}
+      {check ? <span className="trust__check">{` · ${tr('shell.trust.toCheck')}`}</span> : null}
     </span>
   );
 }
 
-function FieldRow({ field, canLocate }: { field: OverviewField; canLocate: boolean }) {
+/** Ligne sûre : rien à faire dessus (ni question, ni « à vérifier »). */
+const isSure = (f: OverviewField): boolean => (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'user') && f.doubt === null && !f.note;
+
+/** Amène la miniature à l'écran quand elle n'y est pas (mobile : elle est en haut de la page). */
+function bringThumb(): void {
+  const el = document.querySelector('[data-testid="sheet-thumb"]');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  if (r.top >= 0 && r.bottom <= window.innerHeight) return;
+  el.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+
+function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canLocate: boolean; answerHere: boolean }) {
   const tr = useT();
   const store = useShellStore();
   const lit = useShell((s) => sameAnchor(s.locate, field.anchor));
+  const canFix = useShell((s) => field.fix !== undefined && selectProject(s).model.storeys.length > 0);
   return (
     <li className={`ov-field ${lit ? 'is-lit' : ''}`} data-testid="field" data-field={field.id} data-trust={field.trust}>
       <div className="ov-field__head">
         <span className="ov-field__label">
           {field.label}
-          {field.term ? <span className="term">{field.term}</span> : null}
+          {field.term && field.term !== field.label ? <span className="term">{field.term}</span> : null}
         </span>
-        <TrustBadge trust={field.trust} check={field.doubt !== null} />
+        <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} />
       </div>
-      <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr('shell.ov.missing')}</span>}</div>
-      {(canLocate && field.anchor) || field.doubt ? (
+      <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr('shell.overview.missing')}</span>}</div>
+      {field.note ? (
+        <p className="ov-field__note" data-testid="field-note">
+          {tr('shell.overview.note', { reason: field.note })}
+        </p>
+      ) : null}
+      {(canLocate && field.anchor) || (field.doubt && answerHere) || canFix ? (
         <div className="ov-field__actions">
           {canLocate && field.anchor ? (
             <button
               type="button"
               className="link-btn"
-              onClick={() => store.getState().setLocate(lit ? null : field.anchor)}
+              onClick={() => {
+                store.getState().setLocate(lit ? null : field.anchor);
+                if (!lit) requestAnimationFrame(bringThumb);
+              }}
               aria-pressed={lit}
+              aria-label={tr('shell.overview.locate.named', { what: field.label })}
               data-testid="locate"
             >
               <Icon name="target" size={15} />
               {tr('shell.ov.locate')}
             </button>
           ) : null}
-          {field.doubt ? (
-            <button type="button" className="link-btn" onClick={() => store.getState().showDoubt(field.doubt)} data-testid="field-question">
+          {field.doubt && answerHere ? (
+            <button type="button" className="link-btn" onClick={() => store.getState().showDoubt(field.doubt)} aria-label={tr('shell.overview.answer.named', { what: field.label })} data-testid="field-question">
               <Icon name="help" size={15} />
               {tr('shell.ov.question')}
+            </button>
+          ) : null}
+          {canFix && field.fix ? (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => store.getState().openFix({ planStep: field.fix!.planStep, storeyId: field.fix!.storeyId, what: `shell.overview.fixWhat.${field.fix!.planStep}` })}
+              aria-label={tr('shell.overview.fix.named', { what: field.label })}
+              data-testid="field-fix"
+            >
+              <Icon name="edit" size={15} />
+              {tr('shell.doubt.fix')}
             </button>
           ) : null}
         </div>
@@ -76,11 +113,14 @@ function FieldRow({ field, canLocate }: { field: OverviewField; canLocate: boole
   );
 }
 
-function GroupBlock({ group, fields, canLocate }: { group: OverviewGroup; fields: readonly OverviewField[]; canLocate: boolean }) {
+function GroupBlock({ group, fields, canLocate, answerFirst }: { group: OverviewGroup; fields: readonly OverviewField[]; canLocate: boolean; answerFirst: ReadonlySet<string> }) {
   const tr = useT();
   if (fields.length === 0) return null;
   const counts = overviewCounts(fields);
   const shown: Trust[] = ['crossChecked', 'read', 'user', 'assumption', 'missing'];
+  const sure = fields.filter(isSure);
+  const rest = fields.filter((f) => !isSure(f));
+  const row = (f: OverviewField) => <FieldRow key={f.id} field={f} canLocate={canLocate} answerHere={answerFirst.has(f.id)} />;
   return (
     <section className="ov-group" aria-labelledby={`ov-${group}`} data-testid="ov-group" data-group={group}>
       <h2 id={`ov-${group}`} className="ov-group__title">
@@ -96,11 +136,13 @@ function GroupBlock({ group, fields, canLocate }: { group: OverviewGroup; fields
             </span>
           ))}
       </p>
-      <ul className="ov-group__list">
-        {fields.map((f) => (
-          <FieldRow key={f.id} field={f} canLocate={canLocate} />
-        ))}
-      </ul>
+      {rest.length > 0 ? <ul className="ov-group__list">{rest.map(row)}</ul> : null}
+      {sure.length > 0 ? (
+        <details className="ov-sure" data-testid="ov-sure">
+          <summary className="ov-sure__summary">{tr('shell.overview.sure', { count: sure.length })}</summary>
+          <ul className="ov-group__list">{sure.map(row)}</ul>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -122,7 +164,22 @@ export function OverviewScreen() {
   const fields = useMemo(() => overviewFields({ project, derived, reading, sheets, open, marks, lang }), [project, derived, reading, sheets, open, marks, lang]);
   const pages = useMemo(() => pageThumbs(reading, sheets), [reading, sheets]);
   const counts = overviewCounts(fields);
-  const canLocate = pages.length > 0;
+  const b = budget(open);
+  // Sans image de la page (planche reprise de l'enregistrement), pas de miniature : les données restent là.
+  const canLocate = pages.some((p) => p.image !== null);
+  // Un seul « Répondre » par question : sur la première donnée qu'elle concerne.
+  const answerFirst = useMemo(() => {
+    const seen = new Set<string>();
+    const out = new Set<string>();
+    for (const g of OVERVIEW_GROUPS)
+      for (const f of fields.filter((x) => x.group === g && !isSure(x))) {
+        if (f.doubt && !seen.has(f.doubt)) {
+          seen.add(f.doubt);
+          out.add(f.id);
+        }
+      }
+    return out;
+  }, [fields]);
 
   const onPick = (e: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(e.target.files ?? []);
@@ -130,15 +187,34 @@ export function OverviewScreen() {
     if (files.length > 0) void store.getState().ingestFiles(files);
   };
 
+  const go =
+    open.length > 0 ? (
+      <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().goTo('doubts')} data-testid="answer-doubts">
+        <span>{tr('shell.ov.answer', { count: open.length })}</span>
+        <Icon name="arrowRight" size={18} />
+      </button>
+    ) : (
+      <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().goTo('dossier')} data-testid="see-dossier">
+        <span>{tr('shell.ov.dossier')}</span>
+        <Icon name="arrowRight" size={18} />
+      </button>
+    );
+
   return (
     <section className="overview" aria-labelledby="ov-title">
-      <header className="screen-head">
+      <header className="screen-head overview__head">
         <h1 id="ov-title">{tr('shell.ov.title')}</h1>
         <p className="lead" data-testid="ov-lead">
           {tr('shell.ov.lead', { total: counts.total, sure: counts.sure, assumed: counts.assumption })}
           {counts.missing > 0 ? ` ${tr('shell.ov.lead.missing', { count: counts.missing })}` : ''}
           {counts.user > 0 ? ` ${tr('shell.ov.lead.user', { count: counts.user })}` : ''}
         </p>
+        <div className="overview__start" data-testid="ov-start">
+          <p className="overview__budget">
+            {open.length > 0 ? tr('shell.overview.start', { total: counts.total, count: open.length, minutes: b.minutes }) : tr('shell.overview.startNone', { total: counts.total })}
+          </p>
+          {go}
+        </div>
       </header>
 
       <div className="overview__layout">
@@ -150,7 +226,7 @@ export function OverviewScreen() {
               <Icon name="file" />
               <div className="notice__body">
                 <strong>{tr('shell.ov.nosheet.title')}</strong>
-                <span>{tr('shell.ov.nosheet.text')}</span>
+                <span>{tr('shell.overview.nosheet.text')}</span>
               </div>
               <div className="notice__actions">
                 <button type="button" className="btn btn--ghost btn--small" onClick={() => input.current?.click()} disabled={busy}>
@@ -165,13 +241,13 @@ export function OverviewScreen() {
 
         <div className="overview__data">
           {OVERVIEW_GROUPS.map((g) => (
-            <GroupBlock key={g} group={g} fields={fields.filter((f) => f.group === g)} canLocate={canLocate} />
+            <GroupBlock key={g} group={g} fields={fields.filter((f) => f.group === g)} canLocate={canLocate} answerFirst={answerFirst} />
           ))}
 
           <div className="overview__go">
             {open.length > 0 ? (
               <>
-                <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().goTo('doubts')} data-testid="answer-doubts">
+                <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().goTo('doubts')} data-testid="answer-doubts-bottom">
                   <span>{tr('shell.ov.answer', { count: open.length })}</span>
                   <Icon name="arrowRight" size={18} />
                 </button>
@@ -179,12 +255,7 @@ export function OverviewScreen() {
                   {tr('shell.ov.dossierAnyway')}
                 </button>
               </>
-            ) : (
-              <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().goTo('dossier')} data-testid="see-dossier">
-                <span>{tr('shell.ov.dossier')}</span>
-                <Icon name="arrowRight" size={18} />
-              </button>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

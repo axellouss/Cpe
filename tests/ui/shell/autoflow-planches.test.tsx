@@ -227,7 +227,7 @@ describe.each(['planche_A1_archicad', 'planche_A2_de_titres_dessus', 'planche_2p
     const saved = m.storage.dump();
     await unmount(m);
     const again = await mount(testStore({}, saved));
-    await click('resume-saved');
+    // Parcours automatique : le rechargement reprend tout seul (plus de bouton « reprendre »).
     expect(selectOpenDoubts(again.store.getState())).toHaveLength(0);
     expect(csvOf(selectProject(again.store.getState()))).toBe(csv);
 

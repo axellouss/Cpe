@@ -1,21 +1,24 @@
 /**
  * Les seules questions où la lecture a un doute, une carte à la fois, dans l'ordre du moteur (engine/doubts) :
- *  - compteur (« 4 questions, environ 2 minutes ») et barre d'avancement ;
- *  - la proposition DÉJÀ choisie, « pourquoi je demande », l'effet chiffré quand il est connu, un extrait de la
- *    planche quand l'endroit est connu (un toucher l'agrandit) ;
- *  - les choix, ou une saisie ; « Je ne sais pas » (la proposition reste, étiquetée hypothèse) ; « Corriger sur le
- *    plan » quand la donnée s'y corrige ; « Précédent » ;
- *  - une question regroupée (matériaux, menuiseries, ventilation…) montre ses lignes de détail ; quand il ne reste que
- *    ces hypothèses d'usage, « Tout confirmer » les règle d'un geste.
- * Chaque réponse est UN pas d'annulation ; les questions se recalculent après chaque changement du projet.
+ *  - compteur (« Questions restantes : 4 · environ 2 min ») et barre d'avancement, toujours d'accord avec
+ *    « question n sur N » (même paquet de cartes) ; le passage d'une carte à l'autre est annoncé ;
+ *  - la proposition DÉJÀ choisie, un « pourquoi » propre à la carte, l'effet chiffré quand il est connu, un extrait de
+ *    la planche par endroit connu (un toucher l'agrandit) ;
+ *  - chaque question a son contrôle : choix, saisie, ou contenu propre (couches et λ, menuiseries, installations,
+ *    niveaux, hauteurs de baies — voir cards/CardBodies) ;
+ *  - le bouton principal ne valide QUE la carte affichée ; « accepter les propositions restantes » est une action
+ *    secondaire qui énumère ce qu'elle accepte (jamais une question sans proposition) et mène à un récapitulatif.
+ * Chaque réponse est UN pas d'annulation ; annuler réaffiche la carte annulée.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DOUBT_CONFIRM, DOUBT_UNKNOWN } from '../../../engine';
 import type { Doubt } from '../../../engine';
-import { anchorOfDoubt, budget, choicesOf, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
+import { anchorsOfDoubt, budget, bulkAcceptable, choicesOf, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
 import { parseNumber } from '../numbers';
 import { selectDeck, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
-import { useT } from './common';
+import { CardBody, hasOwnBody } from './cards/CardBodies';
+import type { Pending } from './cards/CardBodies';
+import { useAnnounce, useT } from './common';
 import { Icon } from './icons';
 import { Snippet } from './SheetThumb';
 
@@ -36,44 +39,122 @@ function Counter({ open, deck }: { open: readonly Doubt[]; deck: readonly Doubt[
   );
 }
 
-function DoubtCard({ doubt, index, total, usualOnly, openUsual }: { doubt: Doubt; index: number; total: number; usualOnly: boolean; openUsual: readonly Doubt[] }) {
+/** Choix ou saisie d'une carte sans contenu propre. */
+function GenericBody({ doubt, onPending, initial }: { doubt: Doubt; onPending: (p: Pending) => void; initial: string | null }) {
+  const choices = choicesOf(doubt);
+  const input = inputKindOf(doubt);
+  const tr = useT();
+  const [choice, setChoice] = useState(initial ?? doubt.proposal?.value ?? choices[0]?.value ?? '');
+  const [text, setText] = useState(input ? (initial ?? doubt.proposal?.value ?? '') : '');
+  const numberOk = input !== 'number' || parseNumber(text) !== null;
+  useEffect(() => {
+    // Rien à choisir ni à saisir (valeurs d'usage regroupées) : « Confirmer » envoie la valeur que le moteur attend.
+    const value = input ? (input === 'number' ? String(parseNumber(text) ?? '') : text.trim()) : choices.length === 0 ? DOUBT_CONFIRM : choice;
+    onPending({ value, ok: value !== '' && numberOk });
+  }, [choice, text, input, numberOk, choices.length, onPending]);
+  if (choices.length > 0) {
+    return (
+      <fieldset className="dcard__choices">
+        <legend className="visually-hidden">{doubt.question}</legend>
+        {choices.map((c) => (
+          <label key={c.value} className={`dchoice ${choice === c.value ? 'is-selected' : ''}`} data-testid="doubt-choice" data-value={c.value}>
+            <input type="radio" name={`doubt-${doubt.id}`} value={c.value} checked={choice === c.value} onChange={() => setChoice(c.value)} />
+            <span className="dchoice__label">{c.label}</span>
+            {doubt.proposal?.value === c.value ? <span className="pill pill--proposed">{tr('shell.doubt.proposed')}</span> : null}
+          </label>
+        ))}
+      </fieldset>
+    );
+  }
+  if (!input) return null;
+  return (
+    <label className="dcard__input">
+      <span className="dcard__input-label">{doubt.datum}</span>
+      <input className="input" type="text" inputMode={input === 'number' ? 'decimal' : 'text'} value={text} onChange={(e) => setText(e.target.value)} aria-invalid={!numberOk} data-testid="doubt-input" />
+    </label>
+  );
+}
+
+/** « Accepter les propositions restantes » : la liste exacte de ce qui sera accepté, puis un geste. */
+function BulkAccept({ list }: { list: readonly Doubt[] }) {
+  const tr = useT();
+  const store = useShellStore();
+  const [open, setOpen] = useState(false);
+  if (list.length === 0) return null;
+  return (
+    <div className="bulk" data-testid="bulk">
+      {open ? (
+        <div className="bulk__panel" role="group" aria-labelledby="bulk-title">
+          <p id="bulk-title" className="bulk__title">
+            {tr('shell.doubt.bulk.title', { count: list.length })}
+          </p>
+          <ul className="bulk__list" data-testid="bulk-list">
+            {list.map((d) => (
+              <li key={d.id}>
+                <span className="bulk__what">{d.datum}</span>
+                <span className="bulk__value">{d.proposal?.label}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="bulk__note">{tr('shell.doubt.bulk.note')}</p>
+          <div className="bulk__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => store.getState().confirmAllDoubts(list)} data-testid="confirm-all">
+              <Icon name="check" size={18} />
+              <span>{tr('shell.doubt.bulk.go', { count: list.length })}</span>
+            </button>
+            <button type="button" className="link-btn" onClick={() => setOpen(false)}>
+              {tr('shell.doubt.bulk.cancel')}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="link-btn bulk__open" onClick={() => setOpen(true)} aria-expanded={false} data-testid="bulk-open">
+          {tr('shell.doubt.bulk.open', { count: list.length })}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number; total: number; bulk: readonly Doubt[] }) {
   const tr = useT();
   const store = useShellStore();
   const lang = useShell((s) => s.lang);
   const marks = useShell(selectMarks);
   const documents = useShell((s) => s.documents);
   const { reading } = useShell(selectReading);
-  const sheets = useMemo(() => documents.flatMap((d) => d.doc.sheets), [documents]);
-  const choices = choicesOf(doubt);
-  const input = inputKindOf(doubt);
-  const previous = marks.doubts?.[doubt.id];
   const project = useShell(selectProject);
+  const sheets = useMemo(() => documents.flatMap((d) => d.doc.sheets), [documents]);
+  const previous = marks.doubts?.[doubt.id];
   const answered = isAnswered(doubt, project);
-  const initial = answered && previous && previous.value !== DOUBT_UNKNOWN ? previous.value : (doubt.proposal?.value ?? choices[0]?.value ?? '');
-  const [choice, setChoice] = useState(initial);
-  const [text, setText] = useState(input && answered && previous ? previous.value : (doubt.proposal?.value ?? ''));
+  const initial = answered && previous && previous.value !== DOUBT_UNKNOWN && previous.value !== DOUBT_CONFIRM ? previous.value : null;
+  const [pending, setPending] = useState<Pending | null>(null);
+  const onPending = useCallback((p: Pending) => setPending(p), []);
   const head = useRef<HTMLHeadingElement>(null);
+  const announce = useAnnounce();
   useEffect(() => {
     head.current?.focus({ preventScroll: true });
+    announce(tr('shell.doubt.announce', { index, total, question: doubt.question }));
+    // Annonce au changement de carte seulement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doubt.id]);
 
-  const anchor = useMemo(() => anchorOfDoubt(doubt, reading, sheets), [doubt, reading, sheets]);
-  const page = useMemo(() => (anchor ? pageThumbs(reading, sheets).find((p) => p.page === anchor.page) : undefined), [anchor, reading, sheets]);
+  const anchors = useMemo(() => anchorsOfDoubt(doubt, reading, sheets, project), [doubt, reading, sheets, project]);
+  const thumbs = useMemo(() => pageThumbs(reading, sheets), [reading, sheets]);
   const sheet = sheetOf(doubt.sheet, lang);
   const fix = fixOf(doubt);
-  const numberOk = input !== 'number' || parseNumber(text) !== null;
-  // Rien à choisir ni à saisir (valeurs d'usage regroupées) : « Confirmer » envoie la valeur que le moteur attend.
-  const value = input ? text.trim() : choices.length === 0 ? DOUBT_CONFIRM : choice;
-  const canSend = value !== '' && numberOk;
+  const own = hasOwnBody(doubt);
+  const canSend = pending !== null && pending.ok && pending.value !== '';
   const send = (): void => {
-    if (!canSend) return;
-    store.getState().answerDoubt(doubt, input === 'number' ? String(parseNumber(text)) : value);
+    if (!canSend || !pending) return;
+    store.getState().answerDoubt(doubt, pending.value, pending.edit);
   };
+  const others = bulk.filter((d) => d.id !== doubt.id);
 
   return (
     <article className={`dcard ${isUsual(doubt) ? 'dcard--usual' : ''}`} aria-labelledby={`dq-${doubt.id}`} data-testid="doubt-card" data-doubt={doubt.id}>
       <p className="dcard__kicker">
-        {tr('shell.doubt.kicker', { index, total })} · {sheet.title}
+        <span data-testid="doubt-kicker">{tr('shell.doubt.kicker', { index, total })}</span> · {sheet.title}
         {sheet.luxeeb !== sheet.title ? <span className="term">{sheet.luxeeb}</span> : null}
       </p>
       <h2 id={`dq-${doubt.id}`} className="dcard__question" tabIndex={-1} ref={head}>
@@ -88,8 +169,14 @@ function DoubtCard({ doubt, index, total, usualOnly, openUsual }: { doubt: Doubt
           <span>{doubt.effect}</span>
         </p>
       ) : null}
-      {anchor ? <Snippet anchor={anchor} page={page} label={doubt.datum} /> : null}
-      {doubt.details.length > 0 ? (
+      {anchors.length > 0 ? (
+        <div className={`dcard__snippets ${anchors.length > 1 ? 'is-many' : ''}`}>
+          {anchors.slice(0, 4).map((a, i) => (
+            <Snippet key={i} anchor={a.anchor} page={thumbs.find((p) => p.page === a.anchor.page)} label={doubt.datum} caption={a.label} />
+          ))}
+        </div>
+      ) : null}
+      {!own && doubt.details.length > 0 ? (
         <ul className="dcard__details" data-testid="doubt-details">
           {doubt.details.map((d, i) => (
             <li key={i}>{d}</li>
@@ -104,48 +191,15 @@ function DoubtCard({ doubt, index, total, usualOnly, openUsual }: { doubt: Doubt
         </p>
       ) : null}
 
-      {choices.length > 0 ? (
-        <fieldset className="dcard__choices">
-          <legend className="visually-hidden">{doubt.question}</legend>
-          {choices.map((c) => (
-            <label key={c.value} className={`dchoice ${choice === c.value ? 'is-selected' : ''}`} data-testid="doubt-choice" data-value={c.value}>
-              <input type="radio" name={`doubt-${doubt.id}`} value={c.value} checked={choice === c.value} onChange={() => setChoice(c.value)} />
-              <span className="dchoice__label">{c.label}</span>
-              {doubt.proposal?.value === c.value ? <span className="pill pill--proposed">{tr('shell.doubt.proposed')}</span> : null}
-            </label>
-          ))}
-        </fieldset>
-      ) : input ? (
-        <label className="dcard__input">
-          <span className="dcard__input-label">{doubt.datum}</span>
-          <input
-            className="input"
-            type="text"
-            inputMode={input === 'number' ? 'decimal' : 'text'}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') send();
-            }}
-            aria-invalid={!numberOk}
-            data-testid="doubt-input"
-          />
-        </label>
-      ) : null}
+      {own ? <CardBody doubt={doubt} onPending={onPending} /> : <GenericBody doubt={doubt} onPending={onPending} initial={initial} />}
 
       <div className="dcard__actions">
-        {usualOnly && openUsual.length > 1 ? (
-          <button type="button" className="btn btn--primary" onClick={() => store.getState().confirmAllDoubts(openUsual)} data-testid="confirm-all">
-            <Icon name="check" size={18} />
-            <span>{tr('shell.doubt.confirmAll', { count: openUsual.length })}</span>
-          </button>
-        ) : null}
-        <button type="button" className={`btn ${usualOnly && openUsual.length > 1 ? 'btn--ghost' : 'btn--primary'}`} onClick={send} disabled={!canSend} data-testid="doubt-ok">
-          <span>{isUsual(doubt) && choices.length === 0 ? tr('shell.doubt.confirm') : tr('shell.doubt.ok')}</span>
+        <button type="button" className="btn btn--primary" onClick={send} disabled={!canSend} data-testid="doubt-ok">
+          <span>{tr('shell.doubt.ok')}</span>
           <Icon name="arrowRight" size={18} />
         </button>
         <button type="button" className="btn btn--ghost" onClick={() => store.getState().answerDoubt(doubt, DOUBT_UNKNOWN)} data-testid="doubt-unknown">
-          {tr('shell.doubt.unknown')}
+          {tr(doubt.proposal ? 'shell.doubt.unknown.keep' : 'shell.doubt.unknown.later')}
         </button>
         {fix ? (
           <button type="button" className="btn btn--ghost" onClick={() => store.getState().openFix({ planStep: fix.planStep, storeyId: fix.storeyId, what: `doubt.${doubt.id}.datum` })} data-testid="doubt-fix">
@@ -159,7 +213,49 @@ function DoubtCard({ doubt, index, total, usualOnly, openUsual }: { doubt: Doubt
         </button>
       </div>
       <p className="dcard__unknown-hint">{tr(doubt.proposal ? 'shell.doubt.unknown.hint' : 'shell.doubt.unknown.hintNone')}</p>
+      <BulkAccept key={doubt.id} list={others.length > 0 ? bulk : []} />
     </article>
+  );
+}
+
+/** Après « accepter les propositions » : ce qui a été accepté, ce qui reste, puis le dossier. */
+function Recap({ accepted, open }: { accepted: readonly Doubt[]; open: readonly Doubt[] }) {
+  const tr = useT();
+  const store = useShellStore();
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => head.current?.focus({ preventScroll: true }), []);
+  return (
+    <div className="card recap" data-testid="doubts-recap">
+      <h2 className="recap__title" tabIndex={-1} ref={head}>
+        <Icon name="check" />
+        <span>{tr('shell.doubt.recap.title', { count: accepted.length })}</span>
+      </h2>
+      <ul className="bulk__list">
+        {accepted.map((d) => (
+          <li key={d.id}>
+            <span className="bulk__what">{d.datum}</span>
+            <span className="bulk__value">{d.proposal?.label}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="bulk__note">{tr('shell.doubt.recap.note')}</p>
+      <div className="recap__actions">
+        {open.length > 0 ? (
+          <button type="button" className="btn btn--primary btn--large" onClick={() => store.getState().showDoubt(open[0]!.id)} data-testid="recap-continue">
+            <span>{tr('shell.doubt.recap.continue', { count: open.length })}</span>
+            <Icon name="arrowRight" size={18} />
+          </button>
+        ) : null}
+        <button type="button" className={`btn ${open.length > 0 ? 'btn--ghost' : 'btn--primary btn--large'}`} onClick={() => store.getState().goTo('dossier')} data-testid="recap-dossier">
+          <span>{tr('shell.ov.dossier')}</span>
+          <Icon name="arrowRight" size={18} />
+        </button>
+        <button type="button" className="link-btn" onClick={() => store.getState().undo()} data-testid="recap-undo">
+          <Icon name="undo" size={16} />
+          {tr('shell.doubt.recap.undo')}
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -169,9 +265,9 @@ export function DoubtsScreen() {
   const open = useShell(selectOpenDoubts);
   const deck = useShell(selectDeck);
   const doubtId = useShell((s) => s.doubtId);
-  const current = deck.find((d) => d.id === doubtId) ?? open[0] ?? null;
-  const openUsual = open.filter(isUsual);
-  const usualOnly = open.length > 0 && openUsual.length === open.length;
+  const recap = useShell((s) => s.doubtRecap);
+  const current = recap !== null ? null : (deck.find((d) => d.id === doubtId) ?? open[0] ?? null);
+  const bulk = bulkAcceptable(open);
 
   return (
     <section className="doubts" aria-labelledby="doubts-title">
@@ -179,8 +275,10 @@ export function DoubtsScreen() {
         <h1 id="doubts-title">{tr('shell.doubt.title')}</h1>
         <Counter open={open} deck={deck} />
       </header>
-      {current ? (
-        <DoubtCard key={current.id} doubt={current} index={Math.max(1, deck.findIndex((d) => d.id === current.id) + 1)} total={deck.length} usualOnly={usualOnly} openUsual={openUsual} />
+      {recap !== null ? (
+        <Recap accepted={deck.filter((d) => recap.includes(d.id))} open={open} />
+      ) : current ? (
+        <DoubtCard key={current.id} doubt={current} index={Math.max(1, deck.findIndex((d) => d.id === current.id) + 1)} total={deck.length} bulk={bulk} />
       ) : (
         <div className="card doubts__none" data-testid="doubts-none">
           <p className="doubts__none-text">

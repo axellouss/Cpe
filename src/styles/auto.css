@@ -256,7 +256,7 @@
 
 @media (min-width: 1000px) {
   .overview__layout {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
     align-items: start;
   }
 
@@ -1045,4 +1045,481 @@
   min-height: 44px;
   display: flex;
   align-items: center;
+}
+
+/* ───────────── Contenus propres des cartes : couches, menuiseries, installations ───────────── */
+
+.dcard__info {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.dcard__sub {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dcard__legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 650;
+}
+
+.dcard__choices--compact .dchoice {
+  min-height: 44px;
+  padding: 6px 12px;
+}
+
+.dchoice__sub {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+.dcard__snippets {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .dcard__snippets.is-many {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mats {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mats__wall {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+}
+
+.mats__wall.is-doubtful {
+  border-color: var(--warn-line);
+}
+
+.mats__wall.is-missing {
+  border-style: dashed;
+}
+
+.mats__name {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.mats__u {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.mats__missing {
+  margin: 0;
+  color: var(--muted);
+}
+
+.mats__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  table-layout: auto;
+}
+
+.mats__table th {
+  padding: 4px 6px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+}
+
+.mats__table td {
+  padding: 4px 6px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.mats__table tr:last-child td {
+  border-bottom: 0;
+}
+
+.mats__table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mats__table tr.is-doubtful td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn-line);
+}
+
+.mats__label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.mats__doubt {
+  display: block;
+  color: var(--warn);
+  font-size: 0.8rem;
+}
+
+.input--small {
+  min-height: 44px;
+  padding: 4px 8px;
+  font-size: 0.9rem;
+}
+
+select.input--small {
+  max-width: 11rem;
+}
+
+.input--num {
+  width: 5.5rem;
+  text-align: right;
+}
+
+@media (max-width: 560px) {
+  .mats__table thead {
+    display: none;
+  }
+  .mats__table,
+  .mats__table tbody,
+  .mats__table tr,
+  .mats__table td {
+    display: block;
+    width: 100%;
+  }
+  .mats__table tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .mats__table td {
+    border: 0;
+    padding: 0;
+  }
+  .mats__table td:first-child {
+    grid-column: 1 / -1;
+  }
+  .mats__table .num {
+    text-align: left;
+  }
+  select.input--small {
+    max-width: none;
+    width: 100%;
+  }
+}
+
+.kvs {
+  display: grid;
+  gap: 10px;
+}
+
+.kvs__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 8px 14px;
+}
+
+.kv {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kv__label {
+  font-weight: 600;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.kv__input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kv__unit {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* « Accepter les propositions » : action secondaire, avec la liste exacte de ce qu'elle accepte. */
+.bulk {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.bulk__open {
+  min-height: 44px;
+  text-align: left;
+}
+
+.bulk__panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+}
+
+.bulk__title {
+  margin: 0;
+  font-weight: 650;
+}
+
+.bulk__list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bulk__list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.bulk__what {
+  color: var(--muted);
+}
+
+.bulk__value {
+  font-weight: 600;
+}
+
+.bulk__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.bulk__actions,
+.recap__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.recap {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.recap__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ok);
+  font-size: 1.1rem;
+}
+
+.recap__title:focus {
+  outline: none;
+}
+
+@media (min-width: 720px) {
+  .dcard__choices--compact {
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  }
+  .dcard__choices--compact > legend {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ───────────── Miniature ouvrable, extraits agrandis, zoom ───────────── */
+
+button.thumb__frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+  text-align: inherit;
+  font: inherit;
+}
+
+.dialog--modal:has(.zoom) {
+  width: min(1400px, 100%);
+  max-height: 96vh;
+}
+
+.zoom {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zoom__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zoom__bar .btn--icon {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.zoom__level {
+  min-width: 4rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom__view {
+  max-height: 78vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: #ffffff;
+  touch-action: pan-x pan-y pinch-zoom;
+}
+
+.zoom__canvas {
+  min-width: 100%;
+}
+
+.zoom__canvas svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  aspect-ratio: auto;
+}
+
+.snippet-fig {
+  margin: 0;
+  min-width: 0;
+}
+
+.snippet__caption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 560px) {
+  .overlay--modal:has(.zoom) {
+    padding: 0;
+  }
+  .dialog--modal:has(.zoom) {
+    max-height: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+  .dialog--modal:has(.zoom) .dialog__body {
+    padding: 8px;
+  }
+  .snippet__hint {
+    right: 4px;
+    bottom: 4px;
+    font-size: 0.75rem;
+  }
+}
+
+/* ───────────── Écran « lu » : départ en tête, lignes sûres repliées, « à vérifier » ───────────── */
+
+.overview__start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.overview__budget {
+  flex: 1 1 16rem;
+  margin: 0;
+  font-weight: 600;
+}
+
+.ov-sure {
+  margin-top: 6px;
+}
+
+.ov-sure__summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ov-field__note {
+  margin: 4px 0 0;
+  color: var(--warn);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.ov-field__head,
+.ov-field__label,
+.ov-field__value {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.ov-group,
+.ov-group__counts {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ov-group__counts {
+  flex-wrap: wrap;
+}
+
+.trust {
+  white-space: normal;
+}
+
+/* Cibles tactiles de 44 px. */
+@media (pointer: coarse) {
+  .link-btn,
+  .thumb__pager .btn,
+  .steps--auto .steps__button {
+    min-height: 44px;
+  }
+}
+
+/* Lecture d'une planche : la progression prend la place de la zone de dépôt. */
+main:has([data-testid='reading-progress']) .dropzone,
+main:has([data-testid='reading-progress']) .home__alt {
+  display: none;
 }
