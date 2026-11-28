@@ -71,3 +71,18 @@ export function ventilationUnitById(id: string | null | undefined): VentilationU
 export function ventilationUnitName(unit: VentilationUnit): string {
   return `${unit.maker} ${unit.model}`;
 }
+
+/** Position d'un débit par rapport à la plage de débit certifiée d'un appareil. */
+export type FlowRange = 'below' | 'within' | 'above';
+
+/**
+ * Où tombe le débit `flow` (m³/h) dans la plage certifiée de `unit` : en dessous, dedans ou au-dessus ; null si le
+ * débit est inconnu. Un appareil proposé hors de sa plage reste une proposition, mais elle doit être signalée
+ * partout où la valeur est montrée (carte, écran « lu », dossier, relevés) : ses valeurs certifiées ne valent que
+ * dans la plage.
+ */
+export function flowRangeOf(unit: Pick<VentilationUnit, 'minFlow' | 'maxFlow'>, flow: number | null | undefined): FlowRange | null {
+  if (flow === null || flow === undefined || !Number.isFinite(flow) || flow <= 0) return null;
+  if (flow < unit.minFlow) return 'below';
+  return flow > unit.maxFlow ? 'above' : 'within';
+}

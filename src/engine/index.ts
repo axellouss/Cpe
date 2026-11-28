@@ -149,8 +149,10 @@ export {
   VENTILATION_HOURS_PER_DAY,
   VENTILATION_UNITS,
   designAirFlow,
+  flowRangeOf,
   pickVentilationUnit,
   ventilationUnitById,
   ventilationUnitName,
+  type FlowRange,
   type VentilationUnit,
 } from './ventilation';
