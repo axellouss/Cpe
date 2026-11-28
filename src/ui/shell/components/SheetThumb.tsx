@@ -81,7 +81,8 @@ function PageArt({ page, lit, font, big }: { page: PageThumb; lit: Anchor[]; fon
           </g>
         );
       })}
-      {lit.map((a, i) => (
+      {/* Repère sur l'endroit précis ; une vue allumée « seule » (endroit inconnu dedans) n'a que son cadre. */}
+      {lit.filter((a) => !a.viewOnly).map((a, i) => (
         <rect key={i} x={a.box.minX} y={a.box.minY} width={a.box.maxX - a.box.minX} height={a.box.maxY - a.box.minY} className="thumb__spot" vectorEffect="non-scaling-stroke" data-testid="thumb-spot" />
       ))}
     </svg>

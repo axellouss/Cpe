@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { FINDING_CODES } from '../../../src/engine';
 import { t } from '../../../src/i18n';
+import { PLAN_MESSAGES } from '../../../src/ui/plan/messages';
 import { SHELL_MESSAGES } from '../../../src/ui/shell/messages';
+import { DOSSIER_MESSAGES } from '../../../src/ui/shell/messages-dossier';
 import { PERIODS } from '../../../src/ui/shell/questions';
 import { EXPERT_TABS, PLAN_STEP_KEYS, STEPS } from '../../../src/ui/shell/types';
 
@@ -145,6 +147,16 @@ describe('dictionnaire de l’application', () => {
     for (const code of FINDING_CODES) {
       expect(t('fr', `finding.${code}`), code).not.toBe(`finding.${code}`);
       expect(t('de', `finding.${code}`), code).not.toBe(`finding.${code}`);
+    }
+  });
+});
+
+describe('accords dans les textes de l’interface', () => {
+  it('aucun pluriel écrit « (s) », « (en) » ou « (n) » : un texte qui se lit d’une traite, en français comme en allemand', () => {
+    for (const dict of [SHELL_MESSAGES, DOSSIER_MESSAGES, PLAN_MESSAGES]) {
+      for (const lang of ['fr', 'de'] as const) {
+        for (const [key, text] of Object.entries(dict[lang] ?? {})) expect(text, `${lang} ${key}`).not.toMatch(/\w\((s|en|n|e)\)/);
+      }
     }
   });
 });

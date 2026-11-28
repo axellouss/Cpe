@@ -201,6 +201,7 @@ describe('contour retracé dans l’éditeur', () => {
     expect(marks.boundary).toBeUndefined();
     expect(marks.opening).toBeUndefined();
     expect(marks.outline).toBe(true);
-    expect(s().toast?.text).toContain('1 ouverture');
+    // Texte sans « (s) » : le nombre suit son nom (« ouvertures : 1 »).
+    expect(s().toast?.text).toContain('ouvertures : 1');
   });
 });

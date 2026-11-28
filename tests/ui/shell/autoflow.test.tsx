@@ -333,8 +333,9 @@ describe('écran « Voici ce que j’ai lu »', () => {
     const trusts = all('field').map((f) => f.getAttribute('data-trust'));
     for (const t of trusts) expect(['crossChecked', 'read', 'assumption', 'missing', 'user']).toContain(t);
     const sure = trusts.filter((t) => t === 'crossChecked' || t === 'read').length;
-    const assumed = trusts.filter((t) => t === 'assumption').length;
-    expect(q('ov-lead').textContent).toContain(`J’ai lu ${trusts.length} données : ${sure} sont sûres, ${assumed} sont des hypothèses.`);
+    // Le compte d'hypothèses n'est plus celui des badges : c'est LE compte du dossier (countAssumptions), le même que
+    // la barre du haut et le dossier (testé dans autoflow-finitions.test.tsx).
+    expect(q('ov-lead').textContent).toContain(`J’ai lu ${trusts.length} données : ${sure} sont sûres.`);
     // Le type de bâtiment est lu dans le cartouche avec une confiance ≥ 0,85 : « lu et recoupé ».
     expect(document.querySelector('[data-field="buildingType"]')?.getAttribute('data-trust')).toBe('crossChecked');
     expect(q('answer-doubts').textContent).toContain('4');

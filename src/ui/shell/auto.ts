@@ -17,9 +17,10 @@ import type { DossierSheetKey, LuxeebElementType } from '../../core/cpe';
 import type { ElementType, Read, ReadView, SheetReading, ViewKind } from '../../core/reading';
 import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, Vec2 } from '../../core/types';
 import { sectorOfAzimuth } from '../../core/geometry';
-import { DOUBT_CONFIRM, evaluate } from '../../engine';
+import { DOUBT_CONFIRM, doubtDecision, evaluate } from '../../engine';
 import type { Doubt, DoubtId } from '../../engine';
 import { formatNumber, t } from '../../i18n';
+import { thicknessCm } from './numbers';
 import type { Marks, PlanStepKey, ReadingStage, ReadingStageKey } from './types';
 import { READING_STAGES } from './types';
 
@@ -67,6 +68,8 @@ export interface Anchor {
   viewId: string | null;
   /** Autres endroits allumés avec celui-ci (la baie vue en façade, en plus de son plan d'étage). */
   also?: Anchor[];
+  /** Seule la VUE s'allume (cadre), sans repère sur la boîte : endroit précis inconnu dans cette vue. */
+  viewOnly?: boolean;
 }
 
 const PAD = 12;
@@ -259,8 +262,14 @@ export function windowAnchor(project: Project, windowTypeId: string, reading: Sh
     const el = (reading?.elevations ?? []).find((e) => e.viewId === view.id);
     const w = type?.geometry?.width;
     const h = type?.geometry?.height;
-    const bay = el && w && h ? el.bays.find((b) => Math.abs(b.widthM - w) < 0.08 && Math.abs(b.heightM - h) < 0.08) ?? null : null;
-    return anchor(reading, view.page, bay ? bay.box : (view.buildingBox ?? view.box), view.id);
+    // La baie de même largeur sur la façade ; la hauteur vue en façade peut différer de la cote du plan (convention
+    // de quelques centimètres) : la plus proche dans une marge de 25 cm.
+    const bays = el && w && h ? el.bays.filter((b) => b.kind !== 'door' && Math.abs(b.widthM - w) < 0.08 && Math.abs(b.heightM - h) < 0.25) : [];
+    const bay = bays.sort((a, b) => Math.abs(a.widthM - w!) + Math.abs(a.heightM - h!) - (Math.abs(b.widthM - w!) + Math.abs(b.heightM - h!)))[0] ?? null;
+    if (bay) return anchor(reading, view.page, bay.box, view.id);
+    // Baie non retrouvée : la façade s'allume comme vue, en second, sans repère sur toute sa surface.
+    const whole = anchor(reading, view.page, view.buildingBox ?? view.box, view.id);
+    return whole ? { ...whole, viewOnly: true } : null;
   };
   for (const st of project.model.storeys) {
     const n = st.outline.length;
@@ -339,6 +348,17 @@ export function doubtStamp(d: Pick<Doubt, 'id' | 'proposal' | 'options'>): strin
  */
 export function isAnswered(d: Pick<Doubt, 'id'>, project: Pick<Project, 'answers'>): boolean {
   return Object.prototype.hasOwnProperty.call(project.answers.resolvedDoubts ?? {}, d.id);
+}
+
+/**
+ * QUI a tranché une question, d'après le moteur (doubtDecision) : 'user' (réponse donnée ou proposition acceptée),
+ * 'unknown' (« je ne sais pas » : hypothèse), null (pas tranchée). Une question tranchée d'une forme inconnue
+ * (projet d'une autre version) compte comme « je ne sais pas » : jamais une confirmation par défaut.
+ */
+export function decisionOf(project: Pick<Project, 'answers'>, id: DoubtId): 'user' | 'unknown' | null {
+  const how = doubtDecision(project, id);
+  if (how !== null) return how;
+  return isAnswered({ id }, project) ? 'unknown' : null;
 }
 
 /** Questions encore ouvertes, dans l'ordre du moteur. */
@@ -555,7 +575,6 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   const model = project.model;
   const out: OverviewField[] = [];
   const openIds = new Set(open.map((d) => d.id));
-  const answered = (id: DoubtId | null): boolean => id !== null && isAnswered({ id }, project) && !openIds.has(id);
   const proposalOf = (id: DoubtId): Doubt | undefined => open.find((d) => d.id === id && d.proposal);
   const tb = r?.titleBlock ?? null;
   const tbAnchor = tb ? anchor(r, tb.page, tb.box) : null;
@@ -563,7 +582,10 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   const push = (f: Omit<OverviewField, 'doubt' | 'trust'> & { trust: Trust; doubt?: DoubtId | null }): void => {
     const doubt = f.doubt ?? null;
     let trust = f.trust;
-    if (answered(doubt) && trust !== 'missing') trust = 'user';
+    // Qui a tranché la question (décision du moteur) : une vraie réponse fait « vous » ; « je ne sais pas » garde la
+    // proposition comme hypothèse, JAMAIS une confirmation.
+    const decided = doubt !== null && !openIds.has(doubt) ? decisionOf(project, doubt) : null;
+    if (decided !== null && trust !== 'missing') trust = decided === 'user' ? 'user' : 'assumption';
     out.push({ ...f, trust, doubt: doubt !== null && openIds.has(doubt) ? doubt : null });
   };
 
@@ -689,7 +711,7 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     const thickness = layers.reduce((s, l) => s + (l.thicknessCm?.value ?? 0), 0);
     const u = c.u ? formatNumber(c.u.value, 3) : null;
     const value = layers.length > 0
-      ? tr('shell.ov.v.layers', { count: layers.length, cm: formatNumber(thickness, 1), u: u ?? '–' })
+      ? tr('shell.ov.v.layers', { count: layers.length, cm: thicknessCm(thickness), u: u ?? '–' })
       : u
         ? tr('shell.ov.v.u', { u })
         : '';

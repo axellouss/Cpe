@@ -25,6 +25,15 @@ export function fixed(value: number | null | undefined, digits = 2): string {
   return formatNumber(value, digits);
 }
 
+/**
+ * Épaisseur (cm) telle qu'écrite sur le plan : une décimale, deux quand elles existent (1,25 cm reste 1,25 et non
+ * 1,3 ; 24 cm s'écrit 24,0).
+ */
+export function thicknessCm(value: number): string {
+  const tenth = value * 10;
+  return formatNumber(value, Math.abs(tenth - Math.round(tenth)) > 1e-6 ? 2 : 1);
+}
+
 /** Surface ou volume affiché : une décimale suffit à l'œil (les valeurs exactes sont dans le résultat). */
 export function rounded(value: number | null | undefined, digits = 1): string {
   return fixed(value, digits);

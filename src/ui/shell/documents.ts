@@ -25,16 +25,33 @@ export function namespaceDocument(doc: PlanDocument): PlanDocument {
   const prefix = `${doc.fileName}${SEPARATOR}`;
   const key = (id: string): string => (id.startsWith(prefix) ? id : sheetKey(doc.fileName, id));
   const spaced: PlanDocument = { ...doc, sheets: doc.sheets.map((s) => (s.id.startsWith(prefix) ? s : { ...s, id: key(s.id) })) };
-  // La lecture de la planche désigne les mêmes feuilles (vue → feuille, alignement) : même espace de noms.
-  if (doc.reading) {
-    spaced.reading = {
-      ...doc.reading,
-      views: doc.reading.views.map((v) => (v.sheetId === null ? v : { ...v, sheetId: key(v.sheetId) })),
-      alignment: doc.reading.alignment.map((a) => ({ ...a, sheetId: key(a.sheetId) })),
-      roof: doc.reading.roof && doc.reading.roof.sheetId !== null ? { ...doc.reading.roof, sheetId: key(doc.reading.roof.sheetId) } : doc.reading.roof,
-    };
-  }
+  // La lecture de la planche désigne les mêmes feuilles (vue → feuille, alignement, toiture, planchers au-dessus
+  // d'un local non chauffé ou de l'extérieur…) : TOUS ses renvois passent dans le même espace de noms, y compris
+  // ceux qu'un lecteur ajoutera plus tard (tout champ « …sheetId » ou « …sheetIds »).
+  if (doc.reading) spaced.reading = renameSheetRefs(doc.reading, key);
   return spaced;
+}
+
+const SHEET_REF = /sheetid$/i;
+const SHEET_REFS = /sheetids$/i;
+
+/**
+ * Copie d'une valeur (lecture de la planche) dont chaque renvoi à une feuille est renommé : les champs dont le nom
+ * finit par « sheetId » (texte) ou « sheetIds » (liste de textes), à toute profondeur. Le reste est repris tel quel.
+ */
+export function renameSheetRefs<T>(value: T, rename: (id: string) => string): T {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v === null || typeof v !== 'object') return v;
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof x === 'string' && SHEET_REF.test(k)) out[k] = rename(x);
+      else if (Array.isArray(x) && SHEET_REFS.test(k)) out[k] = x.map((id) => (typeof id === 'string' ? rename(id) : walk(id)));
+      else out[k] = walk(x);
+    }
+    return out;
+  };
+  return walk(value) as T;
 }
 
 /** Adresses d'objets (blob:) créées par le lecteur pour les fonds matriciels : à libérer quand le document part. */

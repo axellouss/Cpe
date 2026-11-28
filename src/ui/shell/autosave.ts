@@ -229,18 +229,25 @@ export function restoredDocument(p: StoredPlanche): LoadedDocument {
  * qu'un projet rouvert ne redemande pas de confirmer ce qui l'était déjà. Lève une ProjectFileError si le projet
  * n'est pas enregistrable.
  */
-export function serializeWorkspace(workspace: Workspace, lang?: Lang): string {
+export function serializeWorkspace(workspace: Workspace, lang?: Lang, step?: Step): string {
   const data = JSON.parse(serializeProject(workspace.project)) as Record<string, unknown>;
   data.marks = workspace.marks;
   // Langue des noms par défaut (niveaux, types de parois) : sans elle, on ne saurait pas, à la réouverture dans
   // l'autre langue, distinguer un nom par défaut à traduire d'un nom choisi par l'expert.
   if (lang) data.lang = lang;
+  // Écran d'où le fichier a été enregistré (parcours automatique) : le projet rouvert reprend là.
+  if (step && RESUMABLE_STEPS.includes(step)) data.step = step;
   return JSON.stringify(data, null, 2);
 }
+
+/** Écrans du parcours automatique où un projet rouvert peut reprendre. */
+export const RESUMABLE_STEPS: readonly Step[] = ['overview', 'doubts', 'dossier'];
 
 /** Espace de travail relu, avec la langue de ses noms par défaut quand elle a été enregistrée (sinon null). */
 export interface StoredWorkspace extends Workspace {
   lang: Lang | null;
+  /** Écran d'où le fichier a été enregistré (parcours automatique), sinon null. */
+  step?: Step | null;
 }
 
 function storedLang(value: unknown): Lang | null {
@@ -256,18 +263,20 @@ export function parseWorkspace(json: string): StoredWorkspace {
   const project = parseProject(json);
   let marks = emptyMarks();
   let lang: Lang | null = null;
+  let step: Step | null = null;
   try {
     const raw: unknown = JSON.parse(json.replace(/^\uFEFF/, ''));
     if (isRecord(raw)) {
       marks = sanitizeMarks(raw.marks);
       lang = storedLang(raw.lang);
+      step = RESUMABLE_STEPS.find((x) => x === raw.step) ?? null;
     }
   } catch {
     marks = emptyMarks();
   }
   const known = new Set(project.model.storeys.map((s) => s.id));
   for (const id of Object.keys(marks.plan)) if (!known.has(id)) delete marks.plan[id];
-  return { project, marks, lang };
+  return { project, marks, lang, step };
 }
 
 // ───────────────────────────── Projet ─────────────────────────────
@@ -327,6 +336,65 @@ export function clearWorkspace(storage: StorageLike | null): void {
   remove(storage, STORAGE_KEYS.marks);
   remove(storage, STORAGE_KEYS.position);
   remove(storage, LEGACY_ENTERED_KEY);
+  remove(storage, BULK_KEY);
+}
+
+// ───────────────────────────── Acceptation groupée, annulable après rechargement ─────────────────────────────
+
+/** Clé du dernier « accepter les propositions » : de quoi l'annuler même après un rechargement de la page. */
+export const BULK_KEY = 'plan2cpe.bulk.v1';
+
+/**
+ * Dernière acceptation groupée : les questions acceptées, le projet et ses repères d'AVANT (sans la planche gardée,
+ * que l'acceptation ne change pas) et l'empreinte du projet d'APRÈS. L'annulation ne vaut que tant que le projet est
+ * encore celui d'après (empreinte égale).
+ */
+export interface BulkUndo {
+  ids: string[];
+  before: string;
+  after: string;
+}
+
+/** Empreinte courte d'un projet (texte du fichier projet) : longueur et somme de contrôle. */
+export function projectStamp(project: Workspace['project']): string {
+  let text: string;
+  try {
+    text = serializeProject(project);
+  } catch {
+    return '';
+  }
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return `${text.length}:${h.toString(36)}`;
+}
+
+export function saveBulkUndo(storage: StorageLike | null, ids: readonly string[], before: Workspace, after: Workspace, lang?: Lang): void {
+  try {
+    const { planche: _p, ...marks } = before.marks;
+    const record: BulkUndo = { ids: [...ids], before: serializeWorkspace({ project: before.project, marks: marks as Marks }, lang), after: projectStamp(after.project) };
+    if (record.after === '' || !write(storage, BULK_KEY, JSON.stringify(record))) remove(storage, BULK_KEY);
+  } catch {
+    remove(storage, BULK_KEY);
+  }
+}
+
+/** L'acceptation groupée encore annulable pour ce projet ; null sinon (projet changé depuis, rien d'enregistré). */
+export function loadBulkUndo(storage: StorageLike | null, current: Workspace['project']): { ids: string[]; before: StoredWorkspace } | null {
+  const raw = read(storage, BULK_KEY);
+  if (!raw) return null;
+  try {
+    const data: unknown = JSON.parse(raw);
+    if (!isRecord(data) || !Array.isArray(data.ids) || typeof data.before !== 'string' || typeof data.after !== 'string') return null;
+    if (data.after !== projectStamp(current)) return null;
+    const ids = data.ids.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z-]{1,40}$/.test(x)).slice(0, MAX_DOUBT_MARKS);
+    return ids.length > 0 ? { ids, before: parseWorkspace(data.before) } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearBulkUndo(storage: StorageLike | null): void {
+  remove(storage, BULK_KEY);
 }
 
 // ───────────────────────────── Position dans le parcours ─────────────────────────────

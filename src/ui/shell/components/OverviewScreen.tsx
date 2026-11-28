@@ -13,8 +13,8 @@ import { useMemo, useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { budget, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
 import type { OverviewField, OverviewGroup, Trust } from '../auto';
-import { derive } from '../compute';
-import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
+import { assumptionCount, derive } from '../compute';
+import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { useT } from './common';
 import { Icon } from './icons';
 import { SheetThumb } from './SheetThumb';
@@ -42,19 +42,35 @@ export function TrustBadge({ trust, check }: { trust: Trust; check?: boolean }) 
 /** Ligne sûre : rien à faire dessus (ni question, ni « à vérifier »). */
 const isSure = (f: OverviewField): boolean => (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'user') && f.doubt === null && !f.note;
 
-/** Amène la miniature à l'écran quand elle n'y est pas (mobile : elle est en haut de la page). */
-function bringThumb(): void {
-  const el = document.querySelector('[data-testid="sheet-thumb"]');
+/** Hauteur de la barre collante du haut (variable --topbar-h posée par la barre), 0 si inconnue. */
+function topbarHeight(): number {
+  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h'));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/**
+ * Amène à l'écran l'endroit ALLUMÉ de la miniature (sinon la miniature) quand il n'y est pas, sous la barre collante
+ * du haut (mobile : la miniature est en haut de la page, la barre la recouvrirait).
+ */
+export function bringThumb(): void {
+  const spot = document.querySelector('[data-testid="thumb-spot"]') ?? document.querySelector('[data-testid="thumb-view"][data-lit="true"]');
+  const el = spot ?? document.querySelector('[data-testid="sheet-thumb"]');
   if (!el) return;
   const r = el.getBoundingClientRect();
-  if (r.top >= 0 && r.bottom <= window.innerHeight) return;
-  el.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  const top = topbarHeight() + 8;
+  if (r.top >= top && r.bottom <= window.innerHeight) return;
+  // L'endroit au centre de la place visible sous la barre (en haut s'il est plus grand qu'elle).
+  const room = window.innerHeight - top;
+  const offset = r.height < room ? (room - r.height) / 2 : 0;
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  window.scrollBy({ top: r.top - top - offset, behavior: reduce ? 'auto' : 'smooth' });
 }
 
 function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canLocate: boolean; answerHere: boolean }) {
   const tr = useT();
   const store = useShellStore();
-  const lit = useShell((s) => sameAnchor(s.locate, field.anchor));
+  // Allumée par CETTE ligne (une autre ligne au même endroit ne passe pas pour active : son toucher rallume).
+  const lit = useShell((s) => s.locate !== null && (s.locateBy !== null ? s.locateBy === field.id : sameAnchor(s.locate, field.anchor)));
   const canFix = useShell((s) => field.fix !== undefined && selectProject(s).model.storeys.length > 0);
   return (
     <li className={`ov-field ${lit ? 'is-lit' : ''}`} data-testid="field" data-field={field.id} data-trust={field.trust}>
@@ -78,7 +94,7 @@ function FieldRow({ field, canLocate, answerHere }: { field: OverviewField; canL
               type="button"
               className="link-btn"
               onClick={() => {
-                store.getState().setLocate(lit ? null : field.anchor);
+                store.getState().setLocate(lit ? null : field.anchor, field.id);
                 if (!lit) requestAnimationFrame(bringThumb);
               }}
               aria-pressed={lit}
@@ -153,7 +169,7 @@ export function OverviewScreen() {
   const project = useShell(selectProject);
   const marks = useShell(selectMarks);
   const lang = useShell((s) => s.lang);
-  const documents = useShell((s) => s.documents);
+  const documents = useShell(selectProjectDocuments);
   const { reading } = useShell(selectReading);
   const open = useShell(selectOpenDoubts);
   const locate = useShell((s) => s.locate);
@@ -164,6 +180,8 @@ export function OverviewScreen() {
   const fields = useMemo(() => overviewFields({ project, derived, reading, sheets, open, marks, lang }), [project, derived, reading, sheets, open, marks, lang]);
   const pages = useMemo(() => pageThumbs(reading, sheets), [reading, sheets]);
   const counts = overviewCounts(fields);
+  // Hypothèses à relire : LE compte du dossier (le même que la barre du haut et le dossier).
+  const assumed = assumptionCount(project, documents, reading, lang);
   const b = budget(open);
   // Sans image de la page (planche reprise de l'enregistrement), pas de miniature : les données restent là.
   const canLocate = pages.some((p) => p.image !== null);
@@ -205,7 +223,8 @@ export function OverviewScreen() {
       <header className="screen-head overview__head">
         <h1 id="ov-title">{tr('shell.ov.title')}</h1>
         <p className="lead" data-testid="ov-lead">
-          {tr('shell.ov.lead', { total: counts.total, sure: counts.sure, assumed: counts.assumption })}
+          {tr('shell.ov.lead', { total: counts.total, sure: counts.sure })}
+          {assumed !== null && assumed > 0 ? ` ${tr('shell.ov.lead.assumed', { count: assumed })}` : ''}
           {counts.missing > 0 ? ` ${tr('shell.ov.lead.missing', { count: counts.missing })}` : ''}
           {counts.user > 0 ? ` ${tr('shell.ov.lead.user', { count: counts.user })}` : ''}
         </p>

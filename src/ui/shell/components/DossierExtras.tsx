@@ -20,34 +20,26 @@ import type { Dossier, DossierAssumption, DossierSection, DossierSheetKey, Dossi
 import type { Lang, LuxeebSheets } from '../../../core/types';
 import type { Doubt } from '../../../engine';
 import type { GuideItem, GuideSection } from '../../../export';
-import { buildDossier } from '../../../export/dossier';
+import { countAssumptions } from '../../../export/dossier';
 import { overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
 import type { Trust } from '../auto';
+import { dossierOf, dossierWithOpen } from '../compute';
 import '../messages-dossier';
-import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
+import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { AnimatedNumber, CopyButton, useT } from './common';
 import { Icon } from './icons';
 
-let lastDossier: { key: unknown[]; result: Dossier | null } | null = null;
-
-/** Dossier mémorisé pour le dernier état ; null si l'export a échoué (l'écran le dit sans s'effondrer). */
+/** Dossier mémorisé pour le dernier état (compute.dossierOf) ; null si l'export a échoué (l'écran le dit sans s'effondrer). */
 export function useDossier(): Dossier | null {
   const project = useShell(selectProject);
   const lang = useShell((s) => s.lang);
-  const documents = useShell((s) => s.documents);
+  const documents = useShell(selectProjectDocuments);
   const { reading } = useShell(selectReading);
+  const open = useShell(selectOpenDoubts);
   return useMemo(() => {
-    const key = [project, lang, documents, reading];
-    if (lastDossier && lastDossier.key.every((k, i) => k === key[i])) return lastDossier.result;
-    let result: Dossier | null;
-    try {
-      result = buildDossier(project, documents.flatMap((d) => d.doc.sheets), lang, reading ? { reading } : {});
-    } catch {
-      result = null;
-    }
-    lastDossier = { key, result };
-    return result;
-  }, [project, lang, documents, reading]);
+    const dossier = dossierOf(project, documents, reading, lang);
+    return dossier ? dossierWithOpen(dossier, project, documents, reading, lang, open) : null;
+  }, [project, lang, documents, reading, open]);
 }
 
 /** Empreinte courte d'un texte : une ligne cochée dont une valeur change se décoche. */
@@ -113,7 +105,7 @@ export function DossierFigures({ sheets, sections }: { sheets: LuxeebSheets; sec
   const tr = useT();
   const project = useShell(selectProject);
   const lang = useShell((s) => s.lang);
-  const documents = useShell((s) => s.documents);
+  const documents = useShell(selectProjectDocuments);
   const { reading } = useShell(selectReading);
   const open = useShell(selectOpenDoubts);
   const fields = useMemo(
@@ -235,7 +227,7 @@ function groupAssumptions(dossier: Dossier): { sheet: DossierSection; groups: { 
 export function CheckFold({ findings, findingCount }: { findings: ReactNode; findingCount: number }) {
   const tr = useT();
   const dossier = useDossier();
-  const assumptions = dossier?.assumptions.length ?? 0;
+  const assumptions = dossier ? countAssumptions(dossier) : 0;
   if (assumptions === 0 && findingCount === 0) return null;
   const grouped = dossier ? groupAssumptions(dossier) : [];
   return (

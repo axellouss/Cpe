@@ -13,15 +13,16 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MaterialKey } from '../../../../core/reading';
 import type { Airtightness } from '../../../../core/cpe';
 import type { HeatEmission, HotWater, Project, ProjectAnswers } from '../../../../core/types';
-import { DOUBT_CONFIRM, MATERIAL_LIBRARY } from '../../../../engine';
+import { DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY } from '../../../../engine';
 import type { Doubt } from '../../../../engine';
 import { formatNumber } from '../../../../i18n';
 import { choicesOf } from '../../auto';
 import { derive } from '../../compute';
+import { thicknessCm } from '../../numbers';
 import { selectProject, useShell } from '../../store';
 import { useT } from '../common';
-import { applyLayerEdits, applyWindowValues, layerKey, materialChoices, materialWalls, parseDecimal, windowValues, withUserAnswers } from './edits';
-import type { LayerEdits, WindowValues } from './edits';
+import { applyBayHeights, applyLayerEdits, applyWindowValues, guessedBays, layerKey, materialChoices, materialWalls, parseDecimal, validBayHeight, windowValues, withUserAnswers } from './edits';
+import type { GuessedBay, LayerEdits, WindowValues } from './edits';
 
 export interface Pending {
   value: string;
@@ -38,7 +39,8 @@ export interface BodyProps {
 export function hasOwnBody(d: Doubt): boolean {
   if (d.id === 'materials' || d.id === 'windows' || d.id === 'ventilation' || d.id === 'heating') return true;
   if (d.id === 'an-unlabelled' && (d.parts?.length ?? 0) > 1) return true;
-  if (d.id === 'opening-heights' && d.options.some((o) => o.value === 'elevation')) return true;
+  // Hauteurs de baies : la convention plan / façade, ou la saisie des hauteurs non écrites (jamais « Valider » à vide).
+  if (d.id === 'opening-heights') return true;
   return false;
 }
 
@@ -55,7 +57,7 @@ export function CardBody(props: BodyProps) {
     case 'an-unlabelled':
       return <PartsBody {...props} />;
     case 'opening-heights':
-      return <HeightsBody {...props} />;
+      return props.doubt.options.some((o) => o.value === 'elevation') ? <HeightsBody {...props} /> : <BayHeightsBody {...props} />;
     default:
       return null;
   }
@@ -73,7 +75,19 @@ function MaterialsBody({ onPending }: BodyProps) {
   const [edits, setEdits] = useState<LayerEdits>({});
   /** Textes des λ en cours de frappe, par couche. */
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const walls = useMemo(() => materialWalls(project, derived, edits, lang), [project, derived, edits, lang]);
+  // Ordre FIGÉ à l'ouverture de la carte (douteuses et manquantes en tête) : la paroi en cours de saisie ne change
+  // pas de place quand sa couche cesse d'être douteuse.
+  const [order] = useState(() => materialWalls(project, derived, {}, lang).map((w) => w.id));
+  const walls = useMemo(() => {
+    const rank = (id: string): number => {
+      const i = order.indexOf(id);
+      return i < 0 ? order.length : i;
+    };
+    return materialWalls(project, derived, edits, lang)
+      .map((w, i) => ({ w, i }))
+      .sort((a, b) => rank(a.w.id) - rank(b.w.id) || a.i - b.i)
+      .map((x) => x.w);
+  }, [project, derived, edits, lang, order]);
   const choices = useMemo(() => materialChoices(lang), [lang]);
   const bad = Object.entries(texts).some(([, v]) => v.trim() !== '' && parseDecimal(v) === null);
 
@@ -117,7 +131,7 @@ function MaterialsBody({ onPending }: BodyProps) {
                         <span className="mats__label">{r.label}</span>
                         {r.doubt ? <span className="mats__doubt">{r.doubt}</span> : r.lambda === null ? <span className="mats__doubt">{tr('shell.doubt.materials.noLambda')}</span> : null}
                       </td>
-                      <td className="num">{r.thicknessCm === null ? '?' : formatNumber(r.thicknessCm, 1)}</td>
+                      <td className="num">{r.thicknessCm === null ? '?' : thicknessCm(r.thicknessCm)}</td>
                       <td>
                         <select
                           className="input input--small"
@@ -452,6 +466,127 @@ function HeightsBody({ doubt, onPending }: BodyProps) {
         </table>
       ) : null}
       <Radios name="heights-conv" legend={tr('shell.doubt.heights.legend')} options={choices} value={choice} onChange={setChoice} proposed={doubt.proposal?.value ?? null} />
+    </div>
+  );
+}
+
+// ───────────────────────────── Hauteurs de baies non écrites ─────────────────────────────
+
+/**
+ * « n baies sans hauteur écrite : quelle hauteur ? » : la liste des baies (étage, façade, largeur), la hauteur
+ * d'usage proposée étiquetée hypothèse, une saisie pour toutes et une par baie (dépliable). « Valider » n'est
+ * possible qu'avec une hauteur saisie ou la proposition EXPLICITEMENT gardée ; ce qui n'est pas saisi reste une
+ * hypothèse (jamais confirmé au nom de l'expert).
+ */
+function BayHeightsBody({ onPending }: BodyProps) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  // Liste figée à l'ouverture de la carte : une baie saisie ne disparaît pas pendant la frappe.
+  const [bays] = useState(() => guessedBays(project));
+  const [all, setAll] = useState('');
+  const [each, setEach] = useState<Record<string, string>>({});
+  const [keep, setKeep] = useState(false);
+  const [detail, setDetail] = useState(false);
+  const read = (v: string): number | null | 'bad' => {
+    if (v.trim() === '') return null;
+    const n = parseDecimal(v);
+    return validBayHeight(n) ? n : 'bad';
+  };
+  const allV = read(all);
+  const eachV = Object.fromEntries(bays.map((b) => [b.key, read(each[b.key] ?? '')]));
+  const bad = allV === 'bad' || Object.values(eachV).some((v) => v === 'bad');
+  const typed: Record<string, number> = {};
+  for (const [k, v] of Object.entries(eachV)) if (typeof v === 'number') typed[k] = v;
+  const typedCount = Object.keys(typed).length;
+  const heights = [...new Set(bays.map((b) => b.height))].sort((a, b) => a - b);
+  const typedKey = JSON.stringify(typed);
+
+  useEffect(() => {
+    const perBay = JSON.parse(typedKey) as Record<string, number>;
+    const edit = (p: Project): Project => applyBayHeights(p, perBay);
+    const every = bays.length > 0 && bays.every((b) => perBay[b.key] !== undefined);
+    if (bad) onPending({ value: '', ok: false });
+    // Chaque baie saisie : tout vient de l'expert.
+    else if (every) onPending({ value: DOUBT_CONFIRM, edit, ok: true });
+    // Une hauteur pour toutes : le moteur la pose sur les baies encore sans saisie.
+    else if (typeof allV === 'number') onPending({ value: String(allV), edit, ok: true });
+    // Une partie saisie, ou la proposition gardée : le reste demeure une hypothèse.
+    else if (Object.keys(perBay).length > 0 || keep) onPending({ value: DOUBT_UNKNOWN, edit, ok: true });
+    else onPending({ value: '', ok: false });
+  }, [allV, bad, keep, typedKey, bays, onPending]);
+
+  const facade = (b: GuessedBay): string => (b.facade ? tr(`shell.doubt.bays.facade.${b.facade}`) : '–');
+  const proposed = heights.length === 0 ? '' : heights.length === 1 ? `${formatNumber(heights[0]!, 2)} m` : `${formatNumber(heights[0]!, 2)} – ${formatNumber(heights[heights.length - 1]!, 2)} m`;
+  return (
+    <div className="dcard__sub" data-testid="bay-heights">
+      {bays.length > 0 ? (
+        <table className="mats__table" data-testid="bays-table">
+          <thead>
+            <tr>
+              <th scope="col">{tr('shell.doubt.bays.col.storey')}</th>
+              <th scope="col">{tr('shell.doubt.bays.col.facade')}</th>
+              <th scope="col" className="num">{tr('shell.doubt.bays.col.width')}</th>
+              <th scope="col" className="num">{tr('shell.doubt.bays.col.height')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bays.map((b) => (
+              <tr key={b.key} data-testid="bay-row" data-bay={b.key}>
+                <td>{b.storey}</td>
+                <td>{facade(b)}</td>
+                <td className="num">
+                  {formatNumber(b.width, 2)} m{b.count > 1 ? ` × ${b.count}` : ''}
+                </td>
+                <td className="num">
+                  {detail ? (
+                    <input
+                      className="input input--small input--num"
+                      inputMode="decimal"
+                      value={each[b.key] ?? ''}
+                      placeholder={formatNumber(b.height, 2)}
+                      aria-label={tr('shell.doubt.bays.one', { storey: b.storey, facade: facade(b), width: formatNumber(b.width, 2) })}
+                      aria-invalid={eachV[b.key] === 'bad'}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setEach((x) => ({ ...x, [b.key]: v }));
+                      }}
+                      data-testid="bay-input"
+                    />
+                  ) : (
+                    <span className="trust trust--assumption" data-testid="bay-proposed">
+                      {formatNumber(b.height, 2)} m · {tr('shell.trust.assumption')}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+      {proposed ? (
+        <p className="dcard__info" data-testid="bays-proposal">
+          {tr('shell.doubt.bays.proposal', { value: proposed })}
+        </p>
+      ) : null}
+      <label className="kv">
+        <span className="kv__label">{tr('shell.doubt.bays.all')}</span>
+        <span className="kv__input">
+          <input className="input input--small input--num" inputMode="decimal" value={all} placeholder="?" aria-invalid={allV === 'bad'} onChange={(e) => setAll(e.target.value)} data-testid="bays-all" />
+          <span className="kv__unit">m</span>
+        </span>
+      </label>
+      {bays.length > 1 ? (
+        <button type="button" className="link-btn" onClick={() => setDetail((d) => !d)} aria-expanded={detail} data-testid="bays-detail">
+          {tr(detail ? 'shell.doubt.bays.detail.close' : 'shell.doubt.bays.detail.open')}
+        </button>
+      ) : null}
+      {detail && typedCount > 0 && typeof allV !== 'number' && typedCount < bays.length ? <p className="dcard__info">{tr('shell.doubt.bays.rest')}</p> : null}
+      {proposed ? (
+        <label className={`dchoice ${keep ? 'is-selected' : ''}`} data-testid="bays-keep">
+          <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+          <span className="dchoice__label">{tr('shell.doubt.bays.keep', { value: proposed })}</span>
+        </label>
+      ) : null}
     </div>
   );
 }

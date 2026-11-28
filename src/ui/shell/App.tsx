@@ -9,7 +9,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { DoubtsScreen } from './components/DoubtsScreen';
 import { ExpertPanel } from './components/ExpertPanel';
 import { FixBanner, GuidedReason } from './components/FixBanner';
-import { handleDroppedFiles, HomeScreen } from './components/HomeScreen';
+import { handleDroppedFiles, HomeScreen, ReplaceDialog } from './components/HomeScreen';
 import { Icon } from './components/icons';
 import { PlanScreen } from './components/PlanScreen';
 import { OverviewScreen } from './components/OverviewScreen';
@@ -205,6 +205,7 @@ function Shell() {
       </main>
       <ExpertPanel />
       <ClosedFormatDialog />
+      <ReplaceDialog />
       <ToastView />
       {dragging && step !== 'home' ? (
         <div className="drop-overlay" aria-hidden="true">

@@ -12,8 +12,11 @@
  * dans la bibliothèque, la couche reste « à choisir dans LuxEeB-Tool ».
  */
 import type { MaterialKey } from '../../../../core/reading';
-import type { Construction, Lang, LuxeebSheets, Project, ProjectAnswers, Sourced, WindowType } from '../../../../core/types';
-import { lambdaFor, MATERIAL_LIBRARY, precalculatedU, precalculatedUw } from '../../../../engine';
+import { edgeOrientation } from '../../../../core/geometry';
+import type { Construction, Lang, LuxeebSheets, Orientation, Project, ProjectAnswers, Provenance, Sourced, WindowType } from '../../../../core/types';
+import { lambdaFor, MATERIAL_LIBRARY, precalculatedU, precalculatedUw, weakest } from '../../../../engine';
+import { heightFromOf } from '../../../../engine/provenance';
+import type { OpeningHeights } from '../../../../engine/provenance';
 import { trustOfSourced } from '../../auto';
 import type { Trust } from '../../auto';
 
@@ -187,6 +190,60 @@ export function withUserAnswers(project: Project, patch: Partial<ProjectAnswers>
   }
   return { ...project, answers };
 }
+
+// ───────────────────────────── Hauteurs de baies non écrites ─────────────────────────────
+
+/** Une fenêtre dont la hauteur est une valeur d'usage (rien d'écrit sur la planche). */
+export interface GuessedBay {
+  /** « étage:baie », clé stable de la saisie. */
+  key: string;
+  storeyId: string;
+  openingId: string;
+  storey: string;
+  /** Façade (secteur de LuxEeB-Tool) de l'arête qui porte la baie ; null si l'arête est inconnue. */
+  facade: Orientation | null;
+  width: number;
+  count: number;
+  /** Hauteur d'usage actuellement retenue (hypothèse). */
+  height: number;
+}
+
+/** Fenêtres de hauteur d'usage, celles que vise la question « quelle hauteur ? » (même règle que le moteur). */
+export function guessedBays(project: Project): GuessedBay[] {
+  const out: GuessedBay[] = [];
+  for (const st of project.model.storeys) {
+    for (const o of st.openings) {
+      if (o.kind !== 'window' || heightFromOf(o) !== 'default') continue;
+      const known = st.outline.length >= 3 && o.edgeIndex >= 0 && o.edgeIndex < st.outline.length;
+      const facade = known ? edgeOrientation(st.outline, o.edgeIndex, project.model.northAngle.value) : null;
+      out.push({ key: `${st.id}:${o.id}`, storeyId: st.id, openingId: o.id, storey: st.name, facade, width: o.width, count: o.count, height: o.height });
+    }
+  }
+  return out;
+}
+
+/**
+ * Projet avec les hauteurs saisies baie par baie : la hauteur devient celle de l'utilisateur ; la largeur garde sa
+ * provenance et la baie prend la plus faible des deux (même règle que le moteur pour une hauteur donnée). Une baie
+ * sans saisie garde sa hauteur d'usage, toujours étiquetée hypothèse.
+ */
+export function applyBayHeights(project: Project, heights: Readonly<Record<string, number>>): Project {
+  if (Object.keys(heights).length === 0) return project;
+  const storeys = project.model.storeys.map((st) => ({
+    ...st,
+    openings: st.openings.map((o) => {
+      const h = heights[`${st.id}:${o.id}`];
+      if (h === undefined || o.kind !== 'window') return o;
+      const widthFrom: Provenance = o.from === 'default' ? 'plan' : o.from;
+      const next: OpeningHeights = { ...(o as OpeningHeights), height: h, heightFrom: 'user', from: weakest(widthFrom, 'user') };
+      return next;
+    }),
+  }));
+  return { ...project, model: { ...project.model, storeys } };
+}
+
+/** Hauteur de baie acceptable (m) : la même borne que le moteur. */
+export const validBayHeight = (h: number | null): h is number => h !== null && h > 0.2 && h < 6;
 
 /** Nombre écrit avec une virgule ou un point ; null sinon (vide compris). */
 export function parseDecimal(text: string): number | null {

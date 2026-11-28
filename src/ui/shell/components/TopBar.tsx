@@ -4,10 +4,9 @@
  */
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Lang } from '../../../core/types';
-import { overviewCounts, overviewFields } from '../auto';
-import { derive } from '../compute';
+import { assumptionCount } from '../compute';
 import { computeMeters, percent, stepsDone } from '../meters';
-import { selectAutoFlow, selectCanRedo, selectCanUndo, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
+import { selectAutoFlow, selectCanRedo, selectCanUndo, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { AUTO_STEPS, STEPS } from '../types';
 import type { Step } from '../types';
 import { Meter, useT } from './common';
@@ -25,7 +24,7 @@ export function TopBar() {
   const canRedo = useShell(selectCanRedo);
   const expertOpen = useShell((s) => s.expertOpen);
   const marks = useShell(selectMarks);
-  const documents = useShell((s) => s.documents);
+  const documents = useShell(selectProjectDocuments);
   const documentCount = documents.length;
   const saveState = useShell((s) => s.saveState);
 
@@ -56,16 +55,8 @@ export function TopBar() {
   // Parcours automatique : Lecture, Lu, Doutes, Dossier ; l'éditeur (« corriger sur le plan ») garde l'écran d'origine.
   const autoBar = readingPlanche || (autoFlow && (AUTO_STEPS.includes(step) || step === 'plan'));
   const { reading } = useShell(selectReading);
-  // Hypothèses encore à relire : le même compte que l'écran « lu » (une seule vérité de confiance).
-  const assumptions = useMemo(() => {
-    if (!autoBar || openCount > 0) return 0;
-    try {
-      const sheets = documents.flatMap((d) => d.doc.sheets);
-      return overviewCounts(overviewFields({ project, derived: derive(project, lang).sheets, reading, sheets, open, lang })).assumption;
-    } catch {
-      return 0;
-    }
-  }, [autoBar, openCount, documents, project, lang, reading, open]);
+  // Hypothèses encore à relire : LE compte du dossier (countAssumptions), le même que l'écran « lu » et le dossier.
+  const assumptions = useMemo(() => (!autoBar || openCount > 0 ? 0 : (assumptionCount(project, documents, reading, lang) ?? 0)), [autoBar, openCount, documents, project, lang, reading]);
   const current = STEPS.indexOf(step as (typeof STEPS)[number]);
   // Mêmes règles que `canGoTo` du magasin, exprimées sur ce que ce composant observe déjà.
   const reachable = (target: Step): boolean =>

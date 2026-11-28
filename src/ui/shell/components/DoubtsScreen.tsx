@@ -15,7 +15,7 @@ import { DOUBT_CONFIRM, DOUBT_UNKNOWN } from '../../../engine';
 import type { Doubt } from '../../../engine';
 import { anchorsOfDoubt, budget, bulkAcceptable, choicesOf, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
 import { parseNumber } from '../numbers';
-import { selectDeck, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
+import { selectDeck, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { CardBody, hasOwnBody } from './cards/CardBodies';
 import type { Pending } from './cards/CardBodies';
 import { useAnnounce, useT } from './common';
@@ -121,7 +121,7 @@ function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number;
   const store = useShellStore();
   const lang = useShell((s) => s.lang);
   const marks = useShell(selectMarks);
-  const documents = useShell((s) => s.documents);
+  const documents = useShell(selectProjectDocuments);
   const { reading } = useShell(selectReading);
   const project = useShell(selectProject);
   const sheets = useMemo(() => documents.flatMap((d) => d.doc.sheets), [documents]);
@@ -250,7 +250,7 @@ function Recap({ accepted, open }: { accepted: readonly Doubt[]; open: readonly 
           <span>{tr('shell.ov.dossier')}</span>
           <Icon name="arrowRight" size={18} />
         </button>
-        <button type="button" className="link-btn" onClick={() => store.getState().undo()} data-testid="recap-undo">
+        <button type="button" className="link-btn" onClick={() => store.getState().undoBulk()} data-testid="recap-undo">
           <Icon name="undo" size={16} />
           {tr('shell.doubt.recap.undo')}
         </button>

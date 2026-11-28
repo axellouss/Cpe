@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import { t } from '../../../i18n';
 import { readFileText } from '../browser';
-import { useShell, useShellStore } from '../store';
+import { selectAutoFlow, useShell, useShellStore } from '../store';
 import type { ShellStore } from '../store';
 import '../messages-dossier';
 import { useT } from './common';
+import { Dialog } from './Dialog';
 import { Icon } from './icons';
 import { ReadingProgress } from './ReadingProgress';
 
@@ -29,7 +30,34 @@ export async function handleDroppedFiles(store: ShellStore, files: readonly File
       store.getState().showToast(t(store.getState().lang, 'shell.home.open.failed', { file: first.name }), 'warn');
     }
   }
-  if (plans.length > 0) await store.getState().ingestFiles(plans);
+  if (plans.length > 0) await store.getState().dropPlans(plans);
+}
+
+/** Confirmation : une nouvelle planche remplacerait le projet automatique ouvert (annulable ensuite). */
+export function ReplaceDialog() {
+  const tr = useT();
+  const store = useShellStore();
+  const names = useShell((s) => s.replaceAsk);
+  if (!names) return null;
+  return (
+    <Dialog
+      title={tr('shell.home.replace.title')}
+      onClose={() => store.getState().cancelReplace()}
+      testId="replace-dialog"
+      footer={
+        <>
+          <button type="button" className="btn btn--ghost" onClick={() => store.getState().cancelReplace()} data-autofocus data-testid="replace-cancel">
+            {tr('shell.home.replace.keep')}
+          </button>
+          <button type="button" className="btn btn--primary" onClick={() => void store.getState().confirmReplace()} data-testid="replace-yes">
+            {tr('shell.home.replace.yes')}
+          </button>
+        </>
+      }
+    >
+      <p>{tr('shell.home.replace.text', { file: names.join(', ') })}</p>
+    </Dialog>
+  );
 }
 
 export function ReadingList() {
@@ -60,6 +88,7 @@ export function HomeScreen() {
   const busy = useShell((s) => s.busy);
   const saved = useShell((s) => s.saved);
   const hasWork = useShell((s) => s.history.present.project.model.storeys.length > 0);
+  const autoFlow = useShell(selectAutoFlow);
   const [over, setOver] = useState(false);
   // « Effacer » le projet retrouvé demande une confirmation dans la page : c'est parfois la seule copie du travail.
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -170,11 +199,12 @@ export function HomeScreen() {
           <Icon name="layers" />
           <div className="notice__body">
             <strong>{tr('shell.home.current.title')}</strong>
-            <span>{tr('shell.home.current.text')}</span>
+            {/* Parcours automatique : une nouvelle planche remplace le projet (confirmation demandée) ; guidé : elle s'ajoute. */}
+            <span data-testid="home-current-text">{tr(autoFlow ? 'shell.home.current.textAuto' : 'shell.home.current.text')}</span>
           </div>
           <div className="notice__actions">
-            <button type="button" className="btn btn--primary" onClick={() => store.getState().goTo('plan')}>
-              {tr('shell.home.current.back')}
+            <button type="button" className="btn btn--primary" onClick={() => store.getState().backToProject()} data-testid="home-back">
+              {tr(autoFlow ? 'shell.home.current.backAuto' : 'shell.home.current.back')}
             </button>
             <button type="button" className="btn btn--ghost" onClick={() => store.getState().newProject()} data-testid="new-project">
               {tr('shell.home.current.new')}

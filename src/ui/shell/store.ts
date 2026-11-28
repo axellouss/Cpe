@@ -22,7 +22,7 @@ import type { FileLike } from '../../readers';
 import type { PlanTool } from '../plan';
 import { bulkAcceptable, confirmValueOf, doubtStamp, isAnswered, mergeDeck, openDoubts, pendingStages, setStage, stageDetails } from './auto';
 import type { Anchor } from './auto';
-import { browserStorage, clearWorkspace, dropLegacyEntered, initialLang, lightPlanche, loadPosition, loadWorkspace, parseWorkspace, restoredDocument, saveLang, savePosition, saveWorkspace } from './autosave';
+import { browserStorage, clearBulkUndo, clearWorkspace, loadBulkUndo, saveBulkUndo, dropLegacyEntered, initialLang, lightPlanche, loadPosition, loadWorkspace, parseWorkspace, restoredDocument, saveLang, savePosition, saveWorkspace } from './autosave';
 import type { StorageLike, StoredWorkspace } from './autosave';
 import { dropStoreyMarks, firstOpenStep, markPlanStep, nextOpenStep, sameScaleStoreyIds, stepOfTool, storeySteps } from './checklist';
 import {
@@ -76,6 +76,9 @@ import {
 /** Première question du parcours : la seule indispensable. */
 const FIRST_QUESTION: QuestionId = QUESTION_ORDER[0]!;
 import { emptyMarks } from './types';
+
+/** Écrans du parcours automatique où « revenir au projet » ramène depuis l'accueil. */
+const AUTO_RESUME: readonly Step[] = ['overview', 'doubts', 'dossier'];
 import type { ClosedFile, ExpertTab, FixReturn, LoadedDocument, Marks, PlanStepKey, QuestionId, ReadingItem, ReadingStage, ReadingStageKey, Step, Toast, Workspace } from './types';
 
 // ───────────────────────────── Dépendances injectables ─────────────────────────────
@@ -169,6 +172,13 @@ export interface ShellState {
   reading: ReadingItem[];
   busy: boolean;
   closedFiles: ClosedFile[];
+  /**
+   * Planche déposée alors qu'un projet automatique est ouvert : elle le REMPLACERAIT, on demande d'abord (noms des
+   * fichiers en attente) ; null sinon.
+   */
+  replaceAsk: string[] | null;
+  /** Écran du parcours automatique d'où l'on est allé à l'accueil (« revenir au projet » y ramène) ; null sinon. */
+  homeFrom: Step | null;
 
   storeyId: string | null;
   planStep: PlanStepKey;
@@ -205,6 +215,8 @@ export interface ShellState {
   fixReturn: FixReturn | null;
   /** Endroit allumé sur la miniature de la planche (« voir sur la planche »). */
   locate: Anchor | null;
+  /** Ligne de l'écran « lu » qui a allumé l'endroit (null : autre origine). */
+  locateBy: string | null;
   /** Questions acceptées d'un geste (« accepter les propositions ») : le récapitulatif les liste avant le dossier. */
   doubtRecap: DoubtId[] | null;
 
@@ -218,6 +230,15 @@ export interface ShellState {
   dismissToast(): void;
 
   ingestFiles(files: readonly FileLike[]): Promise<void>;
+  /**
+   * Plans déposés par l'utilisateur : lus tout de suite, sauf une nouvelle planche qui remplacerait le projet
+   * automatique ouvert (confirmation demandée d'abord, voir replaceAsk).
+   */
+  dropPlans(files: readonly FileLike[]): Promise<void>;
+  confirmReplace(): Promise<void>;
+  cancelReplace(): void;
+  /** Accueil → le projet ouvert : l'écran du parcours automatique d'où l'on venait, sinon le plan. */
+  backToProject(): void;
   /** Charge un exemple fourni : le DXF (parcours guidé) sans précision, la planche d'autorisation avec « planche ». */
   loadSample(kind?: SampleKind): Promise<void>;
   startBlank(): void;
@@ -274,13 +295,19 @@ export interface ShellState {
    * (voir auto.bulkAcceptable) — puis montre le récapitulatif avant le dossier.
    */
   confirmAllDoubts(doubts: readonly Doubt[]): void;
+  /**
+   * Annule la dernière acceptation groupée : par l'historique quand c'est le dernier pas, sinon (page rechargée)
+   * par l'état d'avant gardé avec le projet, tant que le projet n'a pas changé depuis.
+   */
+  undoBulk(): void;
   showDoubt(id: DoubtId | null): void;
   /** Question précédente du paquet de la session. */
   previousDoubt(): void;
   /** Ouvre l'éditeur de plan sur l'outil voulu ; « Terminé, revenir » ramène à l'écran d'origine. */
   openFix(target: { planStep: PlanStepKey; storeyId?: string | null; what: string }): void;
   closeFix(): void;
-  setLocate(anchor: Anchor | null): void;
+  /** Allume un endroit de la planche ; `by` : la ligne qui l'a demandé (un second toucher sur ELLE l'éteint). */
+  setLocate(anchor: Anchor | null, by?: string): void;
 
   /** Écrit tout de suite l'enregistrement en attente (fermeture de la page, tests). */
   flushAutosave(): void;
@@ -315,13 +342,30 @@ export function selectReading(s: ShellState): { reading: SheetReading | undefine
 let lastDoubts: { project: Project; documents: readonly LoadedDocument[]; lang: Lang; autoDocId: string | null; result: Doubt[] } | null = null;
 
 /** Toutes les questions de doute du moteur (répondues comprises), mémorisées pour le dernier état. */
+let lastProjectDocs: { documents: readonly LoadedDocument[]; docId: string | null; auto: boolean; result: LoadedDocument[] } | null = null;
+
+/**
+ * Documents du PROJET : dans le parcours automatique, un projet = une planche (celle de la lecture suivie) ; une
+ * planche d'un projet remplacé, encore chargée pour « annuler », n'y mêle pas ses feuilles (questions, dossier,
+ * miniature). Parcours guidé : tous les documents. Mémorisé (sélecteur de composant).
+ */
+export function selectProjectDocuments(s: ShellState): LoadedDocument[] {
+  const auto = selectAutoFlow(s);
+  const docId = selectReading(s).docId;
+  if (lastProjectDocs && lastProjectDocs.documents === s.documents && lastProjectDocs.docId === docId && lastProjectDocs.auto === auto) return lastProjectDocs.result;
+  const own = auto && docId !== null ? s.documents.filter((d) => d.id === docId) : [];
+  const result = own.length > 0 ? own : [...s.documents];
+  lastProjectDocs = { documents: s.documents, docId, auto, result };
+  return result;
+}
+
 export function selectAllDoubts(s: ShellState): Doubt[] {
   const project = selectProject(s);
   if (lastDoubts && lastDoubts.project === project && lastDoubts.documents === s.documents && lastDoubts.lang === s.lang && lastDoubts.autoDocId === s.autoDocId) return lastDoubts.result;
   let result: Doubt[];
   try {
     // La lecture complète et TOUTES les feuilles de tous les documents (textes compris) : mêmes signaux qu'à la lecture.
-    const sheets: PlanSheet[] = s.documents.flatMap((d) => d.doc.sheets);
+    const sheets: PlanSheet[] = selectProjectDocuments(s).flatMap((d) => d.doc.sheets);
     const reading = selectReading(s).reading;
     result = collectDoubts(reading, project, sheets, s.lang);
     // Projet automatique repris sans sa planche (ou avec sa lecture gardée, sans les textes des feuilles) : seules
@@ -428,6 +472,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
   let celebrateSerial = 0;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSave: Workspace | null = null;
+  /** Fichiers en attente de la confirmation « remplacer le projet » (voir replaceAsk). */
+  let pendingReplace: readonly FileLike[] | null = null;
   /** Dernier état écrit avec succès : évite de réécrire le même, et dit s'il existe déjà un enregistrement de cette session. */
   let lastSaved: Workspace | null = null;
 
@@ -654,6 +700,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       const state = get();
       const now = state.history.present;
       if (label === 'shell.undo.autoRead') {
+        // L'autre projet revient avec SA planche : la lecture suivie (questions, endroits) est la sienne.
+        restorePlanche(now.marks);
         if (dir === 'undo') set({ step: now.marks.flow === 'auto' ? 'overview' : 'home', doubtSeen: [], doubtId: null, doubtRecap: null, locate: null });
         else set({ step: 'overview', doubtSeen: [], doubtId: null, doubtRecap: null });
         return;
@@ -661,8 +709,14 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       if (now.marks.flow !== 'auto') return;
       const was = before.project.answers.resolvedDoubts ?? {};
       const is = now.project.answers.resolvedDoubts ?? {};
-      const undone = Object.keys(was).filter((id) => !Object.prototype.hasOwnProperty.call(is, id));
-      const redone = Object.keys(is).filter((id) => !Object.prototype.hasOwnProperty.call(was, id));
+      // Réponse MODIFIÉE (tranchée avant comme après, autre réponse) : annuler ou rétablir réaffiche sa carte.
+      const markOf = (w: Workspace, id: string): string => {
+        const m = w.marks.doubts?.[id];
+        return m ? `${m.value}|${m.stamp}|${m.via}|${(w.project.answers.resolvedDoubts ?? {})[id] ?? ''}` : '';
+      };
+      const changed = Object.keys(is).filter((id) => Object.prototype.hasOwnProperty.call(was, id) && markOf(before, id) !== markOf(now, id));
+      const undone = [...Object.keys(was).filter((id) => !Object.prototype.hasOwnProperty.call(is, id)), ...(dir === 'undo' ? changed : [])];
+      const redone = [...Object.keys(is).filter((id) => !Object.prototype.hasOwnProperty.call(was, id)), ...(dir === 'redo' ? changed : [])];
       if (undone.length === 0 && redone.length === 0) return;
       if (state.step !== 'doubts' && state.step !== 'dossier' && state.step !== 'overview') return;
       const deck = selectDeck(state);
@@ -704,6 +758,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       reading: [],
       busy: false,
       closedFiles: [],
+      replaceAsk: null,
+      homeFrom: null,
       storeyId: null,
       planStep: 'scale',
       planFocus: null,
@@ -722,6 +778,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       doubtId: null,
       fixReturn: null,
       locate: null,
+      locateBy: null,
       doubtRecap: null,
 
       setLang(next) {
@@ -752,6 +809,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         if (!canGoTo(state, step)) return;
         // Quitter l'éditeur autrement que par « Terminé, revenir » abandonne le retour prévu.
         if (state.fixReturn !== null) set({ fixReturn: null });
+        // L'accueil retient l'écran du parcours automatique d'où l'on vient (« revenir au projet »).
+        if (step === 'home') set({ homeFrom: selectAutoFlow(state) && AUTO_RESUME.includes(state.step) ? state.step : null });
         if (step === 'doubts') {
           const open = selectOpenDoubts(state);
           const current = open.some((d) => d.id === state.doubtId) ? state.doubtId : (open[0]?.id ?? state.doubtId);
@@ -812,6 +871,47 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       showToast: toast,
       dismissToast() {
         if (get().toast !== null) set({ toast: null });
+      },
+
+      async dropPlans(files) {
+        if (files.length === 0 || get().busy) return;
+        const state = get();
+        const project = selectProject(state);
+        // Une planche PDF seule, autre que celle du projet automatique ouvert : elle le remplacerait.
+        const known = new Set([...state.documents.map((d) => d.doc.fileName), ...(state.history.present.marks.planche ? [state.history.present.marks.planche.fileName] : [])]);
+        const single = files.length === 1 && /\.pdf$/i.test(files[0]!.name);
+        if (selectAutoFlow(state) && project.model.storeys.length > 0 && single && !known.has(files[0]!.name)) {
+          pendingReplace = files;
+          set({ replaceAsk: files.map((f) => f.name) });
+          return;
+        }
+        await get().ingestFiles(files);
+      },
+
+      async confirmReplace() {
+        const files = pendingReplace;
+        pendingReplace = null;
+        set({ replaceAsk: null });
+        if (files) await get().ingestFiles(files);
+      },
+
+      cancelReplace() {
+        pendingReplace = null;
+        set({ replaceAsk: null });
+      },
+
+      backToProject() {
+        const state = get();
+        const from = state.homeFrom;
+        if (selectAutoFlow(state) && from && canGoTo(state, from)) {
+          get().goTo(from);
+          return;
+        }
+        if (selectAutoFlow(state)) {
+          get().goTo('overview');
+          return;
+        }
+        get().goTo('plan');
       },
 
       async ingestFiles(files) {
@@ -945,7 +1045,12 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const state = get();
         set({ autoDocId: null, doubtSeen: [], doubtId: null, fixReturn: null, locate: null, doubtRecap: null });
         restorePlanche(opened.marks);
-        if (opened.marks.flow === 'auto') set({ step: 'overview' });
+        // Parcours automatique : on reprend sur l'écran d'où le fichier a été enregistré (sinon l'écran « lu »).
+        if (opened.marks.flow === 'auto') {
+          const step = stored.step ?? 'overview';
+          if (step === 'doubts') get().goTo('doubts');
+          else set({ step });
+        }
         else if (project.model.storeys.length > 0) enterPlan(null);
         else set({ step: 'questions', question: FIRST_QUESTION, questionPart: null });
         toast(tr(state.documents.length === 0 && project.model.storeys.some((s) => s.sheetId !== null) ? 'shell.home.opened.noPlans' : 'shell.home.opened'), 'ok');
@@ -977,6 +1082,9 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           const step = position && auto.includes(position.step) ? position.step : 'overview';
           if (step === 'doubts') get().goTo('doubts');
           else set({ step });
+          // Récapitulatif d'une acceptation groupée encore annulable : il revient tel quel.
+          const bulk = step === 'doubts' ? loadBulkUndo(deps.storage, current.project) : null;
+          if (bulk) set({ doubtRecap: bulk.ids as DoubtId[] });
           return;
         }
         if (storeys.length === 0) {
@@ -1386,6 +1494,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         if (list.length === 0) return;
         const lang = get().lang;
         set((st) => ({ doubtSeen: selectDeck(st) }));
+        const before = get().history.present;
         let failed = false;
         apply(
           (ws) => {
@@ -1407,10 +1516,38 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         );
         if (failed) toast(tr('shell.doubt.applyFailed'), 'warn');
         const accepted = list.filter((d) => isAnswered(d, selectProject(get()))).map((d) => d.id);
+        // De quoi annuler cette acceptation même après un rechargement de la page (l'historique, lui, repart à zéro).
+        if (accepted.length > 0) saveBulkUndo(deps.storage, accepted, before, get().history.present, lang);
         const state = get();
         const open = selectOpenDoubts(state);
         // Récapitulatif avant le dossier : ce qui vient d'être accepté, et ce qui reste éventuellement à répondre.
         set({ doubtSeen: selectDeck(state), doubtRecap: accepted, step: 'doubts', doubtId: open[0]?.id ?? null });
+      },
+
+      undoBulk() {
+        const state = get();
+        const last = state.history.past[state.history.past.length - 1];
+        if (last && last.label === 'shell.undo.confirmAll') {
+          get().undo();
+          clearBulkUndo(deps.storage);
+          return;
+        }
+        const kept = loadBulkUndo(deps.storage, selectProject(state));
+        if (!kept) {
+          toast(tr('shell.doubt.recap.undoGone'), 'warn');
+          set({ doubtRecap: null });
+          return;
+        }
+        const now = state.history.present;
+        // La planche gardée ne change pas avec l'acceptation : celle du projet en cours reste.
+        const restored: Workspace = { project: kept.before.project, marks: { ...kept.before.marks, ...(now.marks.planche ? { planche: now.marks.planche } : {}) } };
+        apply(() => restored, { label: 'shell.undo.confirmAll' });
+        clearBulkUndo(deps.storage);
+        const after = get();
+        const open = selectOpenDoubts(after);
+        const first = open.find((d) => kept.ids.includes(d.id)) ?? open[0];
+        set({ doubtRecap: null, doubtSeen: selectDeck(after), step: 'doubts', doubtId: first?.id ?? null });
+        toast(tr('shell.undo.done', { what: tr('shell.undo.confirmAll') }));
       },
 
       showDoubt(id) {
@@ -1451,8 +1588,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         set({ doubtSeen: deck, doubtId: current, ...(step === 'doubts' && open.length === 0 ? { step: 'dossier' as const } : {}) });
       },
 
-      setLocate(anchor) {
-        set({ locate: anchor });
+      setLocate(anchor, by) {
+        set({ locate: anchor, locateBy: anchor && by !== undefined ? by : null });
       },
 
       flushAutosave() {

@@ -762,3 +762,36 @@ details[open] > .dfold__summary .dfold__hint {
   min-height: 44px;
   cursor: pointer;
 }
+
+/* ───────────── Cibles tactiles : 44 px partout dans le parcours automatique ─────────────
+ * Au doigt (pointeur grossier) ET sur un écran étroit (certains téléphones et émulateurs ne disent pas « coarse ») :
+ * boutons des cartes, liens d'action, étapes de la barre, pastille des questions, langue, annuler / rétablir.
+ * Placé en dernier pour l'emporter sur les tailles « small » des écrans. */
+@media (pointer: coarse), (max-width: 720px) {
+  .topbar .btn,
+  .topbar .btn--icon,
+  .doubts .btn,
+  .doubts .btn--small,
+  .dcard .btn,
+  .recap .btn,
+  .bulk .btn,
+  .overview .btn,
+  .overview .btn--small,
+  .dossier .btn,
+  .dossier .btn--small,
+  .home .btn,
+  .link-btn,
+  .doubt-chip,
+  .lang__btn,
+  .steps--auto .steps__button,
+  .dchoice,
+  .dfold__summary {
+    min-height: 44px;
+  }
+
+  .topbar .btn--icon,
+  .lang__btn,
+  .steps--auto .steps__button {
+    min-width: 44px;
+  }
+}
