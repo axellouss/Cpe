@@ -262,7 +262,7 @@ describe('parseProject — refus avec un message clair en français', () => {
 
   it('refuse un contour dont les côtés n’ont pas tous leur condition aux limites', () => {
     expect(errorWith('model.storeys[0].edges[3]', undefined).message).toBe(
-      'Fichier de projet invalide : « model.storeys[0].edges » compte 3 élément(s) au lieu de 4 (un par côté du contour).',
+      'Fichier de projet invalide : « model.storeys[0].edges » compte 3 éléments au lieu de 4 (un par côté du contour).',
     );
   });
 

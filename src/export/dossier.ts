@@ -19,9 +19,11 @@ import {
   LUXEEB_TOOL_VERSION,
   PLAUSIBILITY_625,
   SHEETS_625,
+  basisOfProvenance,
   bilingual,
   luxeebTypeOf,
   type Dossier,
+  type DossierBasis,
   type DossierAssumption,
   type DossierColumn,
   type DossierField,
@@ -35,9 +37,10 @@ import {
 import { CONFIDENCE_SINGLE_SOURCE, type SheetReading } from '../core/reading';
 import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, WindowType } from '../core/types';
 import { collectDoubts, deriveSheets } from '../engine';
+import { doubtDecision } from '../engine/doubtAnswer';
 import { computeU, meanU, precalculatedUw } from '../engine/uvalue';
 import { t } from '../i18n';
-import { enumText, integerText, yesNoText } from './answers';
+import { answerProvenance, enumText, integerText, yesNoText } from './answers';
 import { cleanText, excelSafeText, luxeebNumber, luxeebOrientation, luxeebUValue } from './format';
 import './messages';
 import { luxeebEnvelopeRows } from './paste';
@@ -53,9 +56,13 @@ function confidenceOf(from: Provenance | null, measured?: number): number | null
   return null;
 }
 
-function val(text: string, from: Provenance | null, extra: { confidence?: number; doubt?: string | null; source?: string; number?: number } = {}): DossierValue {
+type Extra = { confidence?: number; doubt?: string | null; source?: string; basis?: DossierBasis };
+
+function val(text: string, from: Provenance | null, extra: Extra & { number?: number } = {}): DossierValue {
   const out: DossierValue = { text, from: text === '' && from === null ? null : from, confidence: confidenceOf(text === '' ? null : from, extra.confidence) };
   if (extra.number !== undefined && Number.isFinite(extra.number)) out.number = extra.number;
+  const basis = text === '' ? null : (extra.basis ?? basisOfProvenance(out.from));
+  if (basis) out.basis = basis;
   if (extra.doubt) out.doubt = extra.doubt;
   if (extra.source) out.source = extra.source;
   return out;
@@ -63,7 +70,7 @@ function val(text: string, from: Provenance | null, extra: { confidence?: number
 
 const EMPTY: DossierValue = { text: '', from: null, confidence: null };
 
-function num(value: number | null | undefined, from: Provenance | null, digits = 2, extra: { confidence?: number; doubt?: string | null; source?: string } = {}): DossierValue {
+function num(value: number | null | undefined, from: Provenance | null, digits = 2, extra: Extra = {}): DossierValue {
   if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY;
   return val(luxeebNumber(value, digits), from, { ...extra, number: value });
 }
@@ -76,6 +83,21 @@ function sourced(s: Sourced<number> | null | undefined, digits = 2): DossierValu
 function text(value: string | null | undefined, from: Provenance | null = 'user'): DossierValue {
   const clean = cleanText(value ?? '');
   return clean ? val(excelSafeText(clean), from) : EMPTY;
+}
+
+/**
+ * Facteur de température Fx : 1,00 contre l'air extérieur est FIXÉ par l'outil (jamais une hypothèse) ; les autres
+ * (0,80 vers un local non chauffé) sont des observations d'un CPE de référence, à vérifier : hypothèses d'usage.
+ */
+function fxValue(fx: number | undefined, lang: Lang): DossierValue {
+  if (fx === undefined) return EMPTY;
+  if (fx === 1) return num(1, 'calc', 2, { confidence: 1, basis: 'tool', source: t(lang, 'export.dossier.fxTool') });
+  return num(fx, 'default', 2, { source: t(lang, 'export.dossier.fxObserved') });
+}
+
+/** Nombre d'hypothèses à vérifier d'un dossier : LE compte, le même pour l'écran, le CSV et le rapport. */
+export function countAssumptions(dossier: Pick<Dossier, 'assumptions'>): number {
+  return new Set(dossier.assumptions.map((a) => a.key)).size;
 }
 
 function col(key: string, label: { de: string; fr: string }): DossierColumn {
@@ -139,21 +161,23 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
   const derived = options.derived ?? deriveSheets(project, lang);
   const model = project.model;
   const a = project.answers;
+  // Chaque hypothèse n'est listée qu'UNE fois (par sa clé), même si plusieurs feuilles la montrent.
   const assumptions: DossierAssumption[] = [];
+  const listed = new Set<string>();
+  const push = (x: DossierAssumption): void => {
+    if (listed.has(x.key)) return;
+    listed.add(x.key);
+    assumptions.push(x);
+  };
   const assume = (key: string, sheet: DossierSheetKey, what: string, s: { from: Provenance; source?: string; note?: string } | null | undefined): void => {
     if (s && (s.from === 'default' || s.from === 'estimate')) {
-      assumptions.push({ key, sheet, text: what, source: s.source ?? s.note ?? t(lang, 'export.dossier.assumption.noSource') });
+      push({ key, sheet, text: what, source: s.source ?? s.note ?? t(lang, 'export.dossier.assumption.noSource') });
     }
   };
 
   // Réponse du questionnaire : « vous » si l'utilisateur l'a donnée ou confirmée ; « lu » (avec sa confiance) si la
   // lecture l'a seulement proposée ; hypothèse (confiance 0) pour « je ne sais pas ».
-  const answerFrom = (...keys: string[]): { from: Provenance; confidence?: number; source?: string } => {
-    const hows = keys.map((k) => a.proposed?.[k]).filter((h): h is { confidence: number; source: string } => h !== undefined);
-    if (hows.length === 0) return { from: 'user' };
-    const weakest = hows.reduce((x, y) => (y.confidence < x.confidence ? y : x));
-    return { from: weakest.confidence > 0 ? 'plan' : 'default', confidence: weakest.confidence, source: weakest.source };
-  };
+  const answerFrom = (...keys: string[]): { from: Provenance; confidence?: number; source?: string } => answerProvenance(a, ...keys);
   const answerText = (value: string | null | undefined, ...keys: string[]): DossierValue => {
     const clean = cleanText(value ?? '');
     if (!clean) return EMPTY;
@@ -218,10 +242,12 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
     const c = e.construction;
     const r = computeU({ ...c, luxeebType: e.type });
     const u = c.u ? sourced(c.u, 3) : r.u !== null ? num(r.u, 'calc', 3, { confidence: r.confidence }) : EMPTY;
+    // Épaisseur totale : la somme des couches, calculée ; supposée dès qu'une épaisseur de couche l'est.
+    const thicknessFrom: Provenance = (c.layers ?? []).some((l) => l.thicknessCm.from === 'default' || l.thicknessCm.from === 'estimate') ? 'default' : 'calc';
     if (u.text) u.text = luxeebUValue(u.number ?? 0);
     elements.rows.push({
       id: `${c.id}|${e.type}`,
-      cells: [val(nr, 'calc'), text(c.name, 'calc'), val(LUXEEB_ELEMENT_LABEL[e.type].de, c.luxeebType ? 'plan' : 'calc'), r.thicknessCm > 0 ? num(r.thicknessCm, 'plan', 1) : EMPTY, u, num(e.area, 'calc')],
+      cells: [val(nr, 'calc'), text(c.name, 'calc'), val(LUXEEB_ELEMENT_LABEL[e.type].de, c.luxeebType ? 'plan' : 'calc'), r.thicknessCm > 0 ? num(r.thicknessCm, thicknessFrom, 1) : EMPTY, u, num(e.area, 'calc')],
     });
     if (!r.resistancesObserved && (c.layers ?? []).length > 0) S('opaque').notes.push(t(lang, 'export.dossier.note.rsiUnobserved', { name: c.name }));
     (c.layers ?? []).forEach((l, k) => {
@@ -250,7 +276,7 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
       const fx = FX_OBSERVED[e.type];
       return {
         id: `${e.construction.id}|${e.type}`,
-        cells: [val(String(21 + i), 'calc'), text(e.construction.name, 'calc'), val(LUXEEB_ELEMENT_LABEL[e.type].de, 'calc'), sourced(e.construction.u, 2), fx !== undefined ? num(fx, 'default', 2, { source: t(lang, 'export.dossier.fxObserved') }) : EMPTY],
+        cells: [val(String(21 + i), 'calc'), text(e.construction.name, 'calc'), val(LUXEEB_ELEMENT_LABEL[e.type].de, 'calc'), sourced(e.construction.u, 2), fxValue(fx, lang)],
       };
     }),
   });
@@ -271,7 +297,7 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
   S('envelope').tables.push({
     key: 'envelope',
     columns: [col('element', E.element), col('count', E.count), col('length', E.length), col('widthOrArea', E.widthOrArea), col('orientation', E.orientation), col('u', E.u), col('fx', E.fx), col('deduct', E.deduct), col('area', E.area), col('label', L('Beschreibung', 'Repère'))],
-    rows: rows.map((r) => envelopeRow(r, model, lang)),
+    rows: rows.map((r) => envelopeRow(r, model, lang, doubtDecision(project, 'unheated-zone') === 'user')),
   });
 
   // ── Zones et volumes ──
@@ -293,32 +319,44 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
 
   // ── Ventilation, autres paramètres, installations ──
   const VT = LUXEEB_COLUMNS.ventilation;
+  const n50OfOption = (): DossierValue => {
+    const how = answerFrom('airtightness');
+    if (how.from !== 'user') return num(0.6, how.from, 2, { ...(how.confidence !== undefined ? { confidence: how.confidence } : {}), source: t(lang, 'export.dossier.n50Tool') });
+    return num(0.6, 'calc', 2, { confidence: 1, basis: 'tool', source: t(lang, 'export.dossier.n50Tool') });
+  };
   S('ventilation').fields.push(
     field('kind', L('Lüftung', 'Ventilation'), answerText(enumText(lang, 'ventilation', a.ventilation), 'ventilation')),
     field('unit', VT.unit, text(a.ventilationUnit ?? null)),
     field('flow', VT.flow, num(a.ventilationFlow, 'user', 1)),
     field('recovery', VT.recovery, num(a.heatRecovery, 'user', 2)),
     field('power', VT.power, num(a.fanPower, 'user', 2)),
-    field('airtightness', VT.airtightness, text(a.airtightness ? t(lang, AIRTIGHTNESS_KEY[a.airtightness]) : null)),
-    field('n50', VT.n50, a.airtightness === 'class-a-with-ventilation' ? num(0.6, 'user') : num(a.n50, 'user')),
+    field('airtightness', VT.airtightness, answerText(a.airtightness ? t(lang, AIRTIGHTNESS_KEY[a.airtightness]) : null, 'airtightness')),
+    // Option « classe A » : n50 = 0,6 est fixé par l'outil (le choix de l'option, lui, est celui de l'utilisateur).
+    field('n50', VT.n50, a.airtightness === 'class-a-with-ventilation' ? n50OfOption() : num(a.n50, 'user')),
   );
   const O = LUXEEB_COLUMNS.other;
   S('other').fields.push(
     field('thermalBridges', O.thermalBridges, answerText(a.thermalBridges ? t(lang, BRIDGES_KEY[a.thermalBridges]) : null, 'thermalBridges')),
     field('construction', O.construction, answerText(a.thermalMass ? t(lang, MASS_KEY[a.thermalMass]) : null, 'thermalMass')),
-    field('regulation', O.regulation, val(LUXEEB_REGULATION, 'calc', { source: t(lang, 'export.dossier.regulationSource') })),
+    field('regulation', O.regulation, val(LUXEEB_REGULATION, 'calc', { basis: 'tool', source: t(lang, 'export.dossier.regulationSource') })),
   );
+  // Générateur choisi sans proposition d'émission ni de températures (autre qu'une pompe à chaleur) : rien à
+  // inventer, mais jamais une case vide sans explication — à choisir dans l'outil, étiqueté « à saisir ».
+  const toChoose = (v: DossierValue): DossierValue => (v.text === '' && a.heatGenerator ? val('', null, { doubt: t(lang, 'export.dossier.toChoose') }) : v);
   S('heating').fields.push(
     field('generator', L('Wärmeerzeuger', 'Générateur'), answerText(enumText(lang, 'generator', a.heatGenerator), 'heatGenerator')),
-    field('emission', L('Wärmeübergabe', 'Émission'), answerText(enumText(lang, 'emission', a.heatEmission), 'heatEmission')),
-    field('temps', L('Auslegungstemperaturen', 'Températures'), answerText(a.emissionTemps ?? null, 'emissionTemps')),
+    field('emission', L('Wärmeübergabe', 'Émission'), toChoose(answerText(enumText(lang, 'emission', a.heatEmission), 'heatEmission'))),
+    field('temps', L('Auslegungstemperaturen', 'Températures'), toChoose(answerText(a.emissionTemps ?? null, 'emissionTemps'))),
   );
   S('hotWater').fields.push(
     field('hotWater', L('Warmwassererzeugung', 'Production d’eau chaude'), answerText(enumText(lang, 'hotWater', a.hotWater), 'hotWater')),
     field('storageInside', L('Speicher im beheizten Bereich', 'Ballon dans le volume chauffé'), answerText(yesNoText(lang, a.hotWaterStorageInside), 'hotWaterStorageInside')),
   );
   S('auxiliary').notes.push(t(lang, 'export.dossier.note.auxiliary'));
-  S('photovoltaic').fields.push(field('pv', L('Photovoltaik', 'Photovoltaïque'), answerText(yesNoText(lang, a.photovoltaic), 'photovoltaic')));
+  S('photovoltaic').fields.push(
+    field('pv', L('Photovoltaik', 'Photovoltaïque'), answerText(yesNoText(lang, a.photovoltaic), 'photovoltaic')),
+    field('solarThermal', L('Solarthermie', 'Solaire thermique'), answerText(yesNoText(lang, a.solarThermal), 'solarThermal')),
+  );
   S('summer').notes.push(t(lang, 'export.dossier.note.summer'));
 
   // ── Hypothèses du modèle : hauteurs, nord, échelle ──
@@ -360,7 +398,7 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
     if (value === null || value === undefined || value === '') continue;
     const labelKey = PROPOSED_LABEL_KEY[key];
     const label = t(lang, labelKey ?? 'export.dossier.proposed.answer');
-    assumptions.push({
+    push({
       key: `proposed:${key}`,
       sheet: PROPOSED_SHEET[key] ?? 'general',
       text: `${label} : ${answerLabel(lang, key, value)}`,
@@ -415,6 +453,11 @@ function windowRow(
   const g = w.geometry;
   const summary = derived.windows.find((x) => x.windowTypeId === w.id);
   const pre = precalculatedUw(w);
+  const own = derived.envelope.filter((r) => r.windowTypeId === w.id);
+  // Dimensions : la provenance des baies de ce type dans l'enveloppe (une hauteur supposée reste supposée).
+  const sizeFrom = weakestOf(own.map((r) => r.from)) ?? 'plan';
+  // Option « contre l'air extérieur » : déduite de la paroi qui porte les baies (calculée), sinon une hypothèse.
+  const outside = own.length > 0 && own.every((r) => r.boundary === 'outside');
   const uw = w.uw ?? (pre ? { value: pre.value, from: pre.from, confidence: pre.confidence ?? 0 } : null);
   for (const [k, s] of [['ug', w.ug], ['uf', w.uf], ['psi', w.psiG], ['g', w.g]] as const) assume(`window:${w.id}:${k}`, 'windows', `${w.name} : ${k} ${s ? luxeebNumber(s.value, 3) : '?'}`, s);
   if (g) assume(`window:${w.id}:type`, 'windows', `${w.name} : ${g.fensterTyp.value}`, g.fensterTyp);
@@ -422,9 +465,9 @@ function windowRow(
     id: w.id,
     cells: [
       text(w.name, 'calc'),
-      val('Gegen außenluft', 'default', { source: t(lang, 'export.dossier.mountingObserved') }),
-      num(g?.width ?? summary?.typicalWidth, 'plan'),
-      num(g?.height ?? summary?.typicalHeight, 'plan'),
+      val('Gegen außenluft', outside ? 'calc' : 'default', { source: t(lang, 'export.dossier.mountingObserved') }),
+      num(g?.width ?? summary?.typicalWidth, sizeFrom),
+      num(g?.height ?? summary?.typicalHeight, sizeFrom),
       g ? sourced(g.frameWidth, 3) : EMPTY,
       g ? val(g.fensterTyp.value, g.fensterTyp.from, { ...(g.fensterTyp.confidence !== undefined ? { confidence: g.fensterTyp.confidence } : {}), doubt: g.fensterTyp.doubt ?? null }) : EMPTY,
       g ? num(g.panes, g.fensterTyp.from, 0) : EMPTY,
@@ -437,24 +480,33 @@ function windowRow(
   };
 }
 
-function envelopeRow(r: EnvelopeRow, model: Project['model'], lang: Lang): { id: string; cells: DossierValue[] } {
+/** La plus faible de plusieurs provenances ; null pour une liste vide. */
+function weakestOf(list: readonly Provenance[]): Provenance | null {
+  const rank: Record<Provenance, number> = { estimate: 0, default: 1, plan: 2, calc: 3, user: 4 };
+  return list.length === 0 ? null : list.reduce((x, y) => (rank[y] < rank[x] ? y : x));
+}
+
+function envelopeRow(r: EnvelopeRow, model: Project['model'], lang: Lang, unheatedDecided: boolean): { id: string; cells: DossierValue[] } {
   const construction = r.constructionId ? model.constructions.find((c) => c.id === r.constructionId) : undefined;
   const type = construction ? (construction.luxeebType ?? luxeebTypeOf(construction.category, r.boundary)) : null;
   const windowType = r.windowTypeId ? model.windowTypes.find((w) => w.id === r.windowTypeId) : undefined;
   const u = construction?.u ?? windowType?.uw ?? (windowType ? (precalculatedUw(windowType) ?? null) : null);
   const fx = type !== null ? FX_OBSERVED[type] : r.kind === 'window' ? 1 : undefined;
   const area = r.entry === 'area';
+  // Paroi contre un local non chauffé : que ce local soit hors du volume chauffé est la décision de l'utilisateur
+  // quand il a répondu à la question ; la nature de l'élément le dit.
+  const elementFrom: Provenance = r.boundary === 'unheated' && unheatedDecided && r.from !== 'default' && r.from !== 'estimate' ? 'user' : r.from;
   return {
     id: r.id,
     cells: [
-      text(r.elementName, r.from),
+      text(r.elementName, elementFrom),
       num(r.count, r.from, 0),
       area ? EMPTY : num(r.length, r.from),
       num(area ? r.grossArea : r.width, r.from),
       // L'outil ne demande l'orientation que vers l'extérieur.
       r.boundary === 'outside' ? val(luxeebOrientation(r.orientation), r.from) : EMPTY,
       u ? { ...sourced(u, 3), text: luxeebUValue(u.value) } : EMPTY,
-      fx !== undefined ? num(fx, 'default', 2, { source: t(lang, 'export.dossier.fxObserved') }) : EMPTY,
+      fxValue(fx, lang),
       r.deduct ? val('x', r.from) : EMPTY,
       num(r.deduct ? r.grossArea : r.netArea, r.from),
       text(r.label, r.from),

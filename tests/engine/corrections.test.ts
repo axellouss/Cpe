@@ -288,7 +288,8 @@ describe('mineurs du verdict', () => {
     const auto = build(doc);
     const note = auto.notes.find((n) => n.includes('Plan niveau -1'));
     expect(note).toBeDefined();
-    expect(note).toMatch(/pièce\(s\) chauffée/);
+    expect(note).toMatch(/pièces? chauffées? lues?/);
+    expect(note).not.toMatch(/\(s\)/);
   });
 
   it('projet reconstruit : hauteur d’étage et choix des surfaces sans étiquette confirmés gardés, questions toujours tranchées', () => {

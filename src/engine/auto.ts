@@ -66,7 +66,7 @@ import {
   isEnvelopeComposition,
   officeLibraryFromConstructions,
 } from './materials';
-import './messages';
+import { countedText } from './messages';
 import { isUnconfirmed, type OpeningHeights } from './provenance';
 import { basementSheetIds, createStorey, modelFromDocument, orderSheetsBottomUp, pickRoomArea } from './storey';
 import { proposeHeatedOutline } from './heatedOutline';
@@ -359,7 +359,7 @@ function buildStoreys(doc: PlanDocument, lang: Lang, notes: string[]): BuiltStor
     if (basement && !(heated.length >= 3 && heatedRooms.length > 0)) {
       basements.push({ ...storey, name: uniqueName(storey.name, taken) });
       // Des pièces chauffées lues sans contour chauffé : laissé hors du volume, mais la note ne dit pas « non chauffé ».
-      notes.push(t(lang, heatedRooms.length > 0 ? 'auto.note.basementRooms' : 'auto.note.basement', { name: sheet.name, count: heatedRooms.length }));
+      notes.push(countedText(lang, heatedRooms.length > 0 ? 'auto.note.basementRooms' : 'auto.note.basement', { name: sheet.name, count: heatedRooms.length }));
       continue;
     }
     storey.name = uniqueName(storey.name, taken);

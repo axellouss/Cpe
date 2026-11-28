@@ -72,7 +72,7 @@ import { computePitchedRoof, isEavesEdge, type PitchedRoof, type RoofSlope } fro
 import { netAreaOf, type NetArea } from './storey';
 import { CONFIDENCE_SINGLE_SOURCE, type ElevationSide, type ReadComposition, type ReadLevels, type SheetReading } from '../core/reading';
 import type { FacadeView } from '../core/cpe';
-import { DEFAULT_WINDOW_TYPE_ID } from './defaults';
+import { DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
 import { MATERIAL_LIBRARY, windowTypeHypothesis } from './materials';
 
 // ───────────────────────────── Seuils de plausibilité (propres à l'outil, non réglementaires) ─────────────────────────────
@@ -299,7 +299,11 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
 
   /** Nom à la manière de l'expert : « AV 94*125 X2 » (façade, largeur*hauteur en cm, nombre), « Porte d'entrée ». */
   const expertOpeningLabel = (o: OpeningGroup, orientation: Orientation, boundary: Boundary): string => {
-    if (o.kind === 'door') return t(lang, boundary === 'unheated' ? 'engine.row.expert.doorUnheated' : 'engine.row.expert.door');
+    if (o.kind === 'door') {
+      // Porte d'un type à part (porte de l'annexe remise dans l'enveloppe) : son nom, jamais « porte d'entrée ».
+      if (boundary !== 'unheated' && o.construction?.id === DOOR_ANNEX_ID && o.construction.name) return o.construction.name;
+      return t(lang, boundary === 'unheated' ? 'engine.row.expert.doorUnheated' : 'engine.row.expert.door');
+    }
     const prefix = boundary === 'unheated' ? '' : `${facadeShort(orientation)} `;
     return `${prefix}${o.widthCm}*${o.heightCm}${o.count > 1 ? ` X${o.count}` : ''}`;
   };

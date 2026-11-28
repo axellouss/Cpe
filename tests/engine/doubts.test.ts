@@ -174,10 +174,40 @@ describe('collectDoubts — lectures dégradées et plan pauvre', () => {
     expect(found).toEqual(expect.arrayContaining(['occasion', 'attached', 'scale', 'top', 'bottom', 'openings', 'materials', 'windows', 'north']));
   });
 
-  it('peu de textes lus : le signal « aucune mention d’existant » ne joue pas, le type de preuve est demandé', () => {
-    const found = ids(make({ sparseTexts: true }));
-    expect(found).toContain('occasion');
-    expect(found.length).toBeLessThanOrEqual(7);
+  // Critère de STRUCTURE (et non plus « au moins 20 textes ») : le signal « aucune mention d'existant » ne joue que si
+  // le texte de la planche a été lu, c'est-à-dire si un cartouche ou des pièces nommées ont été lus. L'ancien test
+  // (« peu de textes lus : le type de preuve est demandé ») comptait les textes ; avec un cartouche lu, le texte a
+  // bien été lu et le signal joue désormais, quel que soit le nombre de textes.
+  it('ni cartouche ni pièce nommée lus : le signal « aucune mention d’existant » ne joue pas, même avec beaucoup de textes', () => {
+    const c = make({ noTitleBlock: true });
+    for (const sh of c.sheets) {
+      sh.detected.rooms = sh.detected.rooms.map((r) => ({ ...r, name: '' }));
+      sh.texts = Array.from({ length: 60 }, (_, i) => ({ text: `${i},00`, x: i, y: 0 }));
+    }
+    const d = collectDoubts(c.reading, c.project, c.sheets, 'fr').find((x) => x.id === 'occasion');
+    expect(d).toBeDefined();
+    expect(d!.signals.map((x) => x.source)).not.toContain('text.no-existing');
+  });
+
+  it('cartouche lu, peu de textes de feuille : le texte a été lu, le signal joue (aucun texte factice nécessaire)', () => {
+    const c = make();
+    for (const sh of c.sheets) sh.texts = [];
+    expect(ids(c)).not.toContain('occasion');
+  });
+
+  it('pièces nommées lues sans cartouche : le texte a été lu, le signal joue', () => {
+    const c = make({ noTitleBlock: true });
+    const d = collectDoubts(c.reading, c.project, c.sheets, 'fr').find((x) => x.id === 'occasion');
+    expect(d).toBeDefined();
+    expect(d!.signals.map((x) => x.source)).toContain('text.no-existing');
+  });
+
+  it('objet du cartouche « transformation » : le vocabulaire de l’existant est cherché aussi dans le cartouche', () => {
+    const c = make();
+    c.reading.titleBlock = { ...c.reading.titleBlock!, project: 'Transformation d’une maison unifamiliale', occasion: null };
+    const d = collectDoubts(c.reading, c.project, c.sheets, 'fr').find((x) => x.id === 'occasion');
+    expect(d).toBeDefined();
+    expect(d!.signals.map((x) => x.source)).toContain('text.existing');
   });
 
   it('accolement : un rattachement façade ↔ plan peu sûr ne vaut pas signal fort', () => {

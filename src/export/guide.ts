@@ -43,6 +43,7 @@ import {
   proposeSituation,
 } from './luxeeb-terms';
 import './messages';
+import { anProvenance } from './summary';
 import { envelopeDeductLines, envelopePasteBlock, luxeebEnvelopeRows, volumesPasteBlock, zonesPasteBlock } from './paste';
 
 /** Affiché à la place d'une valeur isolée absente. */
@@ -412,7 +413,7 @@ function envelopeSection(rows: readonly EnvelopeRow[], lang: Lang): GuideSection
     tableRows,
     envelopePasteBlock(rows),
     rows.length > 0
-      ? t(lang, 'export.paste.envelope', { first: E.count, count: rows.length, columns: blockColumns.join(', '), deduct: E.deduct })
+      ? t(lang, rows.length === 1 ? 'export.paste.envelope.one' : 'export.paste.envelope', { first: E.count, count: rows.length, columns: blockColumns.join(', '), deduct: E.deduct })
       : t(lang, 'export.paste.empty'),
   );
 
@@ -475,7 +476,7 @@ function enteredTotals(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[]): 
 
 // ───────────────────────────── 5. Surfaces et volumes ─────────────────────────────
 
-function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], lang: Lang): GuideSection {
+function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], project: Pick<Project, 'answers'>, lang: Lang): GuideSection {
   const A = LUXEEB_AREAS;
   const one = luxeebNumber(1);
   const totals = enteredTotals(sheets, envelope);
@@ -499,7 +500,7 @@ function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], la
     })),
     zonesPasteBlock(sheets.zones),
     sheets.zones.length > 0
-      ? t(lang, 'export.paste.zones', { first: A.roomName, count: sheets.zones.length, columns: zoneColumns.join(', ') })
+      ? t(lang, sheets.zones.length === 1 ? 'export.paste.zones.one' : 'export.paste.zones', { first: A.roomName, count: sheets.zones.length, columns: zoneColumns.join(', ') })
       : t(lang, 'export.paste.empty'),
   );
 
@@ -522,7 +523,7 @@ function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], la
     })),
     volumesPasteBlock(sheets.volumes),
     sheets.volumes.length > 0
-      ? t(lang, 'export.paste.volumes', { first: A.designation, count: sheets.volumes.length, columns: volumeColumns.join(', ') })
+      ? t(lang, sheets.volumes.length === 1 ? 'export.paste.volumes.one' : 'export.paste.volumes', { first: A.designation, count: sheets.volumes.length, columns: volumeColumns.join(', ') })
       : t(lang, 'export.paste.empty'),
   );
 
@@ -532,7 +533,7 @@ function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], la
     title: t(lang, 'export.guide.areas.title'),
     help: t(lang, 'export.guide.areas.help', { menu: LUXEEB_MENU.areas, column: A.ventilationSystem }),
     items: [
-      numberItem('areas.sumAn', termLabel(lang, `${A.sum} ${A.an}`, 'export.tr.an'), totals.an, 'm²', sheets.totals.anFrom, t(lang, 'export.note.sumAn', { term: A.sum })),
+      numberItem('areas.sumAn', termLabel(lang, `${A.sum} ${A.an}`, 'export.tr.an'), totals.an, 'm²', anProvenance(sheets, project), t(lang, 'export.note.sumAn', { term: A.sum })),
       numberItem('areas.sumVe', termLabel(lang, `${A.sum} ${A.ve}`, 'export.tr.ve'), totals.ve, 'm³', sheets.totals.veFrom, t(lang, 'export.note.sumVe', { term: A.sum })),
     ],
     tables: [zones, volumes],
@@ -552,7 +553,7 @@ export function envelopeProvenance(sheets: LuxeebSheets, rows: readonly Envelope
   return { envelope, windows, aOverVe: weakestProvenance([envelope, sheets.totals.veFrom]) };
 }
 
-function checkSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], lang: Lang): GuideSection {
+function checkSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], project: Pick<Project, 'answers'>, lang: Lang): GuideSection {
   const V = LUXEEB_OVERVIEW;
   const totals = enteredTotals(sheets, envelope);
   const { envelope: envelopeFrom, windows: windowFrom, aOverVe: ratioFrom } = envelopeProvenance(sheets, envelope);
@@ -567,7 +568,7 @@ function checkSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], la
     items: [
       numberItem('check.envelopeGross', termLabel(lang, V.envelopeGross, 'export.tr.envelopeGross'), totals.gross, 'm²', envelopeFrom, t(lang, 'export.note.checkGross', { weighted: V.envelopeWeighted })),
       numberItem('check.ve', termLabel(lang, V.ve, 'export.tr.ve'), totals.ve, 'm³', sheets.totals.veFrom),
-      numberItem('check.an', termLabel(lang, V.an, 'export.tr.an'), totals.an, 'm²', sheets.totals.anFrom),
+      numberItem('check.an', termLabel(lang, V.an, 'export.tr.an'), totals.an, 'm²', anProvenance(sheets, project)),
       numberItem('check.vn', termLabel(lang, V.vn, 'export.tr.vn'), sheets.totals.vn, 'm³', vnFrom, t(lang, 'export.note.checkVn')),
       numberItem('check.windowArea', termLabel(lang, V.windowArea, 'export.tr.windowArea'), totals.windows, 'm²', windowFrom, t(lang, 'export.note.checkWindowArea')),
       numberItem('check.aOverVe', termLabel(lang, V.aOverV, 'export.tr.aOverVe'), ratio, '1/m', ratioFrom, t(lang, 'export.note.checkAOverVe')),
@@ -712,8 +713,8 @@ export function buildGuide(sheets: LuxeebSheets, project: Project, lang: Lang): 
     opaqueSection(sheets, project, lang),
     windowsSection(sheets, project, lang),
     envelopeSection(envelope, lang),
-    areasSection(sheets, envelope, lang),
-    checkSection(sheets, envelope, lang),
+    areasSection(sheets, envelope, project, lang),
+    checkSection(sheets, envelope, project, lang),
     remainingSection(project, lang),
   ];
 }

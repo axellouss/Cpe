@@ -3,6 +3,8 @@
  * et texte des contrôles de plausibilité (clés « finding.<code> » enregistrées par le moteur).
  */
 import type { Finding, Lang, LuxeebSheets, Project, Provenance, Severity } from '../core/types';
+import { doubtDecision } from '../engine/doubtAnswer';
+import { countedKey } from '../engine/messages';
 import { t } from '../i18n';
 import { enumText } from './answers';
 import { termLabel, weakestProvenance } from './format';
@@ -17,6 +19,16 @@ export interface TotalFact {
   value: number;
   unit: string;
   from: Provenance;
+}
+
+/**
+ * Provenance de An telle que l'écran la montre : « vous » une fois que l'utilisateur a répondu à la question des
+ * surfaces sans étiquette (sauf si une surface reste estimée ou supposée), sinon celle du moteur.
+ */
+export function anProvenance(sheets: Pick<LuxeebSheets, 'totals'>, project: Pick<Project, 'answers'>): Provenance {
+  const from = sheets.totals.anFrom;
+  if (from === 'default' || from === 'estimate') return from;
+  return doubtDecision(project, 'an-unlabelled') === 'user' ? 'user' : from;
 }
 
 /** Les totaux du moteur, chacun avec la provenance la plus faible des données dont il dépend. */
@@ -34,7 +46,7 @@ export function totalsFacts(sheets: LuxeebSheets, project: Project, lang: Lang):
   const scaleFrom = weakestProvenance(['calc', ...project.model.storeys.map((s) => s.metresPerUnit.from)]);
 
   return [
-    { key: 'an', label: termLabel(lang, `${V.an} An`, 'export.tr.an'), value: T.an, unit: 'm²', from: T.anFrom },
+    { key: 'an', label: termLabel(lang, `${V.an} An`, 'export.tr.an'), value: T.an, unit: 'm²', from: anProvenance(sheets, project) },
     { key: 'vn', label: termLabel(lang, `${V.vn} Vn`, 'export.tr.vn'), value: T.vn, unit: 'm³', from: vnFrom },
     { key: 've', label: termLabel(lang, `${V.ve} Ve`, 'export.tr.ve'), value: T.ve, unit: 'm³', from: T.veFrom },
     { key: 'envelopeArea', label: t(lang, 'export.label.envelopeArea'), value: T.envelopeArea, unit: 'm²', from: envelopeFrom },
@@ -78,7 +90,7 @@ export function findingLine(finding: Finding, lang: Lang): FindingLine {
   const severityLabel = enumText(lang, 'severity', severity) ?? severity;
   const params = localParams(finding.params);
   const key = `finding.${code}`;
-  const text = t(lang, key, params);
+  const text = t(lang, countedKey(lang, key, finding.params?.['count']), params);
   if (text !== key) return { severity, severityLabel, code, text, translated: true };
 
   const head = t(lang, 'export.report.finding.fallback', { code });

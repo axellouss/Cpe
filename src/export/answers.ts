@@ -2,7 +2,7 @@
  * Réponses de l'expert « en clair » (FR / DE) : textes communs au guide, au CSV et au dossier imprimable.
  * Ce sont NOS mots, pas les libellés des listes de LuxEeB-Tool.
  */
-import type { Lang, Project, Provenance } from '../core/types';
+import type { Lang, Project, ProjectAnswers, Provenance } from '../core/types';
 import { t } from '../i18n';
 import { cleanText, luxeebNumber, termLabel } from './format';
 import { LUXEEB_PROJECT } from './luxeeb-terms';
@@ -42,13 +42,35 @@ export function generatorText(lang: Lang, project: Project): string | null {
   return year === null ? generator : t(lang, 'export.value.generatorYear', { generator, year });
 }
 
+/** Provenance d'une réponse du questionnaire (même règle pour l'écran, le dossier, le CSV et le rapport). */
+export interface AnswerProvenance {
+  from: Provenance;
+  confidence?: number;
+  source?: string;
+}
+
+/**
+ * Provenance d'une réponse : « vous » si l'utilisateur l'a donnée ou confirmée ; « lu » (avec sa confiance) si la
+ * lecture l'a seulement proposée ; hypothèse (confiance 0) pour une valeur d'usage ou « je ne sais pas ». Plusieurs
+ * clés : la plus faible.
+ */
+export function answerProvenance(answers: ProjectAnswers, ...keys: string[]): AnswerProvenance {
+  const hows = keys.map((k) => answers.proposed?.[k]).filter((h): h is { confidence: number; source: string } => h !== undefined);
+  if (hows.length === 0) return { from: 'user' };
+  const weakest = hows.reduce((x, y) => (y.confidence < x.confidence ? y : x));
+  return { from: weakest.confidence > 0 ? 'plan' : 'default', confidence: weakest.confidence, source: weakest.source };
+}
+
 /** Une donnée du projet, telle qu'elle figure dans le CSV et le dossier. */
 export interface ProjectFact {
   key: string;
   label: string;
   /** Valeur lisible ; chaîne vide si elle n'est pas renseignée. */
   value: string;
-  /** 'user' quand l'expert a répondu, 'default' pour une hypothèse par défaut, null si rien n'est renseigné. */
+  /**
+   * 'user' quand l'expert a répondu, 'plan' pour une réponse lue et seulement proposée, 'default' pour une hypothèse
+   * (valeur d'usage, « je ne sais pas »), null si rien n'est renseigné.
+   */
   from: Provenance | null;
 }
 
@@ -57,34 +79,39 @@ export function projectFacts(project: Project, lang: Lang): ProjectFact[] {
   const a = project.answers;
   const P = LUXEEB_PROJECT;
   const facts: ProjectFact[] = [];
-  const add = (key: string, label: string, value: string | null, from: Provenance = 'user'): void => {
+  const add = (key: string, label: string, value: string | null, from: Provenance = 'user', ...answerKeys: string[]): void => {
     const text = value === null ? '' : cleanText(value);
-    facts.push({ key, label, value: text, from: text ? from : null });
+    // Une réponse seulement proposée (lue ou supposée) garde sa provenance, comme à l'écran et dans le dossier.
+    const how = answerKeys.length > 0 ? answerProvenance(a, ...answerKeys).from : from;
+    facts.push({ key, label, value: text, from: text ? how : null });
   };
 
-  add('name', termLabel(lang, P.designation, 'export.tr.designation'), a.projectName);
-  add('street', termLabel(lang, P.street, 'export.tr.street'), a.street);
-  add('postcode', termLabel(lang, P.postcodeLocality, 'export.tr.postcode'), a.postcode);
-  add('locality', termLabel(lang, P.postcodeLocality, 'export.tr.locality'), a.locality);
-  add('buildingType', termLabel(lang, P.buildingType, 'export.tr.buildingType'), enumText(lang, 'buildingType', a.buildingType));
-  add('dwellings', termLabel(lang, P.dwellings, 'export.tr.dwellings'), integerText(a.dwellings));
-  add('occasion', termLabel(lang, P.occasion, 'export.tr.occasion'), enumText(lang, 'occasion', a.occasion));
-  add('yearBuilt', termLabel(lang, P.yearBuilt, 'export.tr.yearBuilt'), integerText(a.yearBuilt));
+  add('name', termLabel(lang, P.designation, 'export.tr.designation'), a.projectName, 'user', 'projectName');
+  add('street', termLabel(lang, P.street, 'export.tr.street'), a.street, 'user', 'street');
+  add('postcode', termLabel(lang, P.postcodeLocality, 'export.tr.postcode'), a.postcode, 'user', 'postcode');
+  add('locality', termLabel(lang, P.postcodeLocality, 'export.tr.locality'), a.locality, 'user', 'locality');
+  add('buildingType', termLabel(lang, P.buildingType, 'export.tr.buildingType'), enumText(lang, 'buildingType', a.buildingType), 'user', 'buildingType');
+  add('dwellings', termLabel(lang, P.dwellings, 'export.tr.dwellings'), integerText(a.dwellings), 'user', 'dwellings');
+  add('occasion', termLabel(lang, P.occasion, 'export.tr.occasion'), enumText(lang, 'occasion', a.occasion), 'user', 'occasion');
+  add('yearBuilt', termLabel(lang, P.yearBuilt, 'export.tr.yearBuilt'), integerText(a.yearBuilt), 'user', 'yearBuilt');
   add('insulationWalls', t(lang, 'export.label.insulationWalls'), insulationText(lang, a.insulationWallsCm));
   add('insulationRoof', t(lang, 'export.label.insulationRoof'), insulationText(lang, a.insulationRoofCm));
   add('insulationFloor', t(lang, 'export.label.insulationFloor'), insulationText(lang, a.insulationFloorCm));
   add('windowGeneration', t(lang, 'export.label.windowGeneration'), enumText(lang, 'windowGeneration', a.windowGeneration));
-  add('heating', t(lang, 'export.fact.heating'), generatorText(lang, project));
-  add('emission', t(lang, 'export.fact.emission'), enumText(lang, 'emission', a.heatEmission));
-  add('hotWater', t(lang, 'export.fact.hotWater'), enumText(lang, 'hotWater', a.hotWater));
-  add('ventilation', t(lang, 'export.fact.ventilation'), enumText(lang, 'ventilation', a.ventilation));
-  if (a.n50 === null || !Number.isFinite(a.n50)) {
+  add('heating', t(lang, 'export.fact.heating'), generatorText(lang, project), 'user', 'heatGenerator');
+  add('emission', t(lang, 'export.fact.emission'), enumText(lang, 'emission', a.heatEmission), 'user', 'heatEmission');
+  add('hotWater', t(lang, 'export.fact.hotWater'), enumText(lang, 'hotWater', a.hotWater), 'user', 'hotWater');
+  add('ventilation', t(lang, 'export.fact.ventilation'), enumText(lang, 'ventilation', a.ventilation), 'user', 'ventilation');
+  if (a.airtightness === 'class-a-with-ventilation') {
+    // Option de l'outil : n50 = 0,6 fixé par LuxEeB-Tool, choisi par l'utilisateur (ou proposé).
+    add('n50', t(lang, 'export.fact.n50'), t(lang, 'export.value.n50ClassA'), 'user', 'airtightness');
+  } else if (a.n50 === null || !Number.isFinite(a.n50)) {
     // null = pas de test (contrat) : c'est une hypothèse par défaut tant que l'expert ne l'a pas confirmée.
     add('n50', t(lang, 'export.fact.n50'), t(lang, 'export.value.noTest'), 'default');
   } else {
     add('n50', t(lang, 'export.fact.n50'), `${luxeebNumber(a.n50)} 1/h`);
   }
-  add('solarThermal', t(lang, 'export.fact.solarThermal'), yesNoText(lang, a.solarThermal));
-  add('photovoltaic', t(lang, 'export.label.photovoltaic'), yesNoText(lang, a.photovoltaic));
+  add('solarThermal', t(lang, 'export.fact.solarThermal'), yesNoText(lang, a.solarThermal), 'user', 'solarThermal');
+  add('photovoltaic', t(lang, 'export.label.photovoltaic'), yesNoText(lang, a.photovoltaic), 'user', 'photovoltaic');
   return facts;
 }

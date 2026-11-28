@@ -33,6 +33,12 @@ export const DEFAULT_CONSTRUCTION_IDS = {
 
 export const DEFAULT_WINDOW_TYPE_ID = 'window-default';
 
+/**
+ * Type de porte de l'annexe (garage…) remise dans l'enveloppe quand l'utilisateur la dit chauffée : une porte
+ * extérieure à part, jamais confondue avec la porte d'entrée.
+ */
+export const DOOR_ANNEX_ID = 'door-annex';
+
 /** Hauteurs par défaut (m) — toujours marquées 'default', donc à confirmer. */
 export const DEFAULT_GROSS_HEIGHT = 2.8;
 export const DEFAULT_CLEAR_HEIGHT = 2.5;

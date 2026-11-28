@@ -30,11 +30,12 @@ import type {
 } from '../core/types';
 import { CONFIDENCE_SINGLE_SOURCE } from '../core/reading';
 import { t } from '../i18n';
-import { DEFAULT_WINDOW_TYPE_ID } from './defaults';
+import { DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
 import { withExpertWindowTypes } from './derive';
 import type { Doubt, DoubtId } from './doubts';
 import './messages';
 import { heightFromOf, weakest, type OpeningHeights } from './provenance';
+import { doorHypothesis } from './materials';
 import { precalculatedU, precalculatedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
 
@@ -70,6 +71,16 @@ export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, 
   if (!ok && !unknown) return project;
   const answers = step.project.answers;
   return { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: unknown ? 'unknown' : 'user' } } };
+}
+
+/**
+ * Qui a tranché une question : 'user' (réponse donnée ou proposition acceptée), 'unknown' (« je ne sais pas » :
+ * la proposition est gardée comme hypothèse), null (pas encore tranchée). Sert aux exports pour donner aux valeurs
+ * que la réponse décide la même provenance qu'à l'écran.
+ */
+export function doubtDecision(project: Pick<Project, 'answers'>, id: DoubtId): 'user' | 'unknown' | null {
+  const how = project.answers.resolvedDoubts?.[id];
+  return how === 'user' || how === 'unknown' ? how : null;
 }
 
 function clone(p: Project): Project {
@@ -208,6 +219,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
     if (v !== 'heated') return false;
     // Le local est dans le volume chauffé : l'emprise entière redevient le contour, le local compte dans An.
     const m = s.project.model;
+    const annexNames: string[] = [];
+    let annexDoors = 0;
     m.storeys = m.storeys.map((st) => {
       if (!st.footprint || !st.edges.some((e) => e.boundary === 'unheated')) return st;
       const sheet: PlanSheet = {
@@ -230,9 +243,22 @@ const HANDLERS: Record<DoubtId, Handler> = {
         const c = centroid(r.polygon);
         return pointInPolygon(c, st.footprint!.outline) && !pointInPolygon(c, old) ? { ...r, heated: true, needsReview: false, area: touched(s, r.area.value, r.area) } : r;
       });
+      for (const r of rooms) if (r.heated && !st.rooms.find((x) => x.id === r.id)?.heated && r.name.trim()) annexNames.push(r.name.trim());
+      // Les portes de l'annexe (porte de garage) sont des portes extérieures à part, pas la porte d'entrée.
+      const before = new Set(st.openings.map((o) => o.id));
+      const openings = restored.openings.map((o): Opening => {
+        if (o.kind !== 'door' || before.has(o.id)) return o;
+        annexDoors++;
+        return { ...o, constructionId: DOOR_ANNEX_ID };
+      });
       const { footprint: _f, ...rest } = restored;
-      return { ...rest, rooms };
+      return { ...rest, rooms, openings };
     });
+    if (annexDoors > 0 && !m.constructions.some((c) => c.id === DOOR_ANNEX_ID)) {
+      const names = [...new Set(annexNames)];
+      const name = names.length > 0 ? t(s.lang, 'engine.row.expert.doorAnnex', { name: names.join(', ') }) : t(s.lang, 'engine.row.expert.doorAnnexPlain');
+      m.constructions = [...m.constructions, doorHypothesis(DOOR_ANNEX_ID, name, false, s.lang)];
+    }
     return true;
   },
 

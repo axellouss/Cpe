@@ -398,6 +398,30 @@ export const LUXEEB_REGULATION = 'ab 01/2023 (RGD 2021-REF)';
 
 // ───────────────────────────── Dossier ─────────────────────────────
 
+/**
+ * Nature d'une valeur du dossier, plus fine que sa provenance : 'read' lue sur la planche, 'calc' calculée,
+ * 'tool' fixée par LuxEeB-Tool lui-même (Fx = 1,00 vers l'extérieur, n50 de l'option « classe A »), 'usage'
+ * hypothèse d'usage à confirmer, 'user' saisie ou confirmée par l'utilisateur.
+ */
+export type DossierBasis = 'read' | 'calc' | 'tool' | 'usage' | 'user';
+
+/** Nature par défaut d'une provenance (une valeur fixée par l'outil le dit explicitement). */
+export function basisOfProvenance(from: Provenance | null): DossierBasis | null {
+  switch (from) {
+    case 'plan':
+      return 'read';
+    case 'calc':
+      return 'calc';
+    case 'default':
+    case 'estimate':
+      return 'usage';
+    case 'user':
+      return 'user';
+    default:
+      return null;
+  }
+}
+
 /** Une valeur du dossier : texte prêt à saisir, avec sa provenance, sa confiance, son doute et sa source. */
 export interface DossierValue {
   /** Valeur affichée et à saisir (nombres au format de l'outil, virgule décimale) ; '' = rien à saisir. */
@@ -407,6 +431,11 @@ export interface DossierValue {
   from: Provenance | null;
   /** 0..1 ; 0 = hypothèse de l'outil, null = non renseigné. */
   confidence: number | null;
+  /**
+   * Nature de la valeur (voir `DossierBasis`) ; absente quand rien n'est à saisir. Une valeur fixée par l'outil a
+   * `from` = 'calc' et une confiance de 1 : elle ne compte jamais comme une hypothèse.
+   */
+  basis?: DossierBasis;
   doubt?: string | null;
   /** D'où vient la valeur (« lu dans le cartouche », « valeur d'usage, à remplacer… »). */
   source?: string;

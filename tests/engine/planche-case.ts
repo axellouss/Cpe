@@ -55,12 +55,6 @@ export interface CaseOptions {
   noTitleBlock?: boolean;
   /** Retirer les compositions. */
   noCompositions?: boolean;
-  /**
-   * Ne garder que les noms de pièces comme textes de feuille. Par défaut, 12 textes de cotes fictifs s'y ajoutent,
-   * comme sur une vraie planche (des centaines de cotes) : le signal faible « aucune mention d'existant » ne joue
-   * qu'à partir de 20 textes lus.
-   */
-  sparseTexts?: boolean;
 }
 
 export interface PlancheCase {
@@ -240,7 +234,6 @@ export function plancheA1(truth: Record<string, unknown>, options: CaseOptions =
         confidence: 0.85,
       }));
       const texts: PlanText[] = rooms.map((r) => ({ text: r.name, x: r.at?.x ?? 0, y: r.at?.y ?? 0 }));
-      if (!options.sparseTexts) for (let i = 0; i < 12; i++) texts.push({ text: `${(1 + i / 10).toFixed(2).replace('.', ',')}`, x: i, y: 0 });
       const st = storeys[v.level ?? 0]!;
       const sheet: PlanSheet = {
         id: `sheet-${v.level}`,

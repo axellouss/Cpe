@@ -369,7 +369,6 @@ export function documentFromTruth(truth: Truth, options: DocOptions = {}): PlanD
       return d;
     });
     const texts: PlanText[] = rooms.map((r) => ({ text: r.name, x: r.at?.x ?? 0, y: r.at?.y ?? 0 }));
-    for (let i = 0; i < 24; i++) texts.push({ text: `${(1 + i / 10).toFixed(2).replace('.', ',')}`, x: i, y: 0 });
     const bb = v.building_bbox_pt ?? v.bbox_pt;
     const den = v.scale_den ?? truth.scale_den;
     const sheet: PlanSheet = {

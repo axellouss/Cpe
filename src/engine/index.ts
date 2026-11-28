@@ -85,8 +85,9 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
 // ───────────────────────────── Compléments (hors contrat initial) ─────────────────────────────
 
 export { basementSheetIds, isBasementSheetName, orderSheetsBottomUp, proposeTopClosure, rescaleStorey, restoreFootprint, roomsOutsideOutline, pickRoomArea } from './storey';
-export { DEFAULT_CONSTRUCTION_IDS, DEFAULT_WINDOW_TYPE_ID } from './defaults';
-export { FINDING_CODES, findingText, type FindingCode } from './messages';
+export { DEFAULT_CONSTRUCTION_IDS, DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
+export { doubtDecision } from './doubtAnswer';
+export { FINDING_CODES, countedKey, countedText, findingText, type FindingCode } from './messages';
 export { weakest } from './provenance';
 // Dossier CPE : ordre « expert », hauteurs d'enveloppe, pré-calcul U / Uw, matériaux, doutes.
 export { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes, type EnvelopeHeights } from './derive';

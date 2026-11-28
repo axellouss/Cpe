@@ -25,7 +25,7 @@ import type { BBox, Lang, PlanSheet, Project, ProjectAnswers, Sourced } from '..
 import { formatNumber, t } from '../i18n';
 import { deriveSheets } from './derive';
 import { constructionFromComposition, dominantInsulation, isEnvelopeComposition } from './materials';
-import './messages';
+import { countedText } from './messages';
 import { partyEvidence, readsDetached } from './party';
 import { heightFromOf, type OpeningHeights } from './provenance';
 import { computeU } from './uvalue';
@@ -189,6 +189,11 @@ export interface Doubt {
   signals: Signal[];
   /** Endroit de la planche qui appuie la question (page à partir de 1, boîte en uf), quand il est connu. */
   where?: { page: number; box: BBox; sheetId?: string | null };
+  /**
+   * Endroit de chaque ligne de `details`, dans le même ordre (null quand il n'est pas connu) : pour la question des
+   * matériaux, le bloc de composition de la couche douteuse. Absent quand aucune ligne n'a d'endroit.
+   */
+  detailWhere?: ({ page: number; box: BBox; sheetId?: string | null } | null)[];
   /** Où corriger sur le plan : étage (Storey.id) et outil de l'éditeur concernés. */
   fix?: { storeyId: string | null; step: 'scale' | 'outline' | 'rooms' | 'boundary' | 'opening' | 'height' | 'north' };
   /**
@@ -233,6 +238,9 @@ interface Draft {
   /** Libellés de ces choix propres (sinon `doubt.<id>.option.<valeur>`). */
   optionLabels?: Readonly<Record<string, string>>;
   parts?: DoubtPart[];
+  /** Endroit propre à cette question (il prime sur celui du catalogue) et endroit de chaque ligne de détail. */
+  place?: Where | null;
+  detailWhere?: (Where | null)[];
 }
 
 const NOT_APPLICABLE: Draft = { signals: [], applicable: false, answered: false };
@@ -273,16 +281,17 @@ export function collectDoubts(reading: SheetReading | undefined, project: Projec
       impact: spec.impact,
       grouped: spec.grouped,
       datum: t(lang, `doubt.${spec.id}.datum`),
-      question: t(lang, d.questionKey ?? `doubt.${spec.id}.question`, d.params ?? {}),
+      question: countedText(lang, d.questionKey ?? `doubt.${spec.id}.question`, d.params ?? {}),
       proposal: proposal ? { value: proposal, label: choiceLabel(spec.id, proposal, lang) } : null,
       options: (d.options ?? spec.options).map((v) => ({ value: v, label: d.optionLabels?.[v] ?? choiceLabel(spec.id, v, lang) })),
       details: d.details ?? [],
       ...(d.parts && d.parts.length > 0 ? { parts: d.parts } : {}),
+      ...(d.detailWhere && d.detailWhere.some((w) => w !== null) ? { detailWhere: d.detailWhere } : {}),
       effect: d.effect?.text ?? null,
       effectShare: d.effect?.share ?? null,
       confidence: Math.round(e.confidence * 100) / 100,
       signals: d.signals,
-      ...placeOf(spec.id, ctx),
+      ...placeOf(spec.id, ctx, d.place ?? null),
     });
   }
   const rank: Record<Impact, number> = { high: 0, medium: 1, low: 2 };
@@ -354,9 +363,9 @@ const FIX_STEP: Partial<Record<DoubtId, FixStep>> = {
  * l'équipement, du cartouche, de la vue) et étage à ouvrir pour la corriger : celui de la feuille où le doute a été
  * vu, sinon le premier étage. Rien d'inventé : sans endroit connu, `where` est absent.
  */
-function placeOf(id: DoubtId, ctx: Ctx): Pick<Doubt, 'where' | 'fix'> {
+function placeOf(id: DoubtId, ctx: Ctx, own: Where | null = null): Pick<Doubt, 'where' | 'fix'> {
   const r = ctx.reading;
-  const found: Where[] = [];
+  const found: Where[] = own && validBox(own.box) ? [own] : [];
   const put = (page: number | null | undefined, box: BBox | null | undefined, sheetId: string | null = null): void => {
     if (found.length === 0 && validBox(box)) found.push({ page: page ?? 1, box, sheetId });
   };
@@ -502,10 +511,17 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     if (ctx.project.answers.occasion) return ANSWERED;
     const r = ctx.reading;
     const signals = fromRead(r?.titleBlock?.occasion, 'title-block', 'title-block.occasion');
-    if (ctx.texts.length >= 20) {
-      // Vocabulaire d'un projet sur l'existant. « Existant » seul ne compte pas : une planche de construction neuve
-      // le porte souvent pour ce qui l'entoure (terrain, canalisation, immeuble voisin existants).
-      const existing = ctx.texts.some((x) => /a demolir|demoli|bestand(?!teil)|abbruch|renovation|transformation|umbau|sanierung/.test(norm(x)));
+    // Le texte de la planche a-t-il été LU ? Critère de structure, pas de nombre : un cartouche lu, ou des pièces
+    // nommées lues sur un plan. Sans l'un ni l'autre (dessin seul, texte non extrait), l'absence de vocabulaire de
+    // l'existant ne prouve rien et le signal ne joue pas.
+    const tb = r?.titleBlock ?? null;
+    const textRead = tb !== null || ctx.plans.some((s) => s.detected.rooms.some((x) => isRoomName(x.name)));
+    if (textRead) {
+      // Vocabulaire d'un projet sur l'existant, cherché aussi dans l'objet et la phase du cartouche. « Existant » seul
+      // ne compte pas : une planche de construction neuve le porte souvent pour ce qui l'entoure (terrain,
+      // canalisation, immeuble voisin existants).
+      const texts = [...ctx.texts, tb?.project ?? '', tb?.phase ?? ''].filter((x) => x !== '');
+      const existing = texts.some((x) => /a demolir|demoli|bestand(?!teil)|abbruch|renovation|transformation|umbau|sanierung/.test(norm(x)));
       signals.push(existing ? sig('plan-text', 'strong', 'existing', 'text.existing') : sig('plan-text', 'weak', 'new', 'text.no-existing'));
     }
     if ((r?.elevations ?? []).length > 0) signals.push(sig('facade-drawing', 'weak', 'new', 'elevations.whole'));
@@ -694,7 +710,19 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const built = comps.map((rc, i) => constructionFromComposition(rc, { id: `doubt-${i}`, lang, projectInsulation: fallback }));
     const layers = built.reduce((n, c) => n + (c.layers ?? []).length, 0);
     const details: string[] = [];
-    for (const c of built) for (const l of c.layers ?? []) if (l.doubt) details.push(`${c.name} — ${l.planText ?? l.name} : ${l.doubt}`);
+    // Endroit de chaque ligne : le premier endroit connu du bloc de composition de la couche.
+    const detailWhere: (Where | null)[] = [];
+    const blockAt = (rc: (typeof comps)[number]): Where | null => {
+      const o = rc.occurrences.find((x) => validBox(x.box));
+      return o ? { page: o.page ?? 1, box: o.box!, sheetId: null } : null;
+    };
+    built.forEach((c, i) => {
+      for (const l of c.layers ?? []) {
+        if (!l.doubt) continue;
+        details.push(`${c.name} — ${l.planText ?? l.name} : ${l.doubt}`);
+        detailWhere.push(blockAt(comps[i]!));
+      }
+    });
     // Éléments de l'enveloppe sans composition lue.
     const types = new Set(comps.map((c) => c.element));
     const missing: string[] = [];
@@ -707,7 +735,10 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     need(rows.some((r) => r.kind === 'floor' && r.boundary === 'ground'), 'floor-on-ground', 'floorGround');
     need(rows.some((r) => r.kind === 'floor' && r.boundary === 'unheated'), 'floor-to-unheated', 'floorUnheated');
     need(rows.some((r) => r.kind === 'roof'), 'roof', 'roof');
-    for (const m of missing) details.push(t(lang, 'doubt.materials.missing', { element: m }));
+    for (const m of missing) {
+      details.push(t(lang, 'doubt.materials.missing', { element: m }));
+      detailWhere.push(null);
+    }
     // Effet chiffré : sensibilité du U du mur à la λ de son isolant (+10 %).
     let effect: Draft['effect'] = null;
     const wall = built.find((c) => c.luxeebType === 'aussenwand' && c.u);
@@ -725,6 +756,9 @@ const COLLECTORS: Record<DoubtId, Collector> = {
       ...(layers === 0 ? { questionKey: 'doubt.materials.questionMissing' } : {}),
       proposal: null,
       details,
+      detailWhere,
+      // La question pointe la PREMIÈRE paroi douteuse (et non le premier bloc lu, souvent la toiture).
+      place: detailWhere.find((w): w is Where => w !== null) ?? null,
       effect,
     };
   },
@@ -890,7 +924,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
         questionKey: 'doubt.opening-heights.questionConvention',
         options: ['plan', 'plan+5', 'elevation'],
         proposal: 'plan',
-        details: [t(lang, 'doubt.opening-heights.detail.convention', { count: n, gap: formatNumber(Math.max(...gaps), 0) })],
+        details: [countedText(lang, 'doubt.opening-heights.detail.convention', { count: n, gap: formatNumber(Math.max(...gaps), 0) })],
       };
     }
     // Fenêtres dont la hauteur est une valeur d'usage (les portes gardent leur hauteur de porte, étiquetée hypothèse).

@@ -327,7 +327,7 @@ describe('buildGuide — enveloppe', () => {
     expect(fr.pasteBlock).toBe(ENVELOPE_BLOCK);
     expect(fr.pasteHint).toContain('À essayer');
     expect(fr.pasteHint).toContain('« Anzahl »');
-    expect(fr.pasteHint).toContain('6 ligne(s) × 4 colonnes');
+    expect(fr.pasteHint).toContain('6 lignes × 4 colonnes');
     expect(fr.pasteHint).toContain("n'a pas été vérifié");
     expect(fr.pasteHint).toContain('recopiez ligne par ligne');
     expect(fr.pasteHint).toContain('« Abzug »');

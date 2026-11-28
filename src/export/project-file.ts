@@ -354,7 +354,7 @@ const readStorey: Reader<Storey> = (value, path) => {
   const outline = field(o, 'outline', path, listOf(readVec2));
   const edges = field(o, 'edges', path, listOf(readEdge));
   // Invariant du contrat : une condition aux limites par côté du contour.
-  if (edges.length !== outline.length) fail('export.file.length', { path: `${path}.edges`, found: edges.length, expected: outline.length });
+  if (edges.length !== outline.length) fail(edges.length === 1 ? 'export.file.length.one' : 'export.file.length', { path: `${path}.edges`, found: edges.length, expected: outline.length });
   const storey: Storey = {
     id: field(o, 'id', path, asString),
     name: field(o, 'name', path, asString),

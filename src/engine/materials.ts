@@ -264,7 +264,8 @@ function layerFromRead(
   }
   if (key === 'inconnu') doubts.push(texts.unknown);
   else if (lambda === null) doubts.push(texts.noLambda);
-  if (key === 'beton' && isWall) doubts.push(texts.concreteWall);
+  // Une seule fois la même demande : le lecteur pose déjà la question « blocs ou coulé ? » pour un « béton » de mur.
+  if (key === 'beton' && isWall && !l.doubt) doubts.push(texts.concreteWall);
   // Épaisseur absente ou illisible : la couche reste dans l'élément et BLOQUE le pré-calcul (thicknessUnknown).
   // Seule exception : une couche de la famille « exclue » (film…) sans épaisseur, qui ne compte pas (épaisseur 0).
   const excluded = library[key].family === 'excluded';

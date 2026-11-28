@@ -196,6 +196,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.value.noInsulation': 'aucune isolation ajoutée',
     'export.value.slots': '{count} types pour {max} emplacements',
     'export.value.noTest': "pas de test d'étanchéité",
+    'export.value.n50ClassA': '0,6 1/h (option « classe A+ ou A avec ventilation »)',
     'export.value.efh': '{term} — maison unifamiliale',
     'export.value.mfh': "MFH — immeuble collectif (choisir l'entrée MFH de la liste)",
     'export.value.occasionNew': 'Bâtiment neuf — par exemple « {term} », selon le cas',
@@ -285,11 +286,17 @@ export const EXPORT_MESSAGES: Dictionary = {
 
     // ── Guide : collage ──
     'export.paste.envelope':
-      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} ligne(s) × 4 colonnes ({columns}). Le collage en bloc dans le classeur protégé n'a pas été vérifié : si Excel refuse ou décale les valeurs, annulez (Ctrl+Z) et recopiez ligne par ligne. L'élément (liste déroulante) et les « x » de la colonne « {deduct} » se saisissent toujours à la main.",
+      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} lignes × 4 colonnes ({columns}). Le collage en bloc dans le classeur protégé n'a pas été vérifié : si Excel refuse ou décale les valeurs, annulez (Ctrl+Z) et recopiez ligne par ligne. L'élément (liste déroulante) et les « x » de la colonne « {deduct} » se saisissent toujours à la main.",
+    'export.paste.envelope.one':
+      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} ligne × 4 colonnes ({columns}). Le collage en bloc dans le classeur protégé n'a pas été vérifié : si Excel refuse ou décale les valeurs, annulez (Ctrl+Z) et recopiez ligne par ligne. L'élément (liste déroulante) et les « x » de la colonne « {deduct} » se saisissent toujours à la main.",
     'export.paste.zones':
-      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} ligne(s) × 4 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
+      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} lignes × 4 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
+    'export.paste.zones.one':
+      "À essayer : cliquez la première cellule libre de la colonne « {first} », puis collez (Ctrl+V) — {count} ligne × 4 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
     'export.paste.volumes':
-      "À essayer : cliquez la première cellule libre de la colonne « {first} » du tableau des volumes, puis collez (Ctrl+V) — {count} ligne(s) × 5 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
+      "À essayer : cliquez la première cellule libre de la colonne « {first} » du tableau des volumes, puis collez (Ctrl+V) — {count} lignes × 5 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
+    'export.paste.volumes.one':
+      "À essayer : cliquez la première cellule libre de la colonne « {first} » du tableau des volumes, puis collez (Ctrl+V) — {count} ligne × 5 colonnes ({columns}). Non vérifié sur le classeur protégé : en cas de refus ou de décalage, annulez (Ctrl+Z) et recopiez ligne par ligne.",
     'export.paste.none': "Pas de bloc à coller : chaque type se crée à la main dans l'outil.",
     'export.paste.empty': 'Aucune ligne à reporter.',
 
@@ -371,7 +378,9 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.file.type': 'Fichier de projet invalide : « {path} » doit être {expected} (trouvé : {found}).',
     'export.file.enum': 'Fichier de projet invalide : « {path} » vaut « {value} » ; valeurs admises : {allowed}.',
     'export.file.length':
-      'Fichier de projet invalide : « {path} » compte {found} élément(s) au lieu de {expected} (un par côté du contour).',
+      'Fichier de projet invalide : « {path} » compte {found} éléments au lieu de {expected} (un par côté du contour).',
+    'export.file.length.one':
+      'Fichier de projet invalide : « {path} » compte {found} élément au lieu de {expected} (un par côté du contour).',
     'export.file.tooLong': 'Fichier de projet invalide : « {path} » compte {found} éléments (maximum : {max}).',
     'export.file.unexpected': "Le fichier de projet n'a pas pu être lu ({detail}).",
     'export.file.expected.string': 'un texte',
@@ -403,7 +412,10 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.dossier.thermalBridges.detailed': 'Calcul détaillé',
     'export.dossier.thermalMass.heavy': 'Construction lourde',
     'export.dossier.thermalMass.other': 'Autre : à choisir dans l’outil',
-    'export.dossier.fxObserved': 'Facteur affiché par LuxEeB-Tool dans un CPE de référence : l’outil le fixe lui-même',
+    'export.dossier.fxObserved': 'Facteur affiché par LuxEeB-Tool dans un CPE de référence (local non chauffé de type garage) : à vérifier dans l’outil',
+    'export.dossier.fxTool': 'Fx = 1,00 contre l’air extérieur : valeur fixée par LuxEeB-Tool',
+    'export.dossier.n50Tool': 'n50 = 0,6 : valeur que l’outil associe à l’option « classe A+ ou A avec ventilation »',
+    'export.dossier.toChoose': 'À choisir dans LuxEeB-Tool : aucune valeur proposée pour ce générateur',
     'export.dossier.lambdaMissing': 'λ à choisir dans la base de matériaux de LuxEeB-Tool',
     'export.dossier.thicknessMissing': 'Épaisseur non lue sur le plan : à mesurer ou à saisir',
     'export.dossier.note.slots': '{count} éléments pour {max} emplacements dans l’outil : regroupez des éléments.',
@@ -638,6 +650,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.value.noInsulation': 'keine nachträgliche Dämmung',
     'export.value.slots': '{count} Typen für {max} Plätze',
     'export.value.noTest': 'kein Luftdichtheitstest',
+    'export.value.n50ClassA': '0,6 1/h (Option „Klasse A+ oder A mit Lüftung“)',
     'export.value.efh': '{term} — Einfamilienhaus',
     'export.value.mfh': 'MFH — Mehrfamilienhaus (den MFH-Eintrag der Liste wählen)',
     'export.value.occasionNew': 'Neubau — zum Beispiel „{term}“, je nach Fall',
@@ -726,11 +739,17 @@ export const EXPORT_MESSAGES: Dictionary = {
 
     // ── Eingabehilfe: Einfügen ──
     'export.paste.envelope':
-      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeile(n) × 4 Spalten ({columns}). Das blockweise Einfügen in die geschützte Arbeitsmappe ist nicht geprüft: Lehnt Excel ab oder verrutschen Werte, machen Sie es rückgängig (Strg+Z) und übertragen Sie Zeile für Zeile. Das Bauteil (Auswahlliste) und die „x“ in der Spalte „{deduct}“ tragen Sie immer von Hand ein.',
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeilen × 4 Spalten ({columns}). Das blockweise Einfügen in die geschützte Arbeitsmappe ist nicht geprüft: Lehnt Excel ab oder verrutschen Werte, machen Sie es rückgängig (Strg+Z) und übertragen Sie Zeile für Zeile. Das Bauteil (Auswahlliste) und die „x“ in der Spalte „{deduct}“ tragen Sie immer von Hand ein.',
+    'export.paste.envelope.one':
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeile × 4 Spalten ({columns}). Das blockweise Einfügen in die geschützte Arbeitsmappe ist nicht geprüft: Lehnt Excel ab oder verrutschen Werte, machen Sie es rückgängig (Strg+Z) und übertragen Sie Zeile für Zeile. Das Bauteil (Auswahlliste) und die „x“ in der Spalte „{deduct}“ tragen Sie immer von Hand ein.',
     'export.paste.zones':
-      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeile(n) × 4 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeilen × 4 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
+    'export.paste.zones.one':
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ anklicken und einfügen (Strg+V) — {count} Zeile × 4 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
     'export.paste.volumes':
-      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ der Volumentabelle anklicken und einfügen (Strg+V) — {count} Zeile(n) × 5 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ der Volumentabelle anklicken und einfügen (Strg+V) — {count} Zeilen × 5 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
+    'export.paste.volumes.one':
+      'Zum Ausprobieren: erste freie Zelle der Spalte „{first}“ der Volumentabelle anklicken und einfügen (Strg+V) — {count} Zeile × 5 Spalten ({columns}). An der geschützten Arbeitsmappe nicht geprüft: Bei Ablehnung oder Versatz rückgängig machen (Strg+Z) und Zeile für Zeile übertragen.',
     'export.paste.none': 'Kein Block zum Einfügen: Jeder Typ wird im Tool von Hand angelegt.',
     'export.paste.empty': 'Keine Zeilen zu übertragen.',
 
@@ -811,7 +830,9 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.file.type': 'Projektdatei ungültig: „{path}“ muss {expected} sein (gefunden: {found}).',
     'export.file.enum': 'Projektdatei ungültig: „{path}“ hat den Wert „{value}“; zulässig sind: {allowed}.',
     'export.file.length':
-      'Projektdatei ungültig: „{path}“ enthält {found} Element(e) statt {expected} (eines je Seite des Umrisses).',
+      'Projektdatei ungültig: „{path}“ enthält {found} Elemente statt {expected} (eines je Seite des Umrisses).',
+    'export.file.length.one':
+      'Projektdatei ungültig: „{path}“ enthält {found} Element statt {expected} (eines je Seite des Umrisses).',
     'export.file.tooLong': 'Projektdatei ungültig: „{path}“ enthält {found} Elemente (Maximum: {max}).',
     'export.file.unexpected': 'Die Projektdatei konnte nicht gelesen werden ({detail}).',
     'export.file.expected.string': 'ein Text',
@@ -843,7 +864,10 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.dossier.thermalBridges.detailed': 'Detaillierter Nachweis',
     'export.dossier.thermalMass.heavy': 'Schwere Bauweise',
     'export.dossier.thermalMass.other': 'Andere: im Werkzeug wählen',
-    'export.dossier.fxObserved': 'Faktor, den LuxEeB-Tool in einem Referenzpass zeigt: das Werkzeug setzt ihn selbst',
+    'export.dossier.fxObserved': 'Faktor, den LuxEeB-Tool in einem Referenzpass zeigt (unbeheizter Raum wie eine Garage): im Werkzeug prüfen',
+    'export.dossier.fxTool': 'Fx = 1,00 gegen Außenluft: von LuxEeB-Tool festgelegt',
+    'export.dossier.n50Tool': 'n50 = 0,6: Wert, den das Werkzeug der Option „Klasse A+ oder A mit Lüftung“ zuordnet',
+    'export.dossier.toChoose': 'Im LuxEeB-Tool wählen: für diesen Wärmeerzeuger kein Wert vorgeschlagen',
     'export.dossier.lambdaMissing': 'λ in der Materialdatenbank von LuxEeB-Tool wählen',
     'export.dossier.thicknessMissing': 'Dicke nicht im Plan gelesen: messen oder eingeben',
     'export.dossier.note.slots': '{count} Bauteile für {max} Plätze im Tool: Bauteile zusammenfassen.',
