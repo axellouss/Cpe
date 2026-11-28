@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import { cleanText, luxeebNumber, termLabel } from './format';
 import { LUXEEB_PROJECT } from './luxeeb-terms';
 import './messages';
+import { fanPowerText, flowOutOfRange, flowText, recoveryText } from './ventilation-text';
 
 /** Libellé traduit d'une valeur d'énumération ; null si la valeur est absente ; la valeur brute si elle est inconnue. */
 export function enumText(lang: Lang, group: string, value: string | null | undefined): string | null {
@@ -61,7 +62,20 @@ export function answerProvenance(answers: ProjectAnswers, ...keys: string[]): An
   // Hypothèse de construction neuve : toujours une hypothèse, même confirmée par une mention de la planche (sa
   // confiance le dit) — jamais présentée comme lue.
   const assumed = hows.some((h) => h.assumption === 'new-build');
+  // Absence déduite (« pas de panneaux » faute d'en voir) : rien n'est écrit sur la planche, c'est une hypothèse.
+  if (keys.some((k) => inferredAbsence(answers, k))) return { from: 'default', confidence: 0, source: weakest.source };
   return { from: assumed || !(weakest.confidence > 0) ? 'default' : 'plan', confidence: weakest.confidence, source: weakest.source };
+}
+
+/**
+ * Équipements dont la planche ne peut dire que la PRÉSENCE : un « non » seulement proposé (aucun panneau vu, aucune
+ * mention) n'est écrit nulle part. Il reste une hypothèse tant que l'utilisateur ne l'a pas confirmé.
+ */
+const PRESENCE_ONLY: readonly string[] = ['photovoltaic', 'solarThermal'];
+
+/** Vrai pour un « non » d'équipement que la lecture a seulement déduit de l'absence de mention. */
+export function inferredAbsence(answers: ProjectAnswers, key: string): boolean {
+  return PRESENCE_ONLY.includes(key) && answers.proposed?.[key] !== undefined && (answers as unknown as Record<string, unknown>)[key] === false;
 }
 
 /** Une donnée du projet, telle qu'elle figure dans le CSV et le dossier. */
@@ -75,6 +89,11 @@ export interface ProjectFact {
    * (valeur d'usage, « je ne sais pas »), null si rien n'est renseigné.
    */
   from: Provenance | null;
+  /**
+   * Vrai pour une valeur FIXÉE PAR L'OPTION de LuxEeB-Tool que l'utilisateur a choisie (n50 = 0,6 de l'option
+   * « classe A ») : ni lue, ni saisie, ni supposée ; `from` vaut alors 'calc'. À écrire « fixé par l'outil ».
+   */
+  tool?: boolean;
 }
 
 /** Toutes les réponses de l'expert, dans l'ordre de la saisie LuxEeB-Tool (projet, enveloppe, installations). */
@@ -105,9 +124,23 @@ export function projectFacts(project: Project, lang: Lang): ProjectFact[] {
   add('emission', t(lang, 'export.fact.emission'), enumText(lang, 'emission', a.heatEmission), 'user', 'heatEmission');
   add('hotWater', t(lang, 'export.fact.hotWater'), enumText(lang, 'hotWater', a.hotWater), 'user', 'hotWater');
   add('ventilation', t(lang, 'export.fact.ventilation'), enumText(lang, 'ventilation', a.ventilation), 'user', 'ventilation');
+  if (a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust') {
+    // Installation mécanique : appareil, débit, rendement, puissance, avec les mêmes noms et écritures que le dossier ;
+    // un débit hors de la plage certifiée de l'appareil est dit à côté de l'appareil.
+    const out = flowOutOfRange(a, lang);
+    const num = (v: number | null | undefined, text: (x: number) => string): string | null => (v === null || v === undefined || !Number.isFinite(v) ? null : text(v));
+    const unit = cleanText(a.ventilationUnit ?? '');
+    add('ventilationUnit', t(lang, 'export.dossier.proposed.ventilationUnit'), unit ? (out ? `${unit} (${out.text})` : unit) : null, 'user', 'ventilationUnit');
+    add('ventilationFlow', t(lang, 'export.dossier.proposed.ventilationFlow'), num(a.ventilationFlow, flowText), 'user', 'ventilationFlow');
+    if (a.ventilation === 'balanced-hr') add('heatRecovery', t(lang, 'export.dossier.proposed.heatRecovery'), num(a.heatRecovery, recoveryText), 'user', 'heatRecovery');
+    add('fanPower', t(lang, 'export.dossier.proposed.fanPower'), num(a.fanPower, fanPowerText), 'user', 'fanPower');
+  }
   if (a.airtightness === 'class-a-with-ventilation') {
-    // Option de l'outil : n50 = 0,6 fixé par LuxEeB-Tool, choisi par l'utilisateur (ou proposé).
-    add('n50', t(lang, 'export.fact.n50'), t(lang, 'export.value.n50ClassA'), 'user', 'airtightness');
+    // Option de l'outil : n50 = 0,6 est FIXÉ par LuxEeB-Tool. Option choisie par l'utilisateur : base « outil » (jamais
+    // « vous ») ; option seulement proposée (supposée ou lue) : n50 garde la provenance de la proposition, comme le dossier.
+    const how = answerProvenance(a, 'airtightness').from;
+    const text = cleanText(t(lang, 'export.value.n50ClassA'));
+    facts.push(how === 'user' ? { key: 'n50', label: t(lang, 'export.fact.n50'), value: text, from: 'calc', tool: true } : { key: 'n50', label: t(lang, 'export.fact.n50'), value: text, from: how });
   } else if (a.n50 === null || !Number.isFinite(a.n50)) {
     // null = pas de test (contrat) : c'est une hypothèse par défaut tant que l'expert ne l'a pas confirmée.
     add('n50', t(lang, 'export.fact.n50'), t(lang, 'export.value.noTest'), 'default');

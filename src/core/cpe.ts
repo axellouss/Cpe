@@ -446,6 +446,12 @@ export interface DossierColumn {
   /** Libellé de l'outil (allemand) et traduction. */
   de: string;
   fr: string;
+  /**
+   * Colonne qui NOMME la ligne (numéro, nom, type d'élément, repère) : ses cellules ne sont pas des valeurs lues,
+   * saisies ou supposées. La confiance d'une ligne se juge sur les autres colonnes (une porte dont le U est supposé
+   * est une hypothèse, même si son nom et son numéro sont « calculés »). Absent = colonne de valeur.
+   */
+  identifier?: true;
 }
 
 export interface DossierTable {

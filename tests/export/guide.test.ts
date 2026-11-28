@@ -686,7 +686,9 @@ describe('buildGuide — reste à saisir à la main', () => {
     project.answers.ventilation = 'balanced-hr';
     const s = section(buildGuide(makeSheets(), project, 'de'), 'remaining');
     const withCopy = s.items.filter((i) => i.copy !== '').map((i) => [i.key, i.copy]);
+    // La durée de fonctionnement (24 h/j) d'une installation mécanique est une vraie valeur de la feuille de ventilation.
     expect(withCopy).toEqual([
+      ['remaining.ventilationHours', '24'],
       ['remaining.n50', '1,50'],
       ['remaining.heatingYear', '2012'],
     ]);

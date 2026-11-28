@@ -3,13 +3,14 @@
  * Un seul fichier, plusieurs tableaux séparés par une ligne vide et précédés de leur titre,
  * dans l'ordre de saisie de LuxEeB-Tool (les tableaux sont ceux du guide, avec provenance et remarque).
  */
-import { bilingual, LUXEEB_COLUMNS, type DossierValue } from '../core/cpe';
+import { bilingual, LUXEEB_COLUMNS, type DossierColumn, type DossierValue } from '../core/cpe';
 import type { Lang, LuxeebSheets, Project, Provenance } from '../core/types';
 import { t } from '../i18n';
 import { projectFacts, yesNoText } from './answers';
 import { buildDossier } from './dossier';
-import { excelSafeText, luxeebNumber, provenanceLabel, roomAreaNote, weakestProvenance } from './format';
+import { excelSafeText, luxeebNumber, provenanceLabel, roomAreaNote } from './format';
 import { buildGuide } from './guide';
+import { presentedProject } from './presented';
 import type { GuideTable } from './index';
 import { LUXEEB_SHEET } from './luxeeb-terms';
 import './messages';
@@ -68,8 +69,30 @@ function areaLayout(table: GuideTable, sheets: LuxeebSheets, lang: Lang): { colu
   };
 }
 
+/** Rang d'une base dans la colonne de provenance du dossier : du plus faible au plus fort. */
+const BASIS_ORDER: readonly (Provenance | 'tool')[] = ['estimate', 'default', 'plan', 'calc', 'tool', 'user'];
+
+/**
+ * Provenance d'une ligne (ou d'un champ) du dossier dans le CSV : chaque base PRÉSENTE parmi ses valeurs, de la plus
+ * faible à la plus forte (« lu sur le plan + saisi ou confirmé par l'expert » pour une fenêtre aux cotes lues et au
+ * Ug saisi) ; une valeur fixée par l'outil (Fx = 1,00, n50 de l'option « classe A ») est dite « fixé par l'outil ».
+ * Les colonnes qui NOMMENT la ligne (numéro, nom, type) ne comptent pas, sauf s'il n'y a qu'elles.
+ */
+function provenanceOfCells(cells: readonly DossierValue[], lang: Lang, columns?: readonly DossierColumn[]): string {
+  const filled = cells.map((c, i) => ({ c, naming: !!columns?.[i]?.identifier })).filter(({ c }) => c.text !== '' && c.from !== null);
+  const values = filled.filter((x) => !x.naming).map((x) => x.c);
+  const counted = values.length > 0 ? values : filled.map((x) => x.c);
+  if (counted.length === 0) return provenanceLabel(null, lang);
+  const bases = new Set(counted.map((c) => (c.basis === 'tool' ? 'tool' : c.from!)));
+  return BASIS_ORDER.filter((b) => bases.has(b))
+    .map((b) => (b === 'tool' ? t(lang, 'export.basis.tool') : provenanceLabel(b, lang)))
+    .join(' + ');
+}
+
 /** Tout le relevé en CSV (séparateur « ; », virgule décimale, UTF-8 avec BOM pour Excel). */
-export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang): string {
+export function sheetsToCsv(sheets: LuxeebSheets, input: Project, lang: Lang): string {
+  // Même projet que le dossier et le guide (ventilation supposée recalée sur An, sources honnêtes).
+  const project = presentedProject(input, lang);
   const lines: string[] = [];
   const blank = (): void => {
     lines.push('');
@@ -85,7 +108,7 @@ export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang):
   lines.push(line([t(lang, 'export.csv.section.project')]));
   lines.push(line([t(lang, 'export.common.field'), t(lang, 'export.common.value'), provenanceHeader]));
   for (const fact of projectFacts(project, lang)) {
-    lines.push(line([fact.label, fact.value || t(lang, 'export.common.missing'), provenanceLabel(fact.from, lang)]));
+    lines.push(line([fact.label, fact.value || t(lang, 'export.common.missing'), fact.tool ? t(lang, 'export.basis.tool') : provenanceLabel(fact.from, lang)]));
   }
   blank();
 
@@ -151,12 +174,11 @@ export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang):
   // Dossier CPE : un tableau par feuille de LuxEeB-Tool, colonnes de l'outil, puis provenance, confiance, source, doute.
   const dossier = buildDossier(project, [], lang, { derived: sheets });
   const extra = [provenanceHeader, t(lang, 'export.dossier.col.confidence'), t(lang, 'export.dossier.col.source'), t(lang, 'export.dossier.col.doubt')];
-  const meta = (cells: readonly DossierValue[]): string[] => {
-    const from = weakestProvenance(cells.map((c) => c.from).filter((f): f is Provenance => f !== null));
+  const meta = (cells: readonly DossierValue[], columns?: readonly DossierColumn[]): string[] => {
     const confidences = cells.map((c) => c.confidence).filter((c): c is number => c !== null);
     const unique = (list: (string | undefined | null)[]): string => [...new Set(list.filter((x): x is string => !!x))].join(' | ');
     return [
-      provenanceLabel(cells.some((c) => c.from !== null) ? from : null, lang),
+      provenanceOfCells(cells, lang, columns),
       confidences.length > 0 ? luxeebNumber(Math.min(...confidences)) : '',
       unique(cells.map((c) => c.source)),
       unique(cells.map((c) => c.doubt)),
@@ -176,7 +198,7 @@ export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang):
       blank();
       lines.push(line([`${heading} (${table.key})`]));
       lines.push(line([...table.columns.map((c) => bilingual(c, lang)), ...extra]));
-      for (const row of table.rows) lines.push(line([...row.cells.map((c) => c.text), ...meta(row.cells)]));
+      for (const row of table.rows) lines.push(line([...row.cells.map((c) => c.text), ...meta(row.cells, table.columns)]));
     }
   }
   blank();

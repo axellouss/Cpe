@@ -12,7 +12,9 @@
  * cellule vide = rien à saisir ; les textes à recopier sont déjà sûrs pour Excel (voir excelSafeText).
  * Convention des valeurs isolées : `copy` vide = rien à coller (liste déroulante ou valeur absente).
  */
-import type { ConstructionSummary, EnvelopeRow, Lang, LuxeebSheets, Project, Provenance, Sourced, WindowSummary } from '../core/types';
+import { LUXEEB_COLUMNS } from '../core/cpe';
+import type { ConstructionSummary, EnvelopeRow, Lang, LuxeebSheets, Project, Provenance, Sourced, WindowSummary, WindowType } from '../core/types';
+import { VENTILATION_HOURS_PER_DAY } from '../engine/ventilation';
 import { t } from '../i18n';
 import { answerProvenance, enumText, generatorText, insulationText, integerText, yesNoText } from './answers';
 import {
@@ -46,6 +48,7 @@ import {
 import './messages';
 import { anProvenance } from './summary';
 import { envelopeDeductLines, envelopePasteBlock, luxeebEnvelopeRows, volumesPasteBlock, zonesPasteBlock } from './paste';
+import { answerOrigin, currentUw, fanPowerText, flowDigits, flowOutOfRange, flowText, presentedProject, recoveryText } from './presented';
 
 /** Affiché à la place d'une valeur isolée absente. */
 const DASH = '—';
@@ -137,6 +140,15 @@ function hintItem(lang: Lang, key: string, label: string, answer: string | null,
 
 function quoteList(lang: Lang, terms: readonly string[]): string {
   return terms.map((term) => (lang === 'de' ? `„${term}“` : `« ${term} »`)).join(', ');
+}
+
+/**
+ * Remarque d'une réponse : d'abord son origine, la même phrase que la source du dossier (« Votre réponse »,
+ * « Hypothèse de construction neuve… », « Proposé par la lecture… »), puis ce qu'il faut faire dans l'outil.
+ */
+function originNote(lang: Lang, project: Project, keys: readonly string[], rest: string): string {
+  const origin = answerOrigin(lang, project.answers, ...keys).text;
+  return [sentence(origin), rest].filter(Boolean).join(' ');
 }
 
 // ───────────────────────────── 1. Projet ─────────────────────────────
@@ -330,12 +342,21 @@ function windowRow(w: WindowSummary, lang: Lang, contributing: readonly Provenan
   };
 }
 
+/**
+ * Uw pré-calculé du relevé (type de fenêtre décrit par sa géométrie, Ug, Uf, Ψ) refait sur les valeurs actuelles du
+ * projet (export/presented) : un Uf effacé n'y laisse jamais l'ancien Uw. Les autres Uw sont ceux du relevé.
+ */
+function withCurrentUw(w: WindowSummary, types: readonly WindowType[]): WindowSummary {
+  const type = types.find((x) => x.id === w.windowTypeId);
+  return type?.geometry && w.uw ? { ...w, uw: currentUw(type) } : w;
+}
+
 function windowsSection(sheets: LuxeebSheets, project: Project, lang: Lang): GuideSection {
   const W = LUXEEB_WINDOWS;
   const items: GuideItem[] = [];
   const generation = enumText(lang, 'windowGeneration', project.answers.windowGeneration);
   if (generation !== null) {
-    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', answerProvenance(project.answers, 'windowGeneration').from, t(lang, 'export.note.windowGeneration')));
+    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', answerProvenance(project.answers, 'windowGeneration').from, originNote(lang, project, ['windowGeneration'], t(lang, 'export.note.windowGeneration'))));
   }
   const table = guideTable(
     'windowTypes',
@@ -349,7 +370,7 @@ function windowsSection(sheets: LuxeebSheets, project: Project, lang: Lang): Gui
       termLabel(lang, W.uWindow, 'export.tr.uWindow', 'W/(m²K)'),
     ],
     [...GUIDE_ASIDE_COLUMNS.windowTypes],
-    sheets.windows.map((w) => windowRow(w, lang, sheets.envelope.filter((r) => r.windowTypeId === w.windowTypeId).map((r) => r.from))),
+    sheets.windows.map((w) => windowRow(withCurrentUw(w, project.model.windowTypes), lang, sheets.envelope.filter((r) => r.windowTypeId === w.windowTypeId).map((r) => r.from))),
     '',
     t(lang, sheets.windows.length > 0 ? 'export.paste.none' : 'export.paste.empty'),
   );
@@ -581,6 +602,62 @@ function checkSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], pr
 
 // ───────────────────────────── 7. Reste à saisir ─────────────────────────────
 
+/** Terme de l'outil sans son unité entre crochets (« Volumenstrom der Anlage VL,i »). */
+function bareTerm(label: { de: string }): string {
+  return label.de.replace(/\s*\[[^\]]*\]$/, '');
+}
+
+/**
+ * Valeurs de la feuille de ventilation (« Berechnung des energetischen Luftwechsels ») : appareil, débit, durée,
+ * rendement, puissance. Chacune porte son origine — la même source que le dossier pour une hypothèse de
+ * construction neuve — et un débit hors de la plage certifiée de l'appareil est signalé à côté de l'appareil.
+ */
+function ventilationItems(project: Project, lang: Lang): GuideItem[] {
+  const a = project.answers;
+  const VT = LUXEEB_COLUMNS.ventilation;
+  const sheet = LUXEEB_SHEET.ventilation;
+  const note = (keys: string[], label: { de: string }, extra?: string): string =>
+    [originNote(lang, project, keys, t(lang, 'export.note.vent.field', { sheet, field: bareTerm(label) })), extra ? sentence(extra) : ''].filter(Boolean).join(' ');
+  const out = flowOutOfRange(a, lang);
+  const items: GuideItem[] = [];
+  const unitLabel = termLabel(lang, bareTerm(VT.unit), 'export.dossier.proposed.ventilationUnit');
+  const unit = cleanText(a.ventilationUnit ?? '');
+  items.push(
+    unit
+      ? item('remaining.ventilationUnit', unitLabel, unit, excelSafeText(unit), answerProvenance(a, 'ventilationUnit').from, note(['ventilationUnit'], VT.unit, out?.text))
+      : missingItem(lang, 'remaining.ventilationUnit', unitLabel),
+  );
+  const flowLabel = termLabel(lang, bareTerm(VT.flow), 'export.dossier.proposed.ventilationFlow', 'm³/h');
+  const flow = a.ventilationFlow;
+  items.push(
+    flow !== null && flow !== undefined && Number.isFinite(flow)
+      ? item('remaining.ventilationFlow', flowLabel, flowText(flow), luxeebNumber(flow, flowDigits(flow)), answerProvenance(a, 'ventilationFlow').from, note(['ventilationFlow'], VT.flow, out?.text))
+      : missingItem(lang, 'remaining.ventilationFlow', flowLabel),
+  );
+  const hours = String(VENTILATION_HOURS_PER_DAY);
+  items.push(
+    item('remaining.ventilationHours', termLabel(lang, bareTerm(VT.hours), 'export.label.ventHours', 'h/d'), t(lang, 'export.value.hours', { value: hours }), hours, answerProvenance(a, 'ventilation').from, note(['ventilation'], VT.hours)),
+  );
+  if (a.ventilation === 'balanced-hr') {
+    const recoveryLabel = termLabel(lang, VT.recovery.de, 'export.dossier.proposed.heatRecovery', '%');
+    const r = a.heatRecovery;
+    // Copié en pourcentage (« 90% ») : Excel le lit 0,90 au format pourcentage, comme l'outil l'affiche.
+    items.push(
+      r !== null && r !== undefined && Number.isFinite(r)
+        ? item('remaining.heatRecovery', recoveryLabel, recoveryText(r), recoveryText(r).replace(/\s/g, ''), answerProvenance(a, 'heatRecovery').from, originNote(lang, project, ['heatRecovery'], t(lang, 'export.note.vent.copyPercent', { sheet, field: VT.recovery.de })))
+        : missingItem(lang, 'remaining.heatRecovery', recoveryLabel),
+    );
+  }
+  const powerLabel = termLabel(lang, bareTerm(VT.power), 'export.dossier.proposed.fanPower', 'W/(m³/h)');
+  const pw = a.fanPower;
+  items.push(
+    pw !== null && pw !== undefined && Number.isFinite(pw)
+      ? item('remaining.fanPower', powerLabel, fanPowerText(pw), luxeebNumber(pw, 2), answerProvenance(a, 'fanPower').from, note(['fanPower'], VT.power))
+      : missingItem(lang, 'remaining.fanPower', powerLabel),
+  );
+  return items;
+}
+
 function remainingSection(project: Project, lang: Lang): GuideSection {
   const a = project.answers;
   const M = LUXEEB_MENU;
@@ -622,18 +699,31 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
           enumText(lang, 'ventilation', a.ventilation) ?? DASH,
           '',
           answerProvenance(a, 'ventilation').from,
-          tr(`export.note.ventilation.${a.ventilation}`, ventilationParams),
+          originNote(lang, project, ['ventilation'], tr(`export.note.ventilation.${a.ventilation}`, ventilationParams)),
         ),
   );
+  // Installation mécanique : les valeurs de la feuille, chacune avec son origine (réponse, lecture, hypothèse).
+  if (a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust') items.push(...ventilationItems(project, lang));
 
   // Étanchéité à l'air
   const n50Label = termLabel(lang, `${VE.airtightnessValue} n50`, 'export.tr.airtightness');
   const n50Params = { choice: VE.airtightnessChoice, field: VE.airtightnessValue };
-  items.push(
-    a.n50 !== null && Number.isFinite(a.n50)
-      ? numberItem('remaining.n50', n50Label, a.n50, '1/h', 'user', tr('export.note.airtightness.value', n50Params))
-      : item('remaining.n50', n50Label, tr('export.value.noTest'), '', 'default', tr('export.note.airtightness.none', n50Params)),
-  );
+  if (a.airtightness === 'class-a-with-ventilation') {
+    // Option de l'outil : son choix a une origine ; n50 = 0,6 est fixé par l'outil (rien à saisir).
+    const option = tr('export.dossier.airtightness.classA');
+    const choiceLabel = termLabel(lang, VE.airtightnessChoice, 'export.dossier.proposed.airtightness');
+    const how = answerProvenance(a, 'airtightness');
+    items.push(item('remaining.airtightness', choiceLabel, option, '', how.from, originNote(lang, project, ['airtightness'], tr('export.note.airtightnessOption', n50Params))));
+    const n50 = item('remaining.n50', n50Label, `${luxeebNumber(0.6)} 1/h`, '', how.from === 'user' ? 'calc' : how.from, tr('export.note.n50Tool', { option, choice: VE.airtightnessChoice }));
+    // Option choisie : n50 est fixé par l'outil (base « outil »), ni lu ni « vous ».
+    items.push(how.from === 'user' ? { ...n50, tool: true } : n50);
+  } else {
+    items.push(
+      a.n50 !== null && Number.isFinite(a.n50)
+        ? numberItem('remaining.n50', n50Label, a.n50, '1/h', 'user', tr('export.note.airtightness.value', n50Params))
+        : item('remaining.n50', n50Label, tr('export.value.noTest'), '', 'default', tr('export.note.airtightness.none', n50Params)),
+    );
+  }
 
   // Autres paramètres
   items.push(
@@ -652,10 +742,17 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       'remaining.emission',
       termLabel(lang, PA.control, 'export.tr.emission'),
       enumText(lang, 'emission', a.heatEmission),
-      tr('export.note.emission', { field: PA.control }),
+      a.heatEmission ? originNote(lang, project, ['heatEmission'], tr('export.note.emission', { field: PA.control })) : tr('export.note.emission', { field: PA.control }),
       answerProvenance(a, 'heatEmission').from,
     ),
   );
+  // Températures de départ / retour (« 35/28 ») : données quand elles sont connues ou supposées.
+  const temps = cleanText(a.emissionTemps ?? '');
+  if (temps) {
+    items.push(
+      item('remaining.emissionTemps', tr('export.dossier.proposed.emissionTemps'), temps, '', answerProvenance(a, 'emissionTemps').from, originNote(lang, project, ['emissionTemps'], tr('export.note.emissionTemps', { sheet: S.heating }))),
+    );
+  }
 
   // Chauffage
   const heatingNote =
@@ -664,7 +761,9 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       : a.occasion === 'new'
         ? tr('export.note.heating.new', { sheet: S.heating, fields: quoteList(lang, [H.system, H.mainDistribution, H.risers, H.generator, H.subsystem, H.carrier]) })
         : tr('export.note.heating.unknown', { sheet: S.heating, sheetExisting: S.heatingExisting });
-  items.push(hintItem(lang, 'remaining.heating', termLabel(lang, M.heating, 'export.tr.heating'), generatorText(lang, project), heatingNote, answerProvenance(a, 'heatGenerator').from));
+  items.push(
+    hintItem(lang, 'remaining.heating', termLabel(lang, M.heating, 'export.tr.heating'), generatorText(lang, project), a.heatGenerator ? originNote(lang, project, ['heatGenerator'], heatingNote) : heatingNote, answerProvenance(a, 'heatGenerator').from),
+  );
   const heatingYear = integerText(a.heatGeneratorYear);
   if (heatingYear !== null) {
     items.push(item('remaining.heatingYear', tr('export.label.heatingYear'), heatingYear, heatingYear, 'user', tr('export.note.heatingYear')));
@@ -675,28 +774,51 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
       'remaining.solarThermal',
       termLabel(lang, H.solarThermal, 'export.tr.solarThermal'),
       yesNoText(lang, a.solarThermal),
-      tr('export.note.solarThermal', { field: H.solarThermal }),
+      a.solarThermal !== null ? originNote(lang, project, ['solarThermal'], tr('export.note.solarThermal', { field: H.solarThermal })) : tr('export.note.solarThermal', { field: H.solarThermal }),
       answerProvenance(a, 'solarThermal').from,
     ),
   );
 
   // Eau chaude sanitaire
+  const hotWaterNote = tr('export.note.hotWater', { sheet: S.hotWater, fields: quoteList(lang, [HW.supply, HW.storageLocation, HW.storageKind, HW.generator, HW.subsystem]) });
   items.push(
     hintItem(
       lang,
       'remaining.hotWater',
       termLabel(lang, M.hotWater, 'export.tr.hotWater'),
       enumText(lang, 'hotWater', a.hotWater),
-      tr('export.note.hotWater', { sheet: S.hotWater, fields: quoteList(lang, [HW.supply, HW.storageLocation, HW.storageKind, HW.generator, HW.subsystem]) }),
+      a.hotWater !== null ? originNote(lang, project, ['hotWater'], hotWaterNote) : hotWaterNote,
       answerProvenance(a, 'hotWater').from,
     ),
   );
+  // Ballon dans le volume chauffé (« Aufstellungsort des Speichers ») : donné quand il est connu ou supposé.
+  if (a.hotWaterStorageInside !== null && a.hotWaterStorageInside !== undefined) {
+    items.push(
+      item(
+        'remaining.hotWaterStorage',
+        termLabel(lang, HW.storageLocation, 'export.dossier.proposed.hotWaterStorageInside'),
+        yesNoText(lang, a.hotWaterStorageInside) ?? DASH,
+        '',
+        answerProvenance(a, 'hotWaterStorageInside').from,
+        originNote(lang, project, ['hotWaterStorageInside'], tr('export.note.hotWaterStorage', { sheet: S.hotWater, field: HW.storageLocation })),
+      ),
+    );
+  }
 
   // Énergie auxiliaire
   items.push(item('remaining.auxiliary', termLabel(lang, M.auxiliary, 'export.tr.auxiliary'), expertChoice, '', null, tr('export.note.auxiliary')));
 
   // Photovoltaïque (absent du manuel v1.7)
-  items.push(hintItem(lang, 'remaining.photovoltaic', tr('export.label.photovoltaic'), yesNoText(lang, a.photovoltaic), tr('export.note.photovoltaic'), answerProvenance(a, 'photovoltaic').from));
+  items.push(
+    hintItem(
+      lang,
+      'remaining.photovoltaic',
+      tr('export.label.photovoltaic'),
+      yesNoText(lang, a.photovoltaic),
+      a.photovoltaic !== null ? originNote(lang, project, ['photovoltaic'], tr('export.note.photovoltaic')) : tr('export.note.photovoltaic'),
+      answerProvenance(a, 'photovoltaic').from,
+    ),
+  );
 
   return {
     key: 'remaining',
@@ -711,7 +833,9 @@ function remainingSection(project: Project, lang: Lang): GuideSection {
 // ───────────────────────────── Assemblage ─────────────────────────────
 
 /** Tout ce qu'il faut saisir dans LuxEeB-Tool, dans l'ordre de sa procédure de saisie. */
-export function buildGuide(sheets: LuxeebSheets, project: Project, lang: Lang): GuideSection[] {
+export function buildGuide(sheets: LuxeebSheets, input: Project, lang: Lang): GuideSection[] {
+  // Même projet que le dossier : ventilation supposée recalée sur An, sources honnêtes (export/presented).
+  const project = presentedProject(input, lang);
   const envelope = luxeebEnvelopeRows(sheets.envelope);
   return [
     projectSection(project, lang),

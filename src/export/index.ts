@@ -105,6 +105,11 @@ export interface GuideItem {
    */
   copyIsMark?: boolean;
   from: import('../core/types').Provenance | null;
+  /**
+   * Vrai pour une valeur FIXÉE par l'option de LuxEeB-Tool que l'utilisateur a choisie (n50 = 0,6 de l'option
+   * « classe A ») : `from` vaut alors 'calc' ; à montrer « fixé par l'outil », jamais « lu » ni « vous ».
+   */
+  tool?: boolean;
   note?: string;
 }
 

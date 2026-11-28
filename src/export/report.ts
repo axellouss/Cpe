@@ -15,8 +15,9 @@ import type { GuideTable } from './index';
 import { LUXEEB_ENVELOPE, LUXEEB_SHEET } from './luxeeb-terms';
 import './messages';
 import type { Dossier } from '../core/cpe';
-import { buildDossier } from './dossier';
+import { buildDossier, plausibilityTexts } from './dossier';
 import { luxeebEnvelopeRows } from './paste';
+import { presentedProject } from './presented';
 import { findingLines, totalsFacts } from './summary';
 
 /** Options du dossier. La date n'est jamais lue de l'horloge ici : c'est l'appelant qui la fournit. */
@@ -47,6 +48,11 @@ function tag(from: Provenance | null, lang: Lang): string {
   // Le nom de classe ne vient jamais tel quel des données : seulement d'une provenance reconnue.
   const known = isProvenance(from) ? from : null;
   return `<span class="tag tag-${known ?? 'none'}" title="${e(provenanceLabel(known, lang))}">${e(provenanceTag(known, lang))}</span>`;
+}
+
+/** Étiquette d'une valeur fixée par l'option de LuxEeB-Tool choisie (n50 de l'option « classe A ») : « outil ». */
+function toolTag(lang: Lang): string {
+  return `<span class="tag tag-tool" title="${e(t(lang, 'export.basis.tool'))}">${e(t(lang, 'export.basis.short.tool'))}</span>`;
 }
 
 /** Valeur avec provenance et remarque éventuelle. */
@@ -89,7 +95,7 @@ function section(title: string, body: string, cls = ''): string {
 
 function projectBlock(project: Project, lang: Lang): string {
   const rows = projectFacts(project, lang).map(
-    (f) => `<tr>${td(f.label)}${tdHtml(sourcedHtml(f.value || t(lang, 'export.common.missing'), f.from, lang))}</tr>`,
+    (f) => `<tr>${td(f.label)}${tdHtml(f.tool ? `${e(f.value)} ${toolTag(lang)}` : sourcedHtml(f.value || t(lang, 'export.common.missing'), f.from, lang))}</tr>`,
   );
   return tableHtml([t(lang, 'export.common.field'), t(lang, 'export.common.value')], rows, t(lang, 'export.report.empty'));
 }
@@ -253,9 +259,9 @@ function plausibilityBlock(dossier: Dossier, lang: Lang): string {
   const rows = dossier.plausibility
     .filter((c) => c.status !== 'n/a')
     .map((c) => {
-      const digits = c.max < 5 ? 2 : 0;
       const status = c.status === 'P' ? 'P' : '!';
-      return `<tr${c.status === 'out' ? ' class="plaus-out"' : ''}>${td(c.label)}${td(luxeebNumber(c.value ?? Number.NaN, digits))}${td(`${luxeebNumber(c.min, digits)}–${luxeebNumber(c.max, digits)} ${c.unit}`)}${td(status)}</tr>`;
+      const shown = plausibilityTexts(c);
+      return `<tr${c.status === 'out' ? ' class="plaus-out"' : ''}>${td(c.label)}${td(shown.value)}${td(shown.range)}${td(status)}</tr>`;
     });
   return (
     `<h3>${e(t(lang, 'export.report.section.plausibility'))}</h3><p class="note">${e(t(lang, 'export.report.plausibility.note'))}</p>` +
@@ -263,9 +269,11 @@ function plausibilityBlock(dossier: Dossier, lang: Lang): string {
   );
 }
 
-function legendBlock(lang: Lang): string {
+/** Légende des étiquettes ; « outil » seulement quand le rapport en porte une (n50 de l'option choisie). */
+function legendBlock(lang: Lang, withTool: boolean): string {
   const entries: (Provenance | null)[] = [...PROVENANCES, null];
   const rows = entries.map((p) => `<tr>${tdHtml(tag(p, lang))}${td(provenanceLabel(p, lang))}</tr>`);
+  if (withTool) rows.splice(2, 0, `<tr>${tdHtml(toolTag(lang))}${td(t(lang, 'export.basis.tool'))}</tr>`);
   return (
     `<p>${e(t(lang, 'export.report.legend.intro'))} ${e(t(lang, 'export.report.legend.attention'))}</p>` +
     `<table class="legend"><tbody>${rows.join('')}</tbody></table>`
@@ -303,6 +311,7 @@ tr.deduct td { font-style: italic; }
 .tag { display: inline-block; font-size: 7pt; line-height: 1.3; padding: 0 3pt; border: 0.75pt solid #555; border-radius: 2pt; white-space: nowrap; vertical-align: 1pt; }
 .tag-plan { background: #e3f0ff; }
 .tag-calc { background: #f1f1f1; border-style: dotted; }
+.tag-tool { background: #f1f1f1; }
 .tag-user { background: #e1f5e5; }
 .tag-default { background: #fff0c2; border-width: 1.5pt; font-weight: 700; }
 .tag-estimate { background: #ffd9d2; border-width: 1.5pt; border-style: dashed; font-weight: 700; }
@@ -324,7 +333,9 @@ footer { margin-top: 14pt; padding-top: 4pt; border-top: 0.5pt solid #888; font-
  * Dossier de relevé autonome en HTML, avec options (date fournie par l'appelant, plans utilisés).
  * `reportHtml` est la même fonction sans option.
  */
-export function buildReportHtml(sheets: LuxeebSheets, project: Project, lang: Lang, options: ReportOptions = {}): string {
+export function buildReportHtml(sheets: LuxeebSheets, input: Project, lang: Lang, options: ReportOptions = {}): string {
+  // Même projet que le dossier et le guide (ventilation supposée recalée sur An, sources honnêtes).
+  const project = presentedProject(input, lang);
   const a = project.answers;
   const name = cleanText(a.projectName ?? '') || t(lang, 'export.report.unnamed');
   const address = [cleanText(a.street ?? ''), [cleanText(a.postcode ?? ''), cleanText(a.locality ?? '')].filter(Boolean).join(' ')].filter(Boolean).join(', ');
@@ -362,7 +373,7 @@ export function buildReportHtml(sheets: LuxeebSheets, project: Project, lang: La
     section(titled(LUXEEB_SHEET.zones, 'export.report.section.zones'), guideTable('zones')),
     section(titled(LUXEEB_SHEET.volumes, 'export.report.section.volumes'), guideTable('volumes')),
     section(t(lang, 'export.report.section.findings'), findingsBlock(sheets, lang) + plausibilityBlock(dossier, lang)),
-    section(t(lang, 'export.report.section.legend'), legendBlock(lang)),
+    section(t(lang, 'export.report.section.legend'), legendBlock(lang, projectFacts(project, lang).some((f) => f.tool))),
     section(
       t(lang, 'export.report.section.signature'),
       `<div class="sign"><div>${e(t(lang, 'export.report.signature.name'))}${BLANK_LINE}</div><div>${e(t(lang, 'export.report.date'))}${BLANK_LINE}</div><div>${e(

@@ -36,15 +36,16 @@ import {
 } from '../core/cpe';
 import { CONFIDENCE_SINGLE_SOURCE, type SheetReading } from '../core/reading';
 import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, WindowType } from '../core/types';
-import { collectDoubts, deriveSheets, followNewBuildAssumptions, VENTILATION_HOURS_PER_DAY } from '../engine';
+import { collectDoubts, deriveSheets, VENTILATION_HOURS_PER_DAY } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
-import { computeU, meanU, precalculatedUw } from '../engine/uvalue';
+import { computeU, meanU } from '../engine/uvalue';
 import { t } from '../i18n';
-import { answerProvenance, enumText, integerText, yesNoText } from './answers';
+import { answerProvenance, enumText, inferredAbsence, integerText, yesNoText } from './answers';
 import { cleanText, excelSafeText, luxeebNumber, luxeebOrientation, luxeebUValue } from './format';
 import './messages';
 import { luxeebEnvelopeRows } from './paste';
+import { colon, currentUw, fanPowerText, flowDigits, flowOutOfRange, flowText, presentedProject, recoveryText, uwMissingInputs } from './presented';
 
 // ───────────────────────────── Valeurs ─────────────────────────────
 
@@ -103,6 +104,11 @@ export function countAssumptions(dossier: Pick<Dossier, 'assumptions'>): number 
 
 function col(key: string, label: { de: string; fr: string }): DossierColumn {
   return { key, de: label.de, fr: label.fr };
+}
+
+/** Colonne qui nomme la ligne (numéro, nom, type, repère) : pas une valeur à juger (core/cpe `identifier`). */
+function idCol(key: string, label: { de: string; fr: string }): DossierColumn {
+  return { ...col(key, label), identifier: true };
 }
 
 function field(key: string, label: { de: string; fr: string }, value: DossierValue): DossierField {
@@ -166,8 +172,11 @@ export interface DossierOptions {
 
 /** Le dossier CPE complet, feuille par feuille dans l'ordre de LuxEeB-Tool 6.25. */
 export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang: Lang, options: DossierOptions = {}): Dossier {
-  // Ventilation encore supposée (construction neuve) : son débit et son appareil suivent la surface An du projet.
-  const project = followNewBuildAssumptions(input, lang);
+  // Ventilation encore supposée (construction neuve) : son débit et son appareil suivent la surface An du projet ;
+  // un appareil supposé hors de sa plage certifiée a une source qui le dit (export/presented).
+  const project = presentedProject(input, lang);
+  const sep = colon(lang);
+  const outOfRange = flowOutOfRange(project.answers, lang);
   const derived = options.derived ?? deriveSheets(project, lang);
   const model = project.model;
   const a = project.answers;
@@ -239,17 +248,17 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const C = LUXEEB_COLUMNS.opaque;
   const elements: DossierTable = {
     key: 'elements',
-    columns: [col('nr', L('Nr.', 'N°')), col('name', L('Name', 'Nom')), col('type', L('Bauteiltyp', 'Type')), col('thickness', C.total), col('u', C.u), col('area', L('Fläche [m²]', 'Surface [m²]'))],
+    columns: [idCol('nr', L('Nr.', 'N°')), idCol('name', L('Name', 'Nom')), idCol('type', L('Bauteiltyp', 'Type')), col('thickness', C.total), col('u', C.u), col('area', L('Fläche [m²]', 'Surface [m²]'))],
     rows: [],
   };
   const layers: DossierTable = {
     key: 'layers',
-    columns: [col('nr', L('Nr.', 'N°')), col('layer', C.layer), col('name', L('Baustoff', 'Matériau')), col('lambda', C.lambda), col('thickness', C.thickness)],
+    columns: [idCol('nr', L('Nr.', 'N°')), idCol('layer', C.layer), col('name', L('Baustoff', 'Matériau')), col('lambda', C.lambda), col('thickness', C.thickness)],
     rows: [],
   };
   const ground: DossierTable = {
     key: 'ground',
-    columns: [col('nr', L('Nr.', 'N°')), col('area', C.groundArea), col('perimeter', C.groundPerimeter), col('depth', C.groundDepth)],
+    columns: [idCol('nr', L('Nr.', 'N°')), col('area', C.groundArea), col('perimeter', C.groundPerimeter), col('depth', C.groundDepth)],
     rows: [],
   };
   // Capacité de l'outil : 20 éléments calculés, 20 « Eigene Angaben », 10 couches par élément.
@@ -277,14 +286,14 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
         id: `${c.id}|${k}`,
         cells: [val(nr, 'calc'), val(String(k + 1), 'calc'), val(excelSafeText(l.name), 'plan', { doubt: l.doubt ?? null }), l.lambda ? { ...sourced(l.lambda, 3), text: luxeebNumber(l.lambda.value, 3) } : val('', null, { doubt: t(lang, 'export.dossier.lambdaMissing') }), l.thicknessUnknown ? val('', null, { doubt: t(lang, 'export.dossier.thicknessMissing') }) : sourced(l.thicknessCm, 1)],
       });
-      assume(`lambda:${c.id}:${k}`, 'opaque', `${c.name} — ${l.name} : λ ${l.lambda ? luxeebNumber(l.lambda.value, 3) : '?'}`, l.lambda);
+      assume(`lambda:${c.id}:${k}`, 'opaque', `${c.name} — ${l.name}${sep}λ ${l.lambda ? luxeebNumber(l.lambda.value, 3) : '?'}`, l.lambda);
     });
     if (c.ground) ground.rows.push({ id: c.id, cells: [val(nr, 'calc'), sourced(c.ground.area), sourced(c.ground.perimeter), sourced(c.ground.depth)] });
     else if (e.type === 'bodenplatte') {
       const g = derived.constructions.find((x) => x.constructionId === c.id && x.ground)?.ground;
       if (g) ground.rows.push({ id: c.id, cells: [val(nr, 'calc'), num(g.slabArea, 'calc'), num(g.perimeter, 'calc'), EMPTY] });
     }
-    if (c.u && !c.layers) assume(`u:${c.id}`, 'opaque', `${c.name} : U ${luxeebUValue(c.u.value)}`, c.u);
+    if (c.u && !c.layers) assume(`u:${c.id}`, 'opaque', `${c.name}${sep}U ${luxeebUValue(c.u.value)}`, c.u);
   });
   S('opaque').tables.push(elements, layers);
   if (ground.rows.length > 0) S('opaque').tables.push(ground);
@@ -292,9 +301,9 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
 
   S('ownValues').tables.push({
     key: 'own',
-    columns: [col('nr', L('Nr.', 'N°')), col('name', L('Name', 'Nom')), col('type', L('Bauteiltyp', 'Type')), col('u', C.u), col('fx', LUXEEB_COLUMNS.envelope.fx)],
+    columns: [idCol('nr', L('Nr.', 'N°')), idCol('name', L('Name', 'Nom')), idCol('type', L('Bauteiltyp', 'Type')), col('u', C.u), col('fx', LUXEEB_COLUMNS.envelope.fx)],
     rows: own.map((e, i) => {
-      assume(`own:${e.construction.id}`, 'ownValues', `${e.construction.name} : U ${e.construction.u ? luxeebUValue(e.construction.u.value) : '?'}`, e.construction.u);
+      assume(`own:${e.construction.id}`, 'ownValues', `${e.construction.name}${sep}U ${e.construction.u ? luxeebUValue(e.construction.u.value) : '?'}`, e.construction.u);
       const fx = FX_OBSERVED[e.type];
       return {
         id: `${e.construction.id}|${e.type}`,
@@ -309,7 +318,7 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const windowTypes = model.windowTypes.filter((w) => usedTypes.has(w.id));
   S('windows').tables.push({
     key: 'windows',
-    columns: [col('name', W.name), col('mounting', W.mounting), col('width', W.width), col('height', W.height), col('frame', W.frame), col('type', W.type), col('panes', W.panes), col('ug', W.ug), col('uf', W.uf), col('psi', W.psi), col('g', W.g), col('uw', W.uw)],
+    columns: [idCol('name', W.name), col('mounting', W.mounting), col('width', W.width), col('height', W.height), col('frame', W.frame), col('type', W.type), col('panes', W.panes), col('ug', W.ug), col('uf', W.uf), col('psi', W.psi), col('g', W.g), col('uw', W.uw)],
     rows: windowTypes.map((w) => windowRow(w, derived, lang, assume)),
   });
 
@@ -318,7 +327,7 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const rows = luxeebEnvelopeRows(derived.envelope);
   S('envelope').tables.push({
     key: 'envelope',
-    columns: [col('element', E.element), col('count', E.count), col('length', E.length), col('widthOrArea', E.widthOrArea), col('orientation', E.orientation), col('u', E.u), col('fx', E.fx), col('deduct', E.deduct), col('area', E.area), col('label', L('Beschreibung', 'Repère'))],
+    columns: [col('element', E.element), col('count', E.count), col('length', E.length), col('widthOrArea', E.widthOrArea), col('orientation', E.orientation), col('u', E.u), col('fx', E.fx), col('deduct', E.deduct), col('area', E.area), idCol('label', L('Beschreibung', 'Repère'))],
     rows: rows.map((r) => envelopeRow(r, model, lang, doubtDecision(project, 'unheated-zone') === 'user')),
   });
 
@@ -326,7 +335,7 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const Z = LUXEEB_COLUMNS.zones;
   S('zones').tables.push({
     key: 'zones',
-    columns: [col('name', Z.name), col('count', Z.count), col('length', Z.length), col('widthOrArea', Z.widthOrArea), col('height', Z.height), col('ventilation', Z.ventilation)],
+    columns: [idCol('name', Z.name), col('count', Z.count), col('length', Z.length), col('widthOrArea', Z.widthOrArea), col('height', Z.height), col('ventilation', Z.ventilation)],
     rows: derived.zones.map((z) => {
       // Hauteur libre : sa propre provenance et sa source (lue, lue pour le niveau voisin, valeur d'usage).
       const clear = model.storeys.find((st) => st.id === z.storeyId)?.clearHeight;
@@ -339,7 +348,7 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const V = LUXEEB_COLUMNS.volumes;
   S('volumes').tables.push({
     key: 'volumes',
-    columns: [col('name', V.name), col('count', V.count), col('length', V.length), col('widthOrArea', V.widthOrArea), col('height', V.height)],
+    columns: [idCol('name', V.name), col('count', V.count), col('length', V.length), col('widthOrArea', V.widthOrArea), col('height', V.height)],
     rows: derived.volumes.map((v) => ({ id: v.id, cells: [text(v.label, 'plan'), num(1, 'calc', 0), EMPTY, num(v.area, v.from), num(v.height, v.from)] })),
   });
 
@@ -352,11 +361,13 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   };
   S('ventilation').fields.push(
     field('kind', L('Lüftung', 'Ventilation'), answerText(enumText(lang, 'ventilation', a.ventilation), 'ventilation')),
-    field('unit', VT.unit, answerText(a.ventilationUnit ?? null, 'ventilationUnit')),
-    field('flow', VT.flow, answerNumber(a.ventilationFlow, 1, 'ventilationFlow')),
+    // Débit hors de la plage certifiée de l'appareil : dit à côté de l'appareil et du débit.
+    field('unit', VT.unit, withDoubt(answerText(a.ventilationUnit ?? null, 'ventilationUnit'), outOfRange?.text)),
+    field('flow', VT.flow, withDoubt(answerNumber(a.ventilationFlow, a.ventilationFlow === null || a.ventilationFlow === undefined ? 0 : flowDigits(a.ventilationFlow), 'ventilationFlow'), outOfRange?.text)),
     // Durée de fonctionnement d'une ventilation mécanique de logement : 24 h/j, avec la provenance du choix.
     field('hours', VT.hours, a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust' ? answerNumber(VENTILATION_HOURS_PER_DAY, 0, 'ventilation') : EMPTY),
-    field('recovery', VT.recovery, answerNumber(a.heatRecovery, 2, 'heatRecovery')),
+    // Rendement en pourcentage, comme LuxEeB-Tool l'affiche (« 90 % ») ; la valeur brute reste 0..1.
+    field('recovery', VT.recovery, percentOf(answerNumber(a.heatRecovery, 2, 'heatRecovery'))),
     field('power', VT.power, answerNumber(a.fanPower, 2, 'fanPower')),
     field('airtightness', VT.airtightness, answerText(a.airtightness ? t(lang, AIRTIGHTNESS_KEY[a.airtightness]) : null, 'airtightness')),
     // Option « classe A » : n50 = 0,6 est fixé par l'outil (le choix de l'option, lui, est celui de l'utilisateur).
@@ -415,11 +426,14 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   const P = S('plausibility');
   P.tables.push({
     key: 'plausibility',
-    columns: [col('label', L('Kennwert', 'Grandeur')), col('value', L('Wert', 'Valeur')), col('range', L('übliche Werte', 'valeurs usuelles')), col('check', L('Check', 'Contrôle'))],
-    rows: plausibility.map((c) => ({
-      id: c.key,
-      cells: [val(c.label, 'calc'), c.value === null ? EMPTY : num(c.value, 'calc', c.max < 5 ? 2 : 0), val(`${luxeebNumber(c.min, c.min < 5 ? 2 : 0)}–${luxeebNumber(c.max, c.max < 5 ? 2 : 0)} ${c.unit}`, 'calc'), val(c.status === 'n/a' ? '' : c.status === 'P' ? 'P' : '!', 'calc')],
-    })),
+    columns: [idCol('label', L('Kennwert', 'Grandeur')), col('value', L('Wert', 'Valeur')), col('range', L('übliche Werte', 'valeurs usuelles')), col('check', L('Check', 'Contrôle'))],
+    rows: plausibility.map((c) => {
+      const shown = plausibilityTexts(c);
+      return {
+        id: c.key,
+        cells: [val(c.label, 'calc'), c.value === null ? EMPTY : val(shown.value, 'calc', { number: c.value }), val(shown.range, 'calc'), val(c.status === 'n/a' ? '' : c.status === 'P' ? 'P' : '!', 'calc')],
+      };
+    }),
   });
   if (plausibility.find((c) => c.key === 'aOverVe')?.status === 'n/a') P.notes.push(t(lang, 'export.dossier.note.aOverVeNotComputed'));
   if (plausibility.find((c) => c.key === 'meanU')?.status === 'n/a') P.notes.push(t(lang, 'export.dossier.note.meanUNotComputed'));
@@ -448,7 +462,9 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   for (const [key, how] of Object.entries(a.proposed ?? {})) {
     // Une hypothèse de construction neuve reste listée même confirmée par une mention de la planche.
     const newBuild = how.assumption === 'new-build';
-    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE && !newBuild) continue;
+    // Absence déduite (« pas de panneaux ») : une hypothèse, listée comme telle quelle que soit sa confiance.
+    const absence = inferredAbsence(a, key);
+    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE && !newBuild && !absence) continue;
     const value = (a as unknown as Record<string, unknown>)[key];
     if (value === null || value === undefined || value === '') continue;
     const labelKey = PROPOSED_LABEL_KEY[key];
@@ -456,10 +472,12 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
     push({
       key: `proposed:${key}`,
       sheet: PROPOSED_SHEET[key] ?? 'general',
-      text: `${label} : ${answerLabel(lang, key, value)}`,
+      text: `${label}${sep}${answerLabel(lang, key, value)}${key === 'ventilationUnit' && outOfRange ? ` (${outOfRange.text})` : ''}`,
       source: newBuild
         ? how.source
-        : how.confidence > 0
+        : absence
+          ? t(lang, 'export.dossier.proposed.absence', { source: how.source })
+          : how.confidence > 0
           ? t(lang, 'export.dossier.proposed.weak', { pct: String(Math.round(how.confidence * 100)), source: how.source })
           : t(lang, 'export.dossier.proposed.source', { source: how.source }),
       ...(newBuild ? { group: 'new-build' as const } : {}),
@@ -502,12 +520,25 @@ function answerLabel(lang: Lang, key: string, value: unknown): string {
   if (key === 'thermalMass' && v in MASS_KEY) return t(lang, MASS_KEY[v as keyof typeof MASS_KEY]);
   if (key === 'airtightness' && v in AIRTIGHTNESS_KEY) return t(lang, AIRTIGHTNESS_KEY[v as keyof typeof AIRTIGHTNESS_KEY]);
   if (typeof value === 'number' && Number.isFinite(value)) {
-    if (key === 'ventilationFlow') return `${luxeebNumber(value, 0)} m³/h`;
-    if (key === 'heatRecovery') return `${luxeebNumber(value * 100, 0)} %`;
-    if (key === 'fanPower') return `${luxeebNumber(value, 2)} W/(m³/h)`;
+    if (key === 'ventilationFlow') return flowText(value);
+    if (key === 'heatRecovery') return recoveryText(value);
+    if (key === 'fanPower') return fanPowerText(value);
   }
   const group = ENUM_GROUP[key];
   return group ? (enumText(lang, group, v) ?? v) : v;
+}
+
+/** Noms des valeurs d'une fenêtre dans un texte pour l'utilisateur (jamais la clé brute « ug », « psi »). */
+const WINDOW_VALUE_LABEL = { ug: 'Ug', uf: 'Uf', psi: 'Ψg', g: 'g' } as const;
+
+/** Ajoute à une valeur le doute qui la concerne (débit hors de la plage de l'appareil…). */
+function withDoubt(v: DossierValue, doubt: string | null | undefined): DossierValue {
+  return doubt && v.text ? { ...v, doubt: v.doubt ? `${v.doubt} ; ${doubt}` : doubt } : v;
+}
+
+/** Rendement de récupération écrit en pourcentage (« 90 % »), la valeur brute (0..1) gardée dans `number`. */
+function percentOf(v: DossierValue): DossierValue {
+  return v.text && v.number !== undefined ? { ...v, text: recoveryText(v.number) } : v;
 }
 
 function windowRow(
@@ -518,15 +549,18 @@ function windowRow(
 ): { id: string; cells: DossierValue[] } {
   const g = w.geometry;
   const summary = derived.windows.find((x) => x.windowTypeId === w.id);
-  const pre = precalculatedUw(w);
   const own = derived.envelope.filter((r) => r.windowTypeId === w.id);
   // Dimensions : la provenance des baies de ce type dans l'enveloppe (une hauteur supposée reste supposée).
   const sizeFrom = weakestOf(own.map((r) => r.from)) ?? 'plan';
   // Option « contre l'air extérieur » : déduite de la paroi qui porte les baies (calculée), sinon une hypothèse.
   const outside = own.length > 0 && own.every((r) => r.boundary === 'outside');
-  const uw = w.uw ?? (pre ? { value: pre.value, from: pre.from, confidence: pre.confidence ?? 0 } : null);
-  for (const [k, s] of [['ug', w.ug], ['uf', w.uf], ['psi', w.psiG], ['g', w.g]] as const) assume(`window:${w.id}:${k}`, 'windows', `${w.name} : ${k} ${s ? luxeebNumber(s.value, 3) : '?'}`, s);
-  if (g) assume(`window:${w.id}:type`, 'windows', `${w.name} : ${g.fensterTyp.value}`, g.fensterTyp);
+  // Uw pré-calculé refait sur les valeurs actuelles ; plus calculable (une valeur effacée) : à saisir, dit en clair.
+  const uw = currentUw(w);
+  const sep = colon(lang);
+  for (const [k, s] of [['ug', w.ug], ['uf', w.uf], ['psi', w.psiG], ['g', w.g]] as const) {
+    assume(`window:${w.id}:${k}`, 'windows', `${w.name}${sep}${WINDOW_VALUE_LABEL[k]} ${s ? (k === 'psi' ? luxeebNumber(s.value, 3) : luxeebNumber(s.value, 2)) : '?'}`, s);
+  }
+  if (g) assume(`window:${w.id}:type`, 'windows', `${w.name}${sep}${g.fensterTyp.value}`, g.fensterTyp);
   return {
     id: w.id,
     cells: [
@@ -541,7 +575,7 @@ function windowRow(
       sourced(w.uf),
       sourced(w.psiG, 3),
       sourced(w.g),
-      sourced(uw),
+      uw ? sourced(uw) : uwMissingInputs(w) ? val('', null, { doubt: t(lang, 'export.dossier.uwMissing') }) : EMPTY,
     ],
   };
 }
@@ -556,7 +590,7 @@ function envelopeRow(r: EnvelopeRow, model: Project['model'], lang: Lang, unheat
   const construction = r.constructionId ? model.constructions.find((c) => c.id === r.constructionId) : undefined;
   const type = construction ? (construction.luxeebType ?? luxeebTypeOf(construction.category, r.boundary)) : null;
   const windowType = r.windowTypeId ? model.windowTypes.find((w) => w.id === r.windowTypeId) : undefined;
-  const u = construction?.u ?? windowType?.uw ?? (windowType ? (precalculatedUw(windowType) ?? null) : null);
+  const u = construction?.u ?? (windowType ? currentUw(windowType) : null);
   const fx = type !== null ? FX_OBSERVED[type] : r.kind === 'window' ? 1 : undefined;
   const area = r.entry === 'area';
   // Paroi contre un local non chauffé : que ce local soit hors du volume chauffé est la décision de l'utilisateur
@@ -582,6 +616,19 @@ function envelopeRow(r: EnvelopeRow, model: Project['model'], lang: Lang, unheat
 
 // ───────────────────────────── Plausibilitätscheck ─────────────────────────────
 
+/** Contrôles écrits en pourcentage, comme LuxEeB-Tool les affiche (rendement de récupération). */
+const PERCENT_CHECKS: ReadonlySet<string> = new Set(['heatRecovery']);
+
+/** Valeur et plage d'un contrôle telles que le dossier et le rapport les écrivent (« 90 % », « 60–95 % »). */
+export function plausibilityTexts(c: Pick<PlausibilityCheck, 'key' | 'value' | 'min' | 'max' | 'unit'>): { value: string; range: string } {
+  if (PERCENT_CHECKS.has(c.key)) {
+    const pct = (v: number): string => luxeebNumber(Math.round(v * 1000) / 10, Number.isInteger(Math.round(v * 1000) / 10) ? 0 : 1);
+    return { value: c.value === null ? '' : recoveryText(c.value), range: `${pct(c.min)}–${pct(c.max)} %` };
+  }
+  const digits = c.max < 5 ? 2 : 0;
+  return { value: c.value === null ? '' : luxeebNumber(c.value, digits), range: `${luxeebNumber(c.min, c.min < 5 ? 2 : 0)}–${luxeebNumber(c.max, digits)} ${c.unit}` };
+}
+
 /** Les plages imprimées par l'outil appliquées au relevé : 'P' dans la plage, 'out' hors plage, 'n/a' non calculable. */
 export function plausibilityChecks(project: Project, derived: LuxeebSheets, lang: Lang): PlausibilityCheck[] {
   const tt = derived.totals;
@@ -600,7 +647,7 @@ export function plausibilityChecks(project: Project, derived: LuxeebSheets, lang
     .map((r) => {
       const c = r.constructionId ? model.constructions.find((x) => x.id === r.constructionId) : undefined;
       const w = r.windowTypeId ? model.windowTypes.find((x) => x.id === r.windowTypeId) : undefined;
-      const u = c?.u?.value ?? w?.uw?.value ?? (w ? (precalculatedUw(w)?.value ?? null) : null);
+      const u = c?.u?.value ?? (w ? (currentUw(w)?.value ?? null) : null);
       const type = c ? (c.luxeebType ?? luxeebTypeOf(c.category, r.boundary)) : null;
       const fx = type !== null ? (FX_OBSERVED[type] ?? null) : r.kind === 'window' ? 1 : null;
       return { area: r.deduct ? r.grossArea : r.netArea, u, fx };
