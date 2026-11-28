@@ -145,7 +145,8 @@ describe('hypothèse tranchée : sa carte reste disponible, marquée confirmée'
     expect(once.answers.settledAssumptions).toEqual(['ventilation']);
     const plain = { ...card(doc, once, 'ventilation', true), confirmed: false };
     const twice = applyDoubtAnswer(once, plain, 'exhaust', 'fr');
-    expect(twice.answers.settledAssumptions).toBeUndefined();
+    // Liste vide, mais présente : son absence désigne un fichier d'avant ce champ.
+    expect(twice.answers.settledAssumptions).toEqual([]);
   });
 
   it('bâtiment existant : aucune carte, confirmée ou non', () => {

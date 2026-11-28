@@ -125,7 +125,7 @@ export function roofRidgeChoices(model: BuildingModel): RidgeChoice[] {
   return ridgeChoices(poly, model.top, model.northAngle.value, poly.map((_, i) => storey.edges[i]?.boundary));
 }
 export type { RidgeChoice } from './roof';
-export { applyDoubtAnswer, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild, type DoubtAnswerContext } from './auto';
+export { applyDoubtAnswer, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild, type DoubtAnswerContext, type VentilationCardAnswer } from './auto';
 export { collectAssumptionCards, NEW_BUILD_ASSUMED, type NewBuildAssumedId } from './assumptions';
 export type { NewBuildCardOptions } from './doubts';
 export {
@@ -138,9 +138,16 @@ export {
   NEW_BUILD_IDS,
   NEW_BUILD_MARK,
   removeNewBuildAssumptions,
+  glazingFromPlan,
+  readingSystemProposals,
+  settleVentilationAnswer,
+  unitValuesSource,
+  ventilationRangeWarning,
   ventilationUnitByName,
   type NewBuildFinding,
   type NewBuildId,
+  type VentilationField,
+  type VentilationUnitOrigin,
 } from './newbuild';
 export { newBuildSettled } from './doubts';
 export {

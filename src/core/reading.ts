@@ -258,6 +258,12 @@ export interface ReadEquipment {
   outside: boolean | null;
   page: number;
   at: Vec2;
+  /**
+   * Générateur que la mention NOMME, quand elle en nomme un (« Gasheizung » → chaudière gaz, « Holzheizung » →
+   * chaudière à bûches, « PAC sol/eau » → pompe à chaleur sol/eau) ; absent : la mention ne dit pas lequel
+   * (« Chaudière », « PAC » sans type) ou ce n'est pas un générateur (ballon, ventilation).
+   */
+  generator?: HeatGenerator;
 }
 
 /**

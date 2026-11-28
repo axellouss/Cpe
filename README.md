@@ -172,22 +172,49 @@ guidé.
   un appareil par défaut (ci-dessous).
 
 **« Sauf si la planche dit autre chose. »** Est reconnu comme contradiction, en français et en allemand : un double
-vitrage écrit, un Uw écrit ou un Ug différent de la valeur d'usage ; des sondes géothermiques, un autre générateur lu
-(gaz, fioul, granulés, réseau de chaleur), une chaudière ou un poêle sans pompe à chaleur écrite ; un chauffe-eau
-électrique ou thermodynamique, des capteurs solaires thermiques, un ballon dessiné dans un local non chauffé ou hors
-du contour chauffé ; une ventilation simple flux ou naturelle, un appareil nommé hors de la gamme ou trop petit. La
-question est alors posée, avec ce que dit la planche comme proposition. Une mention qui va dans le même sens (« PAC »,
-« triple vitrage », « VMC double flux », ballon dessiné dans le local technique) est citée dans la source, mais la
-valeur reste une hypothèse.
+vitrage écrit, un Uw écrit ou un Ug différent de la valeur d'usage ; une pompe à chaleur sol/eau ou eau/eau (« PAC
+sol/eau », « sonde géothermique », « Sole/Wasser », « Erdwärme »), un autre générateur nommé (« Chaudière gaz »,
+« Gasheizung », « Ölkessel », « Pelletkessel », « Holzheizung », « Fernwärme », « Nahwärme »…), une chaudière ou un poêle
+sans pompe à chaleur écrite ; un chauffe-eau électrique (« Ballon ECS électrique », « Elektro-Boiler »,
+« Durchlauferhitzer ») ou thermodynamique, des capteurs solaires thermiques, un ballon dessiné dans un local non
+chauffé ou hors du contour chauffé ; une ventilation simple flux (« Simple-flux », « VMC SF ») ou naturelle, un
+appareil nommé hors de la gamme ou dont la plage ne couvre pas le débit. La question est alors posée, avec ce que dit
+la planche comme proposition. Une pompe à chaleur ET un autre générateur écrits : la question les cite tous les deux,
+sans rien proposer, et aucun générateur n'est retenu tant qu'elle n'est pas tranchée. Une mention qui va dans le même sens (« PAC », « PAC air/eau », « Luft/Wasser-Wärmepumpe »,
+« triple vitrage », « VMC double flux », « KWL mit WRG », ballon dessiné dans le local technique) est citée dans la
+source, mais la valeur reste une hypothèse.
+
+**Ce qui n'est pas une contradiction.** Un compteur, un raccordement ou une conduite de gaz (« Compteur gaz »,
+« Gaszähler », « Hausanschluss Gas ») : ce n'est pas une chaudière. Un local (« Chaufferie », « Heizraum »). Une
+chaudière qui part (« Chaudière existante à démonter », « Heizkessel Abbruch »). « PAC sur console » ou « sonde
+extérieure » : une pompe à chaleur sans type, pas une sol/eau. Une pompe à chaleur nommée (« Stiebel Eltron WPL 25 A ») :
+ce n'est pas une ventilation. Un nom de rue, de personne ou d'entreprise avec un chiffre (« Rue Paul Eyschen 12 »,
+« Paul Wurth 2 ») n'est pas un appareil de ventilation, même si un fabricant porte ce nom. « UG 2,45 », « Fenster UG
+1,20 » (sous-sol) : ce n'est pas un Ug ; un Ug lu s'écrit « Ug » avec « = », « : », l'unité W/(m²K) ou un mot de
+vitrage sur la ligne (« UG » en capitales seulement avec l'unité). Un appareil de la gamme écrit
+(« Zehnder Q350 ») est retenu, lu, avec les valeurs de son certificat.
+
+**Contradiction partielle.** Si la planche ne contredit que l'eau chaude ou le ballon, la pompe à chaleur air/eau et
+le plancher chauffant restent supposés ; la question porte sur l'eau chaude, avec ce qui a été lu. Une fois la question
+répondue, le plancher chauffant 35/28 et le ballon restent des hypothèses (jamais « proposé par la lecture »).
+
+**Vitrage contredit.** Si la planche dit double vitrage (ou un Ug qui n'est pas celui du triple), les valeurs du triple
+vitrage disparaissent : Ug, g et Ψg sont à saisir, le Uw n'est pas calculé. Un Ug chiffré écrit sur la planche devient
+la valeur, « lu ». Le cadre et les portes restent des hypothèses à vérifier. Valider sans rien saisir ne confirme rien.
 
 **La ventilation par défaut.** Débit de dimensionnement = 0,35 renouvellement d'air par heure (minimum que retient
 LuxEeB-Tool pour le bâtiment de référence) × volume d'air (An × 2,5 m), arrondi : 96 m³/h pour An = 110 m². L'appareil
 proposé est le plus petit de la gamme Zehnder ComfoAir qui couvre ce débit : Q350 (70 à 270 m³/h, récupération 90 %,
 0,24 W/(m³/h)), Q450 (jusqu'à 345 m³/h, 88 %, 0,21), Q600 (jusqu'à 460 m³/h, 87 %, 0,24). Ces valeurs sont celles de la
 base des composants certifiés du Passive House Institute (consultée le 28.11.2026), plus prudentes que les fiches des
-fabricants. Au-delà de 460 m³/h, aucun appareil n'est proposé : la question est posée. Tant que la ventilation est
-une hypothèse, débit et appareil suivent An (escalier compté, contour corrigé sur le plan). Sur la carte de
-ventilation, on choisit un autre appareil de la gamme ou « Autre appareil » (nom, rendement et puissance à saisir).
+fabricants. Au-delà de 460 m³/h, aucun appareil n'est proposé : la question est posée. Sous 70 m³/h (petit
+logement), le Q350 reste proposé mais signalé : « sous la plage certifiée », jamais « qui couvre ». Tant que la
+ventilation est une hypothèse, débit et appareil suivent An (escalier compté, contour corrigé sur le plan). Sur la
+carte de ventilation, on choisit un autre appareil de la gamme ou « Autre appareil » (nom, rendement et puissance à
+saisir). Ce que vous saisissez est à vous et ne bouge plus ; ce que vous ne touchez pas reste une hypothèse (le débit
+suit An ; rendement et puissance sont ceux du certificat de l'appareil choisi). Pour un autre appareil, un rendement
+ou une puissance laissés vides restent vides : jamais les valeurs d'un appareil de la gamme ; un rendement vidé
+reste vide quand An change.
 
 **Pourquoi ce sont des hypothèses.** Aucune planche ne porte l'appareil réellement posé, son rendement ni sa
 puissance, ni le débit réglé à la mise en service. Un appareil certifié récent est souvent plus favorable que celui
@@ -197,7 +224,9 @@ sous « Hypothèses de construction neuve », chacune une fois, comptées dans l
 **Après votre réponse.** Une hypothèse que vous confirmez ou modifiez depuis son « Modifier » devient « vous » et reste
 modifiable, aussi après un rechargement ou la réouverture du fichier de projet. Une question posée parce que la
 planche contredisait l'hypothèse n'est jamais rangée parmi les hypothèses, même une fois répondue : c'est ce que dit
-la planche, pas une supposition. « Je ne sais pas » ne vaut jamais confirmation.
+la planche, pas une supposition. « Je ne sais pas » ne vaut jamais confirmation : sur une hypothèse, elle reste une
+hypothèse, modifiable. Si le bâtiment s'avère existant, les hypothèses s'en vont et ce que la planche écrivait
+(« PAC », ballon) revient comme proposition.
 
 **Ce qui reste demandé sur une planche neuve sans contradiction** : surfaces sans étiquette (s'il y en a), matériaux,
 ponts thermiques, convention des hauteurs de baies (si plan et façade diffèrent), et les énergies renouvelables quand

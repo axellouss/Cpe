@@ -170,12 +170,63 @@ Une réponse déjà confirmée par l'utilisateur, ou une question déjà tranch�
 courtes (au plus 120 caractères) hors cartouche, photo et couches de paroi, en français et en allemand ; puis
 `analyzeNewBuild` décide :
 
+Tout est comparé sur le texte replié (minuscules, sans accents, « ß » → « ss »), mots entiers ; traits d'union, barres
+et espaces sont équivalents là où l'usage hésite (« air/eau », « air-eau », « Luft/Wasser », « Luft-Wasser »).
+
 | Sujet | Contredit l'hypothèse (la question est posée, avec ce que dit la planche) | La confirme (confiance relevée, citée dans la source ; reste une hypothèse) |
 | --- | --- | --- |
-| vitrage | « double vitrage », « Zweifachverglasung », « 2-fach » ; un Uw écrit ; un Ug écrit différent de la valeur d'usage | « triple vitrage », « Dreifachverglasung » ; Ug écrit égal à la valeur d'usage |
-| générateur | sondes géothermiques, « Erdwärmesonde » ; un autre générateur lu (gaz, fioul, granulés, réseau de chaleur) ; une chaudière ou un poêle sans pompe à chaleur écrite | « PAC », « Wärmepumpe » lue comme pompe à chaleur air/eau |
-| eau chaude | chauffe-eau électrique ou thermodynamique, « Elektroboiler », « Durchlauferhitzer » ; capteurs solaires thermiques ; ballon dessiné dans un local non chauffé ou hors du contour chauffé (et aucun ballon dedans) | ballon dessiné dans le contour chauffé |
-| ventilation | « VMC simple flux », « Abluftanlage » ; ventilation naturelle, « Fensterlüftung » ; un appareil nommé (fabricant suivi d'un numéro) hors de la gamme, ou de la gamme mais dont la plage ne couvre pas le débit | « double flux », « KWL », « Wärmerückgewinnung » ; un appareil de la gamme nommé et adapté au débit (il est alors retenu tel quel) |
+| vitrage | « double vitrage », « Zweifachverglasung », « 2-fach », « Doppelverglasung » ; un Uw écrit ; un Ug écrit différent de la valeur d'usage | « triple vitrage », « Dreifachverglasung » ; Ug écrit égal à la valeur d'usage |
+| générateur | pompe à chaleur sol/eau ou eau/eau : « PAC sol/eau », « PAC eau/eau », « pompe à chaleur géothermique », « sonde géothermique », « Sole/Wasser », « Wasser/Wasser », « Erdwärme », « Erdsonde » ; un autre générateur nommé (voir ci-dessous) ; une chaudière ou un poêle sans pompe à chaleur écrite | « PAC », « WP », « PAC air/eau », « air-eau », « aérothermie », « Luft/Wasser-Wärmepumpe », « LWWP » |
+| deux générateurs | une pompe à chaleur ET un autre générateur écrits (« PAC » et « Chaudière gaz ») : la question les cite tous les deux et ne propose rien ; aucun générateur n'est retenu (« à saisir ») tant qu'elle n'est pas tranchée | — |
+| eau chaude | chauffe-eau électrique (« Ballon ECS électrique », « ECS électrique », « chauffe-eau instantané », « Elektro-Boiler », « E-Boiler », « Elektroboiler », « Durchlauferhitzer ») ou thermodynamique ; capteurs solaires thermiques ; ballon dessiné dans un local non chauffé ou hors du contour chauffé (et aucun ballon dedans) | ballon dessiné dans le contour chauffé |
+| ventilation | simple flux : « VMC simple flux », « Simple-flux », « VMC SF », « VMC hygroréglable », « Abluftanlage » ; ventilation naturelle, « Fensterlüftung » ; un appareil de ventilation nommé hors de la gamme, ou de la gamme mais dont la plage ne couvre pas le débit | « double flux », « double-flux », « VMC DF », « KWL », « KWL mit WRG », « Komfortlüftung », « Wärmerückgewinnung » ; un appareil de la gamme nommé et adapté au débit |
+
+**Générateurs reconnus** (`equipmentMentions`, `ReadEquipment.generator`). Un générateur demande un mot de générateur
+(« chaudière », « chauffage », « Heizung », « Kessel », « Therme », « Brennwert »…) ou un mot composé qui en est un :
+gaz (« Chaudière gaz à condensation », « Chauffage gaz », « Gasheizung », « Gas-Heizung », « Gaskessel »,
+« Gasbrennwertkessel », « Gasbrennwerttherme », « Gastherme ») ; fioul (« Chaudière fioul », « Mazout », « Ölheizung »,
+« Oelheizung », « Ölkessel », « Heizöl ») ; granulés (« Chaudière à granulés », « Pellets », « Pelletkessel », « Hackschnitzel ») ; bois
+(« Chaudière bois », « Chaudière à bûches », « Holzheizung », « Stückholzkessel », « Scheitholz ») ; réseau de chaleur
+(« Réseau de chaleur », « Chauffage urbain », « Fernwärme », « Nahwärme »). Le fioul, les granulés et le réseau de
+chaleur ne servent qu'au chauffage : leur nom suffit. « Kombitherme » est une chaudière sans combustible dit. Une
+ligne « PAC + chaudière gaz » donne les deux. Le type d'une pompe à chaleur n'est lu que par ce vocabulaire
+(`writtenHeatPumpType`) : « PAC sur console », « PAC console murale » ou « sonde extérieure » (une sonde de
+température) ne disent pas sol/eau.
+
+**Ce qui n'est PAS une contradiction.** Un compteur, un raccordement, une arrivée ou une conduite (« Compteur gaz »,
+« Raccordement gaz », « Arrivée gaz », « Gaszähler », « Hausanschluss Gas », « Gasleitung ») : une alimentation, pas un
+générateur ; rien n'est présenté comme « lu : chaudière gaz » et l'hypothèse reste. Un local nommé d'après le
+générateur (« Chaufferie », « Local chaudière », « Heizraum »). Un poêle à granulés, sauf s'il est dit chauffage
+principal. « Chauffage au sol ». Un générateur qui part (« Chaudière existante à démonter », « à déposer »,
+« Heizkessel Abbruch », « wird entfernt »). Une pompe à chaleur nommée (« Stiebel Eltron WPL 25 A », « Vaillant aroTHERM »,
+« Daikin Altherma ») : ce n'est pas un appareil de ventilation (un fabricant suivi d'un chiffre ne suffit pas ; pour un
+fabricant qui fait aussi des pompes à chaleur ou des radiateurs — Zehnder, Stiebel Eltron… — il faut un mot de
+ventilation ou un modèle ComfoAir). Un fabricant de ventilation dont le nom est aussi un prénom, un nom de famille,
+de rue ou d'entreprise (« Paul », « Helios », « Brink », « Renson », « Östberg ») ne suffit jamais avec un chiffre :
+il faut un mot de ventilation ou une de ses gammes (« Paul Novus 300 », « Brink Flair 325 ») ; une adresse (« Rue Paul
+Eyschen 12 », « …straße 12 ») ou « Paul Wurth 2 » n'est pas un appareil. Pour les autres fabricants, le modèle chiffré
+doit suivre le nom (trois mots au plus). « UG 2,45 », « Raumhöhe UG 2,45 », « Fenster UG 1,20 », « LH UG: 2,45 »
+(Untergeschoss) : un Ug ou un Uw lu demande un contexte de vitrage — un signe « = », « : » ou « ≤ », l'unité W/(m²K),
+« -Wert », ou un mot de vitrage ou de fenêtre sur la ligne — et une hauteur (« 2,45 m », « OK », « Raumhöhe ») n'en est
+jamais un. La casse du symbole compte : « Ug » est un vitrage ; « UG » en capitales n'en est un qu'avec son unité
+(« UG = 0,6 W/m²K »).
+
+**Contradiction partielle (eau chaude).** Une contradiction qui ne porte QUE sur l'eau chaude ou le ballon
+(`NewBuildFinding.scope === 'hot-water'` : chauffe-eau électrique ou thermodynamique, capteurs solaires, ballon hors du
+volume chauffé) ne fait pas tomber la pompe à chaleur : générateur, émission et températures restent posés comme
+hypothèses ; seule la partie contredite prend ce que dit la planche (« lu »), la partie non contredite garde son
+hypothèse (ballon dans le volume chauffé pour un chauffe-eau électrique). La question de chauffage est posée
+(« Eau chaude : la planche dit autre chose… »), avec la pompe à chaleur air/eau proposée. Y répondre une pompe à
+chaleur (l'accepter, la choisir, ou « je ne sais pas ») tranche le GÉNÉRATEUR seulement : l'émission, les températures
+et le ballon supposés restent des hypothèses de construction neuve, étiquetées comme telles dans le dossier, jamais
+« proposé par la lecture ». Un autre générateur retire l'émission d'une pompe à chaleur.
+
+**Vitrage contredit** (`glazingFromPlan`). Quand la planche ne dit pas triple vitrage, ses valeurs d'usage ne sont plus
+posées : Ug, g et Ψg des types de fenêtres sont vides (« à saisir ») et le Uw n'est plus calculé ; un Ug ou un Uw chiffré
+écrit sur la planche devient la valeur, étiquetée « lu » (provenance `plan`). Le cadre (Uf, largeur) et le U des
+portes restent des hypothèses « à vérifier », avec une source qui ne parle plus de triple vitrage. La question ne
+propose rien ; la valider sans rien saisir n'inscrit rien comme « vous » (seules les valeurs saisies sur la carte le
+sont). Les types de fenêtres refaits ensuite (hauteurs, nord) gardent ce vitrage.
 
 La phrase de contradiction (`Doubt.contradiction`) est rendue dans la langue demandée ; l'interface la met en tête
 de la carte, suivie de « Je ne suppose donc pas … ». Sans lecture (projet rouvert sans sa planche), seule une
@@ -198,8 +249,38 @@ Valeurs : base des composants certifiés du Passive House Institute (versions à
 28.11.2026 ; la puissance y est en Wh/m³, la même grandeur que les W/(m³/h) de LuxEeB-Tool. Les fiches des fabricants
 (EN 13141-7) donnent des rendements plus élevés : on garde les valeurs certifiées par un tiers, plus prudentes. Au-delà
 de 460 m³/h, aucun appareil n'est proposé et la question de ventilation est posée (plusieurs appareils ou une centrale
-à dimensionner). Sous 70 m³/h (petit logement), le Q350 reste proposé et la carte signale que le débit sort de sa
-plage.
+à dimensionner). Sous 70 m³/h (petit logement), le Q350 reste proposé, mais SIGNALÉ : la source de ses valeurs ne dit
+plus « qui couvre » mais « attention : 55 m³/h, sous la plage certifiée… », la carte porte l'avertissement en tête de
+ses détails, et `ventilationRangeWarning(answers, lang)` le rend à l'interface et aux exports (`{ unit, flow, range:
+'below' | 'above', text }`, null dans la plage) : 'below' pour un petit logement, 'above' pour un appareil choisi
+trop petit. Un appareil de la gamme écrit sur la planche est retenu (lu), même plus grand que le dimensionnement ; la
+question n'est posée que si le débit sort de sa plage.
+
+**Contrat de la carte de ventilation** (`applyDoubtAnswer(projet, carte, 'balanced-hr', langue, { ventilation })`).
+`ventilation` dit ce que l'utilisateur a fait de CHAQUE champ (`ventilationUnit`, `ventilationFlow`, `heatRecovery`
+en fraction, `fanPower`, `airtightness`, `n50`) : champ ABSENT = non touché ; `null` = vidé ; valeur = saisie.
+- Saisi : « vous », ne bouge plus (un débit saisi ne suit plus An).
+- Vidé : reste vide, « à saisir », à l'utilisateur ; rien n'y revient, même quand An change et que l'appareil supposé
+  suit le débit (un appareil vidé est noté `''`). Limite : un rendement vidé, puis l'appareil retiré (débit hors de la
+  gamme) puis revenu, est rempli de nouveau ; un nombre vidé ne garde pas de marque.
+- Non touché : une hypothèse reste une hypothèse. Le débit suit An ; un appareil supposé suit le débit ; rendement et
+  puissance sont ceux du certificat de l'appareil RETENU s'il est de la gamme (hypothèses, source « Appareil choisi par
+  vous : … ; valeurs de son certificat »), vides pour un autre appareil — jamais ceux d'un autre appareil. Le nom
+  affiché (« Zehnder ComfoAir Q450 »), l'identifiant ou le modèle seul (« ComfoAir Q450 ») désignent l'appareil de la gamme.
+- Bâtiment neuf : un débit, une étanchéité ou un appareil manquants reçoivent leur valeur par défaut (hypothèses) ;
+  une question « simple flux » corrigée en double flux reçoit donc l'appareil dimensionné.
+Sans `ventilation` (réponses d'avant), valider la carte confirme les valeurs supposées, sauf le rendement et la
+puissance d'un appareil qui n'est pas de la gamme (vidés).
+
+**« Je ne sais pas » sur une carte d'hypothèse** : l'hypothèse reste une hypothèse (confiance 0), la question n'est pas
+notée tranchée et la carte reste disponible ; rien ne devient une proposition de la lecture. Un fichier enregistré
+avant `settledAssumptions` : une réponse égale à l'hypothèse, que la planche ne contredit pas, venait de sa carte
+(qui reste modifiable) ; la liste est désormais toujours écrite, même vide, pour que son absence désigne ces fichiers.
+
+**Neuf → existant** (`removeNewBuildAssumptions(projet, lecture, langue)`). Les hypothèses non confirmées s'en vont,
+et les propositions de la LECTURE qu'elles recouvraient reviennent (PAC lue, ballon lu, ventilation lue :
+`readingSystemProposals`), comme pour un bâtiment lu existant d'emblée. Sans la lecture, les valeurs retirées
+restent vides.
 
 **Pourquoi des hypothèses.** Aucune planche d'autorisation ne porte le rendement ni la puissance de la centrale
 réellement posée, ni le débit réglé à la mise en service. Les valeurs proposées sont plausibles pour un logement neuf

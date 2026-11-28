@@ -58,7 +58,7 @@ import { guessStorey, isRoofLevelName } from '../semantics/labels';
 import { DEFAULT_CONSTRUCTION_IDS, DEFAULT_DOOR_HEIGHT, DEFAULT_WINDOW_HEIGHT, defaultBottom, defaultTop, emptyModel } from './defaults';
 import { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes } from './derive';
 import { DOUBT_CATALOG, collectDoubts, isPlanDoubt, newBuildSettled, type Doubt } from './doubts';
-import { applyNewBuildAssumptions, followNewBuildAssumptions } from './newbuild';
+import { applyNewBuildAssumptions, followNewBuildAssumptions, readingSystemProposals } from './newbuild';
 import {
   constructionFromComposition,
   doorHypothesis,
@@ -73,7 +73,7 @@ import { basementSheetIds, createStorey, modelFromDocument, orderSheetsBottomUp,
 import { proposeHeatedOutline } from './heatedOutline';
 import { partyEvidence, readsDetached } from './party';
 
-export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext } from './doubtAnswer';
+export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext, type VentilationCardAnswer } from './doubtAnswer';
 
 export interface AutoBuild {
   project: Project;
@@ -204,9 +204,8 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
   if (resolved) answers.resolvedDoubts = resolved;
   else delete answers.resolvedDoubts;
   // Hypothèses tranchées depuis leur carte : seulement celles dont la réponse est gardée.
-  const settledCards = (answers.settledAssumptions ?? []).filter((id) => resolved?.[id] === 'user');
-  if (settledCards.length > 0) answers.settledAssumptions = settledCards;
-  else delete answers.settledAssumptions;
+  // La liste reste écrite, même vide, quand le projet en avait une (son absence désigne un fichier plus ancien).
+  if (answers.settledAssumptions) answers.settledAssumptions = answers.settledAssumptions.filter((id) => resolved?.[id] === 'user');
   let project: Project = { version: 2, model: withTypes, answers };
   // Construction neuve tranchée (lue avec assez de confiance, ou confirmée) : triple vitrage, pompe à chaleur air/eau
   // avec ballon dans le volume chauffé, ventilation double flux dimensionnée d'après An — sauf ce que la planche
@@ -842,14 +841,8 @@ function proposeAnswers(base: ProjectAnswers, reading: SheetReading | undefined,
     if (tb.year !== null && Number.isInteger(tb.year) && tb.year > 1800 && tb.year < 2200) put('yearBuilt', tb.year, c, src);
   }
   const sys = reading?.systems ?? null;
-  if (sys) {
-    const src = t(lang, 'auto.source.systems');
-    if (sys.heatGenerator) put('heatGenerator', sys.heatGenerator.value, sys.heatGenerator.confidence, src);
-    if (sys.hotWater) put('hotWater', sys.hotWater.value, sys.hotWater.confidence, src);
-    if (sys.ventilation) put('ventilation', sys.ventilation.value, sys.ventilation.confidence, src);
-    if (sys.photovoltaic) put('photovoltaic', sys.photovoltaic.value, sys.photovoltaic.confidence, src);
-    if (sys.solarThermal) put('solarThermal', sys.solarThermal.value, sys.solarThermal.confidence, src);
-  }
+  // Installations proposées d'après les équipements écrits (les mêmes que rend un retour de neuf à existant).
+  for (const p of readingSystemProposals(reading, lang)) put(p.key, p.value as never, p.confidence, p.source);
   // Plan de toiture lu sans panneau ni mention : ni photovoltaïque ni solaire thermique (proposé, pas confirmé).
   const roofPlan = (reading?.views ?? []).some((v) => v.kind === 'roof-plan');
   const panels = (reading?.equipment ?? []).some((e) => e.kind === 'photovoltaic' || e.kind === 'solar-thermal');

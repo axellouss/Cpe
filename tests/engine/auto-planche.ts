@@ -9,6 +9,9 @@
 import { emptyReading, type ElevationSide, type ReadElevation, type ReadView, type SheetReading, type ViewKind } from '../../src/core/reading';
 import type { DetectedEdge, DetectedOpening, DetectedRoom, PlanDocument, PlanSheet, PlanText, Vec2 } from '../../src/core/types';
 import { readCompositionOf, truthCompositions } from './planche-helpers';
+import { centroid } from '../../src/core/geometry';
+import type { SheetLine } from '../../src/semantics/labels';
+import { equipmentMentions, proposeSystems, systemMentions } from '../../src/semantics/equipment';
 
 export const PLANCHES = ['planche_A1_archicad', 'planche_A2_de_titres_dessus', 'planche_2pages', 'planche_sans_titres'] as const;
 export type PlancheName = (typeof PLANCHES)[number];
@@ -440,5 +443,35 @@ export function writeOnPlan(doc: PlanDocument, mention: { topic: 'glazing' | 've
   const box = view?.box ?? { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   const at = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
   (reading.systemMentions ??= []).push({ ...mention, viewId: view?.id ?? null, page: view?.page ?? 1, at });
+  return doc;
+}
+
+/** Où poser un texte : au milieu du bâtiment, dehors (unité extérieure), dans un local non chauffé, ou à un point. */
+export type TextPlace = 'center' | 'outside' | 'unheated' | Vec2;
+
+/**
+ * Écrit des TEXTES sur le premier plan d'étage et les fait lire par le vrai vocabulaire (semantics/equipment :
+ * équipements, installations proposées, mentions) : ce que rendrait le lecteur d'une planche portant ces textes.
+ */
+export function writeTextsOnPlan(doc: PlanDocument, items: readonly { text: string; place?: TextPlace }[], lang: 'fr' | 'de' = 'fr'): PlanDocument {
+  const reading = doc.reading!;
+  const view = reading.views.find((v) => v.kind === 'floor-plan')!;
+  const b = view.buildingBox ?? view.box;
+  const lines: SheetLine[] = items.map((it, i) => {
+    const place = it.place ?? 'center';
+    let p: Vec2;
+    if (place === 'center') p = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 + i * 0.01 };
+    else if (place === 'outside') p = { x: Math.max(view.box.minX + 3, b.minX - 15), y: (b.minY + b.maxY) / 2 + i * 0.01 };
+    else if (place === 'unheated') {
+      const sheet = doc.sheets.find((s) => s.id === view.sheetId)!;
+      const room = sheet.detected.rooms.find((r) => r.heatedGuess === 'no' && !r.exterior && r.polygon && r.polygon.length >= 3);
+      if (!room) throw new Error('aucun local non chauffé sur ce plan');
+      p = centroid(room.polygon!);
+    } else p = place;
+    return { text: it.text, page: view.page, angle: 0, size: 3, box: { minX: p.x - 0.5, minY: p.y - 0.5, maxX: p.x + 0.5, maxY: p.y + 0.5 }, u0: p.x - 0.5, u1: p.x + 0.5, base: p.y };
+  });
+  reading.equipment = [...(reading.equipment ?? []), ...equipmentMentions(lines, reading.views)];
+  reading.systems = proposeSystems(reading.equipment, reading.views, lang);
+  reading.systemMentions = [...(reading.systemMentions ?? []), ...systemMentions(lines, reading.views)];
   return doc;
 }

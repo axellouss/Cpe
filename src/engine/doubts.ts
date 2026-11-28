@@ -29,7 +29,7 @@ import { countedText } from './messages';
 import { partyEvidence, readsDetached } from './party';
 import { heightFromOf, type OpeningHeights } from './provenance';
 import { computeU } from './uvalue';
-import { analyzeNewBuild, isNewBuildAssumed, newBuildApplied, NEW_BUILD_IDS, unitSourceText, ventilationUnitByName, type NewBuildFinding, type NewBuildFindings, type NewBuildId } from './newbuild';
+import { analyzeNewBuild, isNewBuildAssumed, newBuildApplied, NEW_BUILD_IDS, unitSourceText, ventilationRangeWarning, ventilationUnitByName, type NewBuildFinding, type NewBuildFindings, type NewBuildId } from './newbuild';
 import { designAirFlow, VENTILATION_HOURS_PER_DAY, VENTILATION_UNITS } from './ventilation';
 
 // ───────────────────────────── Signaux et confiance ─────────────────────────────
@@ -338,6 +338,13 @@ export function newBuildSettled(reading: SheetReading | undefined, project: Proj
 
 const isNewBuildId = (id: DoubtId): id is NewBuildId => (NEW_BUILD_IDS as readonly string[]).includes(id);
 
+/** Valeur que pose chaque hypothèse de construction neuve. */
+const NEW_BUILD_VALUE: Record<NewBuildId, [keyof ProjectAnswers, unknown]> = {
+  windows: ['windowGeneration', 'triple'],
+  heating: ['heatGenerator', 'heat-pump-air'],
+  ventilation: ['ventilation', 'balanced-hr'],
+};
+
 function gather(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], lang: Lang, how: 'ask' | 'assumed' | 'assumed+confirmed'): Doubt[] {
   const mode = how === 'ask' ? 'ask' : 'assumed';
   const derived = deriveSheets(project, lang);
@@ -351,6 +358,14 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
   // La question « neuf ou existant » passe d'abord : tant qu'elle est ouverte, les hypothèses de construction neuve
   // n'ont pas cours (ni question ni carte) ; elles s'appliquent dès qu'elle est tranchée « neuf ».
   let occasionAsked = false;
+  // Hypothèse tranchée depuis sa carte : notée dans `settledAssumptions`. Fichier enregistré avant ce champ : une
+  // réponse égale à l'hypothèse, que la planche ne contredit pas, venait de sa carte (elle reste donc modifiable).
+  const settledFromCard = (id: NewBuildId): boolean => {
+    const list = project.answers.settledAssumptions;
+    if (list) return list.includes(id);
+    const [key, value] = NEW_BUILD_VALUE[id];
+    return project.answers[key] === value && !findingsOf()[id].contradiction;
+  };
   const out: Doubt[] = [];
   for (const spec of DOUBT_CATALOG) {
     // Question déjà tranchée par l'utilisateur (réponse ou « je ne sais pas ») : jamais reposée. Une hypothèse de
@@ -363,7 +378,7 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
       how === 'assumed+confirmed' &&
       isNewBuildId(spec.id) &&
       resolved[spec.id] === 'user' &&
-      (project.answers.settledAssumptions ?? []).includes(spec.id) &&
+      settledFromCard(spec.id) &&
       project.answers.occasion === 'new' &&
       !occasionAsked;
     if (settled && !confirmedCard) continue;
@@ -1009,6 +1024,9 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     if (!nb) return draft;
     const raw = nb.answers;
     const flow = raw.ventilationFlow ?? designAirFlow(nb.an);
+    // Débit hors de la plage certifiée de l'appareil retenu : la carte le dit, en tête.
+    const warning = ventilationRangeWarning(raw, lang);
+    const warn = warning ? [warning.text] : [];
     if (nb.confirmed) {
       const kind = raw.ventilation ?? 'balanced-hr';
       const unit = ventilationUnitByName(raw.ventilationUnit);
@@ -1026,12 +1044,13 @@ const COLLECTORS: Record<DoubtId, Collector> = {
               ...(unit ? [t(lang, 'doubt.ventilation.detail.unitSource', { source: unitSourceText(unit, lang) })] : []),
             ]
           : [];
-      return { ...draft, questionKey: 'doubt.ventilation.questionConfirmed', proposal: kind, details: [t(lang, 'doubt.newbuild.byUser'), ...lines] };
+      return { ...draft, questionKey: 'doubt.ventilation.questionConfirmed', proposal: kind, details: [...warn, t(lang, 'doubt.newbuild.byUser'), ...lines] };
     }
     if (nb.card) {
       const unit = ventilationUnitByName(raw.ventilationUnit);
       const name = raw.ventilationUnit ?? '';
       const lines = [
+        ...warn,
         t(lang, 'doubt.ventilation.detail.assumedUnit', {
           unit: name,
           flow: formatNumber(flow, 0),
@@ -1053,7 +1072,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     return {
       ...draft,
       ...(f.plan.ventilation ? { proposal: f.plan.ventilation } : {}),
-      details: [...(outOfRange ? [t(lang, 'doubt.ventilation.detail.range', { flow: formatNumber(flow, 0), max: formatNumber(max, 0) })] : []), ...(draft.details ?? [])],
+      details: [...(outOfRange ? [t(lang, 'doubt.ventilation.detail.range', { flow: formatNumber(flow, 0), max: formatNumber(max, 0) })] : []), ...warn, ...(draft.details ?? [])],
       ...(f.contradiction ? { place: f.where } : {}),
     };
   },
@@ -1089,8 +1108,21 @@ const COLLECTORS: Record<DoubtId, Collector> = {
         place: nb.finding.where,
       };
     }
-    // La planche contredit l'hypothèse : ce qu'elle écrit est proposé (un générateur écrit, sinon la lecture).
-    const proposed = nb?.finding.plan.heatGenerator ?? e.value;
+    // La planche ne contredit que l'eau chaude ou le ballon : le générateur supposé reste proposé (hypothèse).
+    if (nb?.finding.contradiction && nb.finding.scope === 'hot-water' && isNewBuildAssumed(nb.answers, 'heatGenerator')) {
+      return {
+        signals: signals.length > 0 ? signals : [sig('tool-hypothesis', 'hypothesis', 'heat-pump-air', 'heating.new-build')],
+        applicable: true,
+        answered: false,
+        questionKey: 'doubt.heating.questionWater',
+        proposal: nb.answers.heatGenerator ?? 'heat-pump-air',
+        details: [t(lang, 'doubt.heating.detail.assumedEmission'), t(lang, tank ? 'doubt.heating.detail.tankRead' : 'doubt.heating.detail.tank')],
+        place: nb.finding.where,
+      };
+    }
+    // La planche contredit l'hypothèse : ce qu'elle écrit est proposé (un générateur écrit, sinon la lecture). Deux
+    // générateurs écrits : rien n'est proposé, la question les cite.
+    const proposed = nb?.finding.contradiction && !nb.finding.plan.heatGenerator && nb.finding.scope !== 'hot-water' ? null : (nb?.finding.plan.heatGenerator ?? e.value);
     const named = proposed ? t(lang, `doubt.generator.${proposed}`) : '';
     const generatorLabel = named && !named.startsWith('doubt.') ? named : '';
     return {

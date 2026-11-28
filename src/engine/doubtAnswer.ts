@@ -38,7 +38,18 @@ import { heightFromOf, weakest, type OpeningHeights } from './provenance';
 import { doorHypothesis } from './materials';
 import { precalculatedU, precalculatedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
-import { applyNewBuildAssumptions, followNewBuildAssumptions, isNewBuildAssumed, NEW_BUILD_IDS, removeNewBuildAssumptions } from './newbuild';
+import {
+  applyNewBuildAssumptions,
+  followNewBuildAssumptions,
+  isNewBuildAssumed,
+  NEW_BUILD_FIELDS,
+  NEW_BUILD_IDS,
+  NEW_BUILD_MARK,
+  removeNewBuildAssumptions,
+  settleVentilationAnswer,
+  type NewBuildId,
+  type VentilationField,
+} from './newbuild';
 
 /** Réponse spéciale « je ne sais pas » : la proposition est gardée, étiquetée hypothèse, et la question n'est plus posée. */
 export const DOUBT_UNKNOWN = 'unknown';
@@ -65,7 +76,23 @@ interface Step {
 export interface DoubtAnswerContext {
   reading?: SheetReading | undefined;
   sheets?: readonly PlanSheet[];
+  /**
+   * Carte de ventilation : ce que l'utilisateur a fait de CHAQUE champ, avec la réponse « balanced-hr ». Champ
+   * ABSENT = non touché (une hypothèse reste une hypothèse : le débit suit An, rendement et puissance suivent
+   * l'appareil) ; null = vidé (reste vide, « à saisir », à l'utilisateur) ; valeur = saisie (« vous », ne bouge plus).
+   * Sans cet objet (réponses d'avant), une carte d'hypothèse confirmée confirme les valeurs supposées.
+   */
+  ventilation?: VentilationCardAnswer;
 }
+
+/**
+ * Réponse détaillée de la carte de ventilation (voir `DoubtAnswerContext.ventilation`). `ventilationUnit` : nom
+ * affiché d'un appareil de la gamme (« Zehnder ComfoAir Q450 ») ou nom libre d'un autre appareil. `heatRecovery` en
+ * fraction (0,88), `fanPower` en W/(m³/h), `ventilationFlow` en m³/h.
+ */
+export type VentilationCardAnswer = Partial<Pick<ProjectAnswers, 'ventilationUnit' | 'ventilationFlow' | 'heatRecovery' | 'fanPower' | 'airtightness' | 'n50'>>;
+
+const VENT_FIELDS: readonly VentilationField[] = ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness'];
 
 /**
  * Applique la réponse à une question de doute : `value` est la valeur d'un des choix de `doubt.options`, une saisie
@@ -76,6 +103,10 @@ export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, 
   const raw = (value ?? '').trim();
   if (raw === '') return project;
   const unknown = raw === DOUBT_UNKNOWN;
+  // « Je ne sais pas » sur la carte d'une hypothèse de construction neuve : elle RESTE une hypothèse, modifiable
+  // (sa carte reste disponible, la question n'est pas notée tranchée) ; rien n'est confirmé, rien ne devient une
+  // proposition de la lecture. Seule sa confiance tombe à 0 : l'utilisateur ne la tient pas pour acquise.
+  if (unknown && fromAssumptionCard(doubt)) return keptAsHypothesis(project, doubt.id);
   // « Je ne sais pas » : on applique la proposition, étiquetée hypothèse.
   const v = unknown ? (doubt.proposal?.value ?? DOUBT_CONFIRM) : raw === DOUBT_CONFIRM && doubt.proposal ? doubt.proposal.value : raw;
   const step: Step = { project: clone(project), lang, mode: unknown ? 'unknown' : 'user', context };
@@ -113,10 +144,23 @@ function withSettledAssumption(answers: ProjectAnswers, doubt: Doubt, how: Mode)
   if (!(NEW_BUILD_IDS as readonly string[]).includes(doubt.id)) return answers;
   const others = (answers.settledAssumptions ?? []).filter((id) => id !== doubt.id);
   const list = fromAssumptionCard(doubt) && how === 'user' ? [...others, doubt.id] : others;
-  const out = { ...answers };
-  if (list.length > 0) out.settledAssumptions = list;
-  else delete out.settledAssumptions;
-  return out;
+  // La liste reste écrite, même vide : son absence désigne un fichier enregistré avant elle (engine/doubts).
+  return { ...answers, settledAssumptions: list };
+}
+
+/** Hypothèses de la carte `id` gardées telles quelles, confiance 0 (« je ne sais pas » sur une carte d'hypothèse). */
+function keptAsHypothesis(project: Project, id: DoubtId): Project {
+  const fields = (NEW_BUILD_IDS as readonly string[]).includes(id) ? NEW_BUILD_FIELDS[id as NewBuildId] : [];
+  const proposed = { ...(project.answers.proposed ?? {}) };
+  let changed = false;
+  for (const k of fields) {
+    const p = proposed[k];
+    if (p?.assumption === NEW_BUILD_MARK && p.confidence !== 0) {
+      proposed[k] = { ...p, confidence: 0 };
+      changed = true;
+    }
+  }
+  return changed ? { ...project, answers: { ...project.answers, proposed } } : project;
 }
 
 function clone(p: Project): Project {
@@ -193,7 +237,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // Neuf : les hypothèses de construction neuve s'appliquent, avec l'analyse de la planche quand l'appelant la
     // passe (ce qu'elle contredit est proposé à la place, et la question correspondante reste posée ; sans elle, une
     // proposition de la lecture qui les contredit est gardée). Existant : elles sont retirées.
-    s.project = o === 'new' ? applyNewBuildAssumptions(s.project, s.context.reading, s.context.sheets ?? [], s.lang) : removeNewBuildAssumptions(s.project);
+    s.project =
+      o === 'new' ? applyNewBuildAssumptions(s.project, s.context.reading, s.context.sheets ?? [], s.lang) : removeNewBuildAssumptions(s.project, s.context.reading, s.lang);
     return true;
   },
 
@@ -377,9 +422,13 @@ const HANDLERS: Record<DoubtId, Handler> = {
     return true;
   },
 
-  windows: (s, v) => {
+  windows: (s, v, doubt) => {
     if (!(isConfirm(v) || v === 'triple-new')) return false;
     if (s.mode === 'unknown') return true;
+    // Construction neuve dont la planche contredit le triple vitrage (question, pas carte) : valider sans saisir ne
+    // confirme rien. Les valeurs saisies sur la carte sont déjà « vous » ; le reste (cadre, portes) reste une
+    // hypothèse à vérifier, une valeur lue reste lue.
+    if (s.project.answers.occasion === 'new' && !fromAssumptionCard(doubt) && !isNewBuildAssumed(s.project.answers, 'windowGeneration')) return true;
     // Hypothèse de construction neuve (triple vitrage) confirmée : la génération des fenêtres l'est aussi.
     if (isNewBuildAssumed(s.project.answers, 'windowGeneration') && s.project.answers.windowGeneration) setAnswer(s, 'windowGeneration', s.project.answers.windowGeneration);
     const m = s.project.model;
@@ -407,10 +456,9 @@ const HANDLERS: Record<DoubtId, Handler> = {
     setAnswer(s, 'ventilation', o);
     const a = s.project.answers;
     const assumed = (k: keyof ProjectAnswers): boolean => isNewBuildAssumed(a, k);
-    // Hypothèses de construction neuve de la ventilation : confirmées avec la double flux depuis leur carte ; sans
-    // objet pour une autre ventilation (appareil, rendement, puissance ; débit et étanchéité « avec ventilation »
-    // pour une aération par les fenêtres) : retirées.
-    const drop = (k: 'ventilationUnit' | 'ventilationFlow' | 'heatRecovery' | 'fanPower' | 'airtightness'): void => {
+    // Hypothèses de construction neuve de la ventilation : sans objet pour une autre ventilation (appareil,
+    // rendement, puissance ; débit et étanchéité « avec ventilation » pour une aération par les fenêtres) : retirées.
+    const drop = (k: VentilationField): void => {
       if (!assumed(k)) return;
       a[k] = null;
       const proposed = { ...(a.proposed ?? {}) };
@@ -419,10 +467,38 @@ const HANDLERS: Record<DoubtId, Handler> = {
       else delete a.proposed;
     };
     if (o === 'balanced-hr') {
-      if (fromAssumptionCard(doubt) && s.mode === 'user') {
-        for (const k of ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness'] as const) {
-          const value = a[k];
-          if (assumed(k) && value !== null && value !== undefined) setAnswer(s, k, value);
+      // Réponse champ par champ (carte de ventilation) : saisi → « vous » ; vidé → vide, « à saisir », à l'utilisateur
+      // (un appareil vidé porte la désignation '') ; absent → non touché.
+      const fields = s.context.ventilation;
+      const touched = new Set<VentilationField>();
+      if (fields) {
+        const own = (k: string): boolean => Object.prototype.hasOwnProperty.call(fields, k);
+        for (const k of VENT_FIELDS) {
+          if (!own(k)) continue;
+          touched.add(k);
+          const value = fields[k];
+          if (value === null || value === undefined || value === '') {
+            const answers = s.project.answers;
+            (answers as unknown as Record<string, unknown>)[k] = k === 'ventilationUnit' ? '' : null;
+            if (answers.proposed) {
+              const proposed = { ...answers.proposed };
+              delete proposed[k];
+              if (Object.keys(proposed).length > 0) answers.proposed = proposed;
+              else delete answers.proposed;
+            }
+          } else setAnswer(s, k, value as never);
+        }
+        if (own('n50')) setAnswer(s, 'n50', fields.n50 ?? null);
+      }
+      // Ce qui n'est pas touché : valeurs par défaut d'un bâtiment neuf (débit, étanchéité, appareil), et rendement et
+      // puissance de l'appareil retenu s'il est de la gamme — jamais ceux d'un autre appareil.
+      s.project = settleVentilationAnswer(s.project, touched, s.lang);
+      // Réponse d'avant (sans détail des champs) depuis la carte d'hypothèse : les valeurs supposées sont confirmées.
+      if (!fields && fromAssumptionCard(doubt) && s.mode === 'user') {
+        const now = s.project.answers;
+        for (const k of VENT_FIELDS) {
+          const value = now[k];
+          if (isNewBuildAssumed(now, k) && value !== null && value !== undefined) setAnswer(s, k, value);
         }
       }
     } else {
@@ -439,6 +515,9 @@ const HANDLERS: Record<DoubtId, Handler> = {
     const generators: readonly HeatGenerator[] = ['gas-condensing', 'gas-low-temp', 'oil-condensing', 'oil-low-temp', 'old-boiler', 'heat-pump-air', 'heat-pump-ground', 'pellets', 'wood-logs', 'district-heating', 'electric-direct', 'other'];
     const g = OPTION(generators, v);
     if (!g) return false;
+    // Générateur encore supposé : la carte d'hypothèse, ou la question posée parce que la planche ne contredit que
+    // l'eau chaude (le générateur et l'émission y étaient proposés comme hypothèses).
+    const fromHypothesis = fromAssumptionCard(doubt) || isNewBuildAssumed(s.project.answers, 'heatGenerator');
     setAnswer(s, 'heatGenerator', g);
     // Hypothèses de construction neuve de la carte (eau chaude par la pompe à chaleur, ballon dans le volume chauffé,
     // émission et températures d'usage) : confirmées avec la pompe à chaleur ; pour un autre générateur, l'eau chaude
@@ -449,6 +528,12 @@ const HANDLERS: Record<DoubtId, Handler> = {
       if (!isNewBuildAssumed(a, k)) continue;
       const value = a[k];
       if (pump && fromAssumptionCard(doubt) && s.mode === 'user' && value !== null && value !== undefined) setAnswer(s, k, value);
+      else if (pump && fromHypothesis) {
+        // Question posée parce que la planche ne contredisait que l'eau chaude : le générateur est tranché ; ce qui
+        // l'accompagnait (émission, températures, ballon) n'a été ni lu ni saisi : il reste une HYPOTHÈSE de
+        // construction neuve, étiquetée comme telle (jamais « proposé par la lecture »).
+        continue;
+      }
       else if (!pump && (k === 'heatEmission' || k === 'emissionTemps')) {
         a[k] = null;
         const proposed = { ...(a.proposed ?? {}) };
@@ -670,9 +755,32 @@ export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingM
       if (confirmed(old)) carried.set(o.windowTypeId, old);
     }
   }
+  // Vitrage contredit par la planche (valeurs d'usage du triple vitrage retirées, Ug lu) : les nouveaux types gardent
+  // le vitrage de l'ancien type de leurs baies, jamais les valeurs d'usage du triple vitrage.
+  const glazed = new Map<string, WindowType>();
+  for (const st of next.storeys) {
+    for (const o of st.openings) {
+      if (!isAuto(o.windowTypeId) || carried.has(o.windowTypeId) || glazed.has(o.windowTypeId)) continue;
+      const old = before.get(previous.get(`${st.id}:${o.id}`) ?? '');
+      if (old && old.ug !== undefined && old.ug?.from !== 'default') glazed.set(o.windowTypeId, old);
+    }
+  }
   return {
     ...next,
     windowTypes: next.windowTypes.map((w): WindowType => {
+      const glass = isAuto(w.id) && !carried.has(w.id) ? glazed.get(w.id) : undefined;
+      if (glass) {
+        const out: WindowType = { ...w, ug: glass.ug ?? null, g: glass.g, psiG: glass.psiG ?? null };
+        if (glass.uw?.from === 'plan' || glass.uw?.from === 'user') out.uw = glass.uw;
+        else {
+          const uw = precalculatedUw(out);
+          if (uw) {
+            const { detail: _detail, ...value } = uw;
+            out.uw = value;
+          } else out.uw = null;
+        }
+        return out;
+      }
       const old = isAuto(w.id) ? carried.get(w.id) : undefined;
       if (!old) return w;
       const out: WindowType = { ...old, id: w.id, name: w.name };
