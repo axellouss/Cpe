@@ -1,27 +1,37 @@
 /**
- * Ce que le dossier du parcours automatique ajoute à l'écran de résultat :
- *  - en tête, les questions de doute encore ouvertes (on peut aller au dossier sans y répondre : il le rappelle) ;
- *  - le dossier feuille par feuille dans l'ordre de LuxEeB-Tool (export/dossier `buildDossier`), libellés de l'outil
- *    en regard : champs, couches des parois, fenêtres, enveloppe, zones, contrôles de plausibilité ;
- *  - les hypothèses à confirmer, avec leur source ;
- *  - un encadré honnête : ce qui reste à faire dans LuxEeB-Tool. Le passeport officiel et ses classes sortent de
- *    l'outil, signés par l'expert : aucune classe n'est estimée ici.
+ * Le dossier du parcours automatique, en UN seul parcours (il remplace « feuille par feuille » + « tableaux à copier »,
+ * qui disaient deux fois la même chose) :
+ *  - en tête : les chiffres clés (An, Ve, A, fenêtres, A/Ve) avec leur confiance, la même que sur l'écran « lu »
+ *    (même fonction overviewFields de auto.ts pour An, Ve et A) ;
+ *  - repliables : les questions encore ouvertes, puis les valeurs d'usage et lectures peu sûres à vérifier avant de
+ *    signer (une seule liste, un seul total : la somme des pastilles « hypothèses » des feuilles) ;
+ *  - les feuilles de LuxEeB-Tool dans leur ordre (export/dossier `buildDossier`), chacune repliée avec son résumé en
+ *    une ligne et ses compteurs ; dedans, ses lignes telles qu'on les saisit dans l'outil : libellé de l'outil en
+ *    regard, valeur, confiance, « copier », case « saisie » ; le bloc à coller de la feuille quand il existe ;
+ *  - en pied : ce qui reste à faire dans LuxEeB-Tool. Le passeport officiel et ses classes sortent de l'outil, signés
+ *    par l'expert : aucune classe n'est estimée ici.
+ *
+ * Confiance d'une ligne mesurée dont une partie est supposée (fenêtre lue sur le plan, vitrage d'usage) : « lu · dont
+ * 2 valeurs supposées », jamais « hypothèse » pour toute la ligne ; une ligne entièrement supposée est « hypothèse ».
  */
 import { useMemo } from 'react';
-import type { Dossier, DossierColumn, DossierSection, DossierValue } from '../../../core/cpe';
-import type { Lang } from '../../../core/types';
-import { buildDossier } from '../../../export/dossier';
-import { sheetOf, trustOfProvenance } from '../auto';
+import type { ReactNode } from 'react';
+import type { Dossier, DossierAssumption, DossierSection, DossierSheetKey, DossierValue } from '../../../core/cpe';
+import type { Lang, LuxeebSheets } from '../../../core/types';
 import type { Doubt } from '../../../engine';
-import { selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
-import { useT } from './common';
+import type { GuideItem, GuideSection } from '../../../export';
+import { buildDossier } from '../../../export/dossier';
+import { overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
+import type { Trust } from '../auto';
+import '../messages-dossier';
+import { selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore } from '../store';
+import { AnimatedNumber, CopyButton, useT } from './common';
 import { Icon } from './icons';
-import { TrustBadge } from './OverviewScreen';
 
 let lastDossier: { key: unknown[]; result: Dossier | null } | null = null;
 
 /** Dossier mémorisé pour le dernier état ; null si l'export a échoué (l'écran le dit sans s'effondrer). */
-function useDossier(): Dossier | null {
+export function useDossier(): Dossier | null {
   const project = useShell(selectProject);
   const lang = useShell((s) => s.lang);
   const documents = useShell((s) => s.documents);
@@ -40,31 +50,135 @@ function useDossier(): Dossier | null {
   }, [project, lang, documents, reading]);
 }
 
-/** Les questions encore ouvertes, rappelées en tête du dossier. */
-/** Au-delà, la liste des questions ouvertes est repliée (le titre dit combien il en reste). */
-const OPEN_FOLD = 4;
+/** Empreinte courte d'un texte : une ligne cochée dont une valeur change se décoche. */
+function stampOf(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
 
+/** Clé d'une coche « saisie » du dossier : feuille, ligne, empreinte de ce qui s'y saisit (rien de traduit). */
+export function dossierLineKey(sheet: DossierSheetKey, lineId: string, values: readonly string[]): string {
+  return `dossier/${sheet}/${lineId}/${stampOf(values.join('␟'))}`;
+}
+
+// ───────────────────────────── Confiance ─────────────────────────────
+
+/** Confiance d'une valeur du dossier (même traduction que l'écran « lu »). */
+export function trustOfValue(v: Pick<DossierValue, 'text' | 'from' | 'confidence'>): Trust {
+  return v.text ? trustOfProvenance(v.from, v.confidence) : 'missing';
+}
+
+/** Confiance d'une ligne : la plus faible de ses valeurs lues ou mesurées, et le nombre de valeurs supposées. */
+export interface LineTrust {
+  trust: Trust;
+  assumed: number;
+}
+
+export function lineTrust(values: readonly Pick<DossierValue, 'text' | 'from' | 'confidence'>[]): LineTrust {
+  const trusts = values.filter((v) => v.text !== '').map(trustOfValue);
+  if (trusts.length === 0) return { trust: 'missing', assumed: 0 };
+  const assumed = trusts.filter((t) => t === 'assumption').length;
+  const sure = trusts.filter((t) => t !== 'assumption');
+  // Entièrement supposée : une hypothèse. Mesurée avec une part supposée : la mesure, et la part supposée dite à côté.
+  if (sure.length === 0) return { trust: 'assumption', assumed: 0 };
+  return { trust: weakestTrust(sure), assumed };
+}
+
+export function LineTrustBadge({ trust, assumed = 0 }: LineTrust | { trust: Trust; assumed?: number }) {
+  const tr = useT();
+  const base = tr(`shell.trust.${trust}`);
+  const text = assumed === 0 ? base : tr(assumed === 1 ? 'ui.dossier.trust.partOne' : 'ui.dossier.trust.partMany', { trust: base, count: assumed });
+  const title = assumed === 0 ? tr(`shell.trust.${trust}.title`) : tr(assumed === 1 ? 'ui.dossier.trust.partOne.title' : 'ui.dossier.trust.partMany.title', { count: assumed });
+  return (
+    <span className={`trust trust--${trust} ${assumed > 0 ? 'dtrust--part' : ''}`} title={title} data-testid="trust" data-trust={trust} data-assumed={assumed}>
+      {text}
+    </span>
+  );
+}
+
+// ───────────────────────────── Chiffres clés ─────────────────────────────
+
+interface Figure {
+  key: string;
+  label: string;
+  value: number;
+  unit: string;
+  digits: number;
+  trust: Trust;
+}
+
+/** An, Ve, A, fenêtres, A/Ve, avec la confiance de l'écran « lu » pour la même donnée. */
+export function DossierFigures({ sheets, sections }: { sheets: LuxeebSheets; sections: readonly GuideSection[] }) {
+  const tr = useT();
+  const project = useShell(selectProject);
+  const lang = useShell((s) => s.lang);
+  const documents = useShell((s) => s.documents);
+  const { reading } = useShell(selectReading);
+  const open = useShell(selectOpenDoubts);
+  const fields = useMemo(
+    () => overviewFields({ project, derived: sheets, reading, sheets: documents.flatMap((d) => d.doc.sheets), open, lang }),
+    [project, sheets, reading, documents, open, lang],
+  );
+  const T = sheets.totals;
+  const check = sections.find((s) => s.key === 'check')?.items ?? [];
+  const fromCheck = (key: string): Trust => {
+    const item = check.find((i) => i.key === key);
+    return item ? trustOfProvenance(item.from === 'calc' ? 'plan' : item.from, null) : 'missing';
+  };
+  const trustOf = (id: string, fallback: Trust): Trust => fields.find((f) => f.id === id)?.trust ?? fallback;
+  const an = trustOf('an', trustOfProvenance(T.anFrom === 'calc' ? 'plan' : T.anFrom, null));
+  const ve = trustOf('ve', trustOfProvenance(T.veFrom === 'calc' ? 'plan' : T.veFrom, null));
+  const envelope = trustOf('envelopeArea', fromCheck('check.envelopeGross'));
+  const figures: Figure[] = [
+    { key: 'an', label: tr('shell.total.an'), value: T.an, unit: 'm²', digits: 1, trust: T.an > 0 ? an : 'missing' },
+    { key: 've', label: tr('shell.total.ve'), value: T.ve, unit: 'm³', digits: 1, trust: T.ve > 0 ? ve : 'missing' },
+    { key: 'envelope', label: tr('shell.total.envelope'), value: T.envelopeArea, unit: 'm²', digits: 1, trust: T.envelopeArea > 0 ? envelope : 'missing' },
+    { key: 'windows', label: tr('shell.total.windows'), value: T.windowArea, unit: 'm²', digits: 1, trust: T.windowArea > 0 ? fromCheck('check.windowArea') : 'missing' },
+    { key: 'aOverVe', label: tr('shell.total.aOverVe'), value: T.aOverVe, unit: '1/m', digits: 2, trust: T.aOverVe > 0 ? weakestTrust([envelope, ve]) : 'missing' },
+  ];
+  return (
+    <section className="dfig" aria-labelledby="dfig-title" data-testid="dossier-figures">
+      <h2 id="dfig-title" className="visually-hidden">
+        {tr('ui.dossier.figures.title')}
+      </h2>
+      <dl className="dfig__list">
+        {figures.map((f) => (
+          <div className="dfig__item" key={f.key} data-testid="dossier-figure" data-key={f.key} data-trust={f.trust}>
+            <dt className="dfig__label">{f.label}</dt>
+            <dd className="dfig__value">
+              <AnimatedNumber value={f.value} digits={f.digits} />
+              <span className="dfig__unit"> {f.unit}</span>
+            </dd>
+            <dd className="dfig__trust">
+              <LineTrustBadge trust={f.trust} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+// ───────────────────────────── Questions ouvertes ─────────────────────────────
+
+/** Les questions encore ouvertes, repliées (le titre dit combien il en reste). */
 export function OpenDoubts() {
   const tr = useT();
   const open = useShell(selectOpenDoubts);
   if (open.length === 0) return null;
-  const list = <OpenDoubtList open={open} />;
   return (
-    <section className="card unconfirmed open-doubts" aria-labelledby="open-doubts-title" data-testid="open-doubts">
-      <h2 id="open-doubts-title" className="card__title unconfirmed__title">
+    <details className="dfold dfold--doubts" data-testid="open-doubts" open={open.length <= 2}>
+      <summary className="dfold__summary" data-testid="open-doubts-fold">
         <Icon name="warning" size={20} />
-        <span>{tr('shell.dossier.open.title', { count: open.length })}</span>
-      </h2>
-      <p className="unconfirmed__text">{tr('shell.dossier.open.text')}</p>
-      {open.length > OPEN_FOLD ? (
-        <details className="open-doubts__fold" data-testid="open-doubts-fold">
-          <summary className="open-doubts__summary">{tr('shell.dossier.open.fold', { count: open.length })}</summary>
-          {list}
-        </details>
-      ) : (
-        list
-      )}
-    </section>
+        <span className="dfold__title">{tr('shell.dossier.open.title', { count: open.length })}</span>
+        <span className="dfold__hint">{tr('shell.dossier.open.fold', { count: open.length })}</span>
+      </summary>
+      <div className="dfold__body">
+        <p className="dfold__lead">{tr('shell.dossier.open.text')}</p>
+        <OpenDoubtList open={open} />
+      </div>
+    </details>
   );
 }
 
@@ -73,106 +187,331 @@ function OpenDoubtList({ open }: { open: readonly Doubt[] }) {
   const store = useShellStore();
   const lang = useShell((s) => s.lang);
   return (
-      <ul className="unconfirmed__list">
-        {open.map((d) => (
-          <li key={d.id} className="unconfirmed__row" data-testid="open-doubt">
-            <span className="unconfirmed__where">
-              <strong className="unconfirmed__storey">{d.question}</strong>
-              <span className="unconfirmed__steps">
-                {d.proposal ? tr('shell.dossier.open.kept', { value: d.proposal.label }) : tr('shell.dossier.open.empty')} · {sheetOf(d.sheet, lang).title}
-              </span>
+    <ul className="dfold__list">
+      {open.map((d) => (
+        <li key={d.id} className="dfold__row" data-testid="open-doubt">
+          <span className="dfold__what">
+            <strong>{d.question}</strong>
+            <span className="dfold__meta">
+              {d.proposal ? tr('shell.dossier.open.kept', { value: d.proposal.label }) : tr('shell.dossier.open.empty')} · {sheetOf(d.sheet, lang).title}
             </span>
-            <button type="button" className="btn btn--ghost btn--small unconfirmed__jump" onClick={() => store.getState().showDoubt(d.id)} data-testid="open-doubt-answer">
-              <span>{tr('shell.dossier.open.answer')}</span>
-              <Icon name="arrowRight" size={16} />
-            </button>
-          </li>
-        ))}
-      </ul>
+          </span>
+          <button type="button" className="btn btn--ghost btn--small dfold__go" onClick={() => store.getState().showDoubt(d.id)} data-testid="open-doubt-answer">
+            <span>{tr('shell.dossier.open.answer')}</span>
+            <Icon name="arrowRight" size={16} />
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-const colLabel = (c: Pick<DossierColumn, 'de' | 'fr'>, lang: Lang): string => (lang === 'de' ? c.de : c.fr);
+// ───────────────────────────── À vérifier avant de signer ─────────────────────────────
 
-function ValueCell({ value }: { value: DossierValue }) {
-  if (!value.text) return <span className="dossier__empty">–</span>;
-  return <span title={value.source ?? value.doubt ?? undefined}>{value.text}</span>;
+/** Au-delà, les valeurs d'une même source se résument (« et 14 autres valeurs de la même source »). */
+const SAME_SOURCE_SHOWN = 4;
+
+/** Regroupe les hypothèses par feuille, puis par source, dans l'ordre du dossier. */
+function groupAssumptions(dossier: Dossier): { sheet: DossierSection; groups: { source: string; items: DossierAssumption[] }[] }[] {
+  const out: { sheet: DossierSection; groups: { source: string; items: DossierAssumption[] }[] }[] = [];
+  for (const sheet of dossier.sections) {
+    const mine = dossier.assumptions.filter((a) => a.sheet === sheet.key);
+    if (mine.length === 0) continue;
+    const groups: { source: string; items: DossierAssumption[] }[] = [];
+    for (const a of mine) {
+      const g = groups.find((x) => x.source === a.source);
+      if (g) g.items.push(a);
+      else groups.push({ source: a.source, items: [a] });
+    }
+    out.push({ sheet, groups });
+  }
+  return out;
+}
+
+/**
+ * Valeurs d'usage et lectures peu sûres, et les contrôles du relevé qui ne bloquent pas : repliés, avec un seul total
+ * (celui des pastilles « hypothèses » des feuilles). Les contrôles bloquants restent hors du pli (voir ResultScreen).
+ */
+export function CheckFold({ findings, findingCount }: { findings: ReactNode; findingCount: number }) {
+  const tr = useT();
+  const dossier = useDossier();
+  const assumptions = dossier?.assumptions.length ?? 0;
+  if (assumptions === 0 && findingCount === 0) return null;
+  const grouped = dossier ? groupAssumptions(dossier) : [];
+  return (
+    <details className="dfold dfold--check" data-testid="dossier-assumptions">
+      <summary className="dfold__summary">
+        <Icon name="info" size={20} />
+        <span className="dfold__title">{tr('shell.dossier.assumptions.title', { count: assumptions })}</span>
+      </summary>
+      <div className="dfold__body">
+        <p className="dfold__lead">{tr('shell.dossier.assumptions.lead')}</p>
+        {grouped.length > 0 ? (
+          <>
+            <h3 className="dfold__sub">{tr('ui.dossier.check.values')}</h3>
+            {grouped.map(({ sheet, groups }) => (
+              <div className="dcheck" key={sheet.key} data-testid="assumption-sheet" data-sheet={sheet.key}>
+                <h4 className="dcheck__sheet">{sheet.title}</h4>
+                {groups.map((g) => (
+                  <div className="dcheck__group" key={g.source}>
+                    <p className="dcheck__source">{g.source}</p>
+                    <ul className="dcheck__list">
+                      {g.items.slice(0, SAME_SOURCE_SHOWN).map((a) => (
+                        <li key={a.key} data-testid="assumption">
+                          {a.text}
+                        </li>
+                      ))}
+                      {g.items.length > SAME_SOURCE_SHOWN ? <li className="dcheck__more">{tr('ui.dossier.check.more', { count: g.items.length - SAME_SOURCE_SHOWN })}</li> : null}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        ) : null}
+        {findingCount > 0 ? findings : null}
+      </div>
+    </details>
+  );
+}
+
+// ───────────────────────────── Feuilles ─────────────────────────────
+
+/** Une ligne telle qu'on la saisit dans l'outil. */
+interface Line {
+  id: string;
+  /** Libellé de l'outil (allemand) et sa traduction (vide en allemand). */
+  term: string;
+  translation: string;
+  value: string;
+  copy: string;
+  trust: LineTrust;
+  /** D'où vient la valeur, ou ce qu'il faut en faire (affiché sous la ligne). */
+  note: string;
+  /** Les valeurs saisies (empreinte de la coche). */
+  stamp: string[];
+  /** Ligne de contrôle (pas de coche « saisie »). */
+  check?: boolean;
+}
+
+const colLabel = (c: { de: string; fr: string }, lang: Lang): [string, string] => [c.de, lang === 'fr' && c.fr !== c.de ? c.fr : ''];
+
+/** « Terme allemand — traduction » → les deux moitiés. */
+function splitTerm(label: string): [string, string] {
+  const cut = label.indexOf(' — ');
+  return cut < 0 ? [label, ''] : [label.slice(0, cut), label.slice(cut + 3)];
+}
+
+/** Les valeurs isolées du guide de saisie rattachées à une feuille (lignes à marquer, sommes, contrôles). */
+const GUIDE_ITEMS: Partial<Record<DossierSheetKey, readonly string[]>> = { envelope: ['envelope'], zones: ['areas'], plausibility: ['check'] };
+/** Les blocs à coller du guide, par feuille : [section du guide, tableau]. */
+const PASTE_BLOCKS: Partial<Record<DossierSheetKey, readonly [string, string][]>> = { envelope: [['envelope', 'envelope']], zones: [['areas', 'zones']], volumes: [['areas', 'volumes']] };
+
+function guideLine(item: GuideItem): Line {
+  const [term, translation] = splitTerm(item.label);
+  const from = item.from === 'calc' ? 'plan' : item.from;
+  return {
+    id: `g:${item.key}`,
+    term,
+    translation,
+    value: item.value,
+    copy: item.copy,
+    trust: { trust: item.copy || item.from ? trustOfProvenance(from, null) : 'missing', assumed: 0 },
+    note: item.note ?? '',
+    stamp: [item.copy || item.value],
+    check: true,
+  };
+}
+
+function fieldLines(section: DossierSection, lang: Lang): Line[] {
+  return section.fields.map((f) => {
+    const [term, translation] = colLabel(f, lang);
+    return { id: `f:${f.key}`, term, translation, value: f.value.text, copy: f.value.text, trust: lineTrust([f.value]), note: f.value.doubt ?? f.value.source ?? '', stamp: [f.value.text] };
+  });
+}
+
+function LineRow({ sheet, line }: { sheet: DossierSheetKey; line: Line }) {
+  const tr = useT();
+  const store = useShellStore();
+  const key = dossierLineKey(sheet, line.id, line.stamp);
+  const entered = useShell((s) => selectMarks(s).entered[key] === true);
+  const name = line.translation || line.term;
+  return (
+    <li className={`dline ${entered ? 'is-entered' : ''} ${line.value ? '' : 'is-empty'}`} data-testid="dossier-line" data-line={line.id}>
+      {/* La case entière (44 px) coche : le libellé l'enveloppe. */}
+      <label className="dline__check">
+        {line.check ? null : (
+          <input type="checkbox" checked={entered} onChange={() => store.getState().toggleEntered(key)} aria-label={tr('ui.dossier.line.enteredAria', { name })} data-testid="line-entered" />
+        )}
+      </label>
+      <span className="dline__label">
+        <span className="dline__term" lang="de">
+          {line.term}
+        </span>
+        {line.translation ? <span className="dline__translation">{line.translation}</span> : null}
+      </span>
+      <span className="dline__value">{line.value ? line.value : <span className="dline__none">{tr('ui.dossier.line.empty')}</span>}</span>
+      <span className="dline__trust">{line.check && !line.copy ? null : <LineTrustBadge trust={line.trust.trust} assumed={line.trust.assumed} />}</span>
+      <span className="dline__copy">{line.copy ? <CopyButton text={line.copy} ariaLabel={tr('ui.dossier.line.copyAria', { name })} testId="copy-item" /> : null}</span>
+      {line.note ? <span className="dline__note">{line.note}</span> : null}
+    </li>
+  );
+}
+
+function SheetTable({ sheet, table }: { sheet: DossierSheetKey; table: DossierSection['tables'][number] }) {
+  const tr = useT();
+  const store = useShellStore();
+  const lang = useShell((s) => s.lang);
+  const entered = useShell((s) => selectMarks(s).entered);
+  const name = tr(`shell.dossier.table.${table.key}`);
+  const heads = table.columns.map((c) => colLabel(c, lang));
+  return (
+    <div className="dtable" data-testid="dossier-table" data-table={table.key}>
+      <h4 className="dtable__name">
+        {name} <span className="dtable__count">{tr(table.rows.length === 1 ? 'ui.dossier.sheet.rowsOne' : 'ui.dossier.sheet.rowsMany', { count: table.rows.length })}</span>
+      </h4>
+      <div className="dtable__frame">
+        <table className="dtable__table">
+          <thead>
+            <tr>
+              <th scope="col" className="dtable__tick">
+                <span className="visually-hidden">{tr('ui.dossier.line.entered')}</span>
+                <Icon name="check" size={15} />
+              </th>
+              {heads.map(([term, translation], i) => (
+                <th scope="col" key={table.columns[i]!.key}>
+                  <span lang="de">{term}</span>
+                  {translation ? <span className="dtable__translation">{translation}</span> : null}
+                </th>
+              ))}
+              <th scope="col">{tr('ui.dossier.line.trust')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {table.rows.map((row, n) => {
+              const key = dossierLineKey(sheet, `r:${table.key}:${row.id}`, row.cells.map((c) => c.text));
+              const done = entered[key] === true;
+              const trust = lineTrust(row.cells);
+              return (
+                <tr key={row.id} className={done ? 'is-entered' : ''} data-testid="dossier-row" data-row={row.id}>
+                  <td className="dtable__tick">
+                    <label className="dtable__hit">
+                      <input type="checkbox" checked={done} onChange={() => store.getState().toggleEntered(key)} aria-label={tr('ui.dossier.line.rowAria', { n: n + 1, table: name })} data-testid="row-entered" />
+                    </label>
+                  </td>
+                  {row.cells.map((cell, i) => {
+                    const [term] = heads[i] ?? ['', ''];
+                    const assumed = cell.text !== '' && trustOfValue(cell) === 'assumption';
+                    return (
+                      <td key={i} className={assumed ? 'is-assumed' : ''} data-label={term} title={cell.source ?? cell.doubt ?? undefined}>
+                        {cell.text ? (
+                          <CopyButton text={cell.text} variant="cell" ariaLabel={tr('shell.copy.cell', { value: cell.text, column: term })}>
+                            {cell.text}
+                          </CopyButton>
+                        ) : (
+                          <span className="dtable__none" aria-hidden="true">
+                            –
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="dtable__trust" data-label={tr('ui.dossier.line.trust')}>
+                    <LineTrustBadge trust={trust.trust} assumed={trust.assumed} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 function hasContent(section: DossierSection): boolean {
   return section.fields.length > 0 || section.tables.some((t) => t.rows.length > 0) || section.notes.length > 0;
 }
 
-function SectionPanel({ section, index }: { section: DossierSection; index: number }) {
+/** Résumé d'une feuille en une ligne : ses premières valeurs, ou ses tableaux, ou sa remarque. */
+function summaryOf(section: DossierSection, tr: ReturnType<typeof useT>): string {
+  const values = section.fields.map((f) => f.value.text).filter((v) => v !== '');
+  if (values.length > 0) return values.slice(0, 3).join(' · ');
+  const tables = section.tables.filter((t) => t.rows.length > 0);
+  if (tables.length > 0)
+    return tables.map((t) => tr('ui.dossier.sheet.tableCount', { table: tr(`shell.dossier.table.${t.key}`), rows: tr(t.rows.length === 1 ? 'ui.dossier.sheet.rowsOne' : 'ui.dossier.sheet.rowsMany', { count: t.rows.length }) })).join(' · ');
+  return section.notes[0] ?? tr('ui.dossier.sheet.nothing');
+}
+
+function SheetPanel({ section, index, guide, assumed }: { section: DossierSection; index: number; guide: readonly GuideSection[]; assumed: number }) {
   const tr = useT();
   const lang = useShell((s) => s.lang);
-  const values = [...section.fields.map((f) => f.value), ...section.tables.flatMap((t) => t.rows.flatMap((r) => r.cells))].filter((v) => v.text !== '');
-  const assumed = values.filter((v) => v.from === 'default' || v.from === 'estimate').length;
-  const empty = section.fields.filter((f) => !f.value.text).length;
+  const entered = useShell((s) => selectMarks(s).entered);
+  const fields = fieldLines(section, lang);
+  const items = (GUIDE_ITEMS[section.key] ?? []).flatMap((k) => guide.find((g) => g.key === k)?.items ?? []).map(guideLine);
+  const blocks = (PASTE_BLOCKS[section.key] ?? []).flatMap(([s, t]) => {
+    const table = guide.find((g) => g.key === s)?.tables.find((x) => x.key === t);
+    return table && table.pasteBlock ? [table] : [];
+  });
+  const tables = section.tables.filter((t) => t.rows.length > 0);
+  const keys = [
+    ...fields.map((l) => dossierLineKey(section.key, l.id, l.stamp)),
+    ...tables.flatMap((t) => t.rows.map((r) => dossierLineKey(section.key, `r:${t.key}:${r.id}`, r.cells.map((c) => c.text)))),
+  ];
+  const done = keys.filter((k) => entered[k]).length;
+  const toFill = fields.filter((l) => !l.value).length;
   return (
-    <details className="dossier__sheet" data-testid="dossier-sheet" data-sheet={section.key} open={index < 1}>
-      <summary className="dossier__summary">
-        <span className="dossier__num" aria-hidden="true">
+    <details className="dsheet" data-testid="dossier-sheet" data-sheet={section.key}>
+      <summary className="dsheet__summary">
+        <span className="dsheet__num" aria-hidden="true">
           {index + 1}
         </span>
-        <span className="dossier__name">
-          <span className="dossier__title">{section.title}</span>
-          {section.luxeebName !== section.title ? <span className="term">{section.luxeebName}</span> : null}
+        <span className="dsheet__name">
+          <span className="dsheet__title">{section.title}</span>
+          {section.luxeebName !== section.title ? (
+            <span className="dsheet__term" lang="de">
+              {section.luxeebName}
+            </span>
+          ) : null}
+          <span className="dsheet__line" data-testid="sheet-summary">
+            {summaryOf(section, tr)}
+          </span>
         </span>
-        <span className="dossier__state">
+        <span className="dsheet__state">
           {assumed > 0 ? <span className="pill pill--assumption">{tr('shell.ov.count.assumption', { count: assumed })}</span> : null}
-          {empty > 0 ? <span className="pill pill--missing">{tr('shell.dossier.toFill', { count: empty })}</span> : null}
+          {toFill > 0 ? <span className="pill pill--missing">{tr('shell.dossier.toFill', { count: toFill })}</span> : null}
+          {keys.length > 0 ? <span className={`pill ${done === keys.length ? 'pill--done' : 'pill--plain'}`}>{tr('shell.result.entered', { done, total: keys.length })}</span> : null}
         </span>
       </summary>
-      <div className="dossier__body">
-        {section.fields.length > 0 ? (
-          <dl className="dossier__fields">
-            {section.fields.map((f) => (
-              <div key={f.key} className="dossier__field">
-                <dt>
-                  {colLabel(f, lang)}
-                  {lang === 'fr' ? <span className="term">{f.de}</span> : null}
-                </dt>
-                <dd>
-                  <ValueCell value={f.value} />
-                  <TrustBadge trust={f.value.text ? trustOfProvenance(f.value.from, f.value.confidence) : 'missing'} />
-                </dd>
-              </div>
+      <div className="dsheet__body">
+        {fields.length > 0 ? (
+          <ul className="dlines" aria-label={section.title}>
+            {fields.map((l) => (
+              <LineRow key={l.id} sheet={section.key} line={l} />
             ))}
-          </dl>
+          </ul>
         ) : null}
-        {section.tables
-          .filter((t) => t.rows.length > 0)
-          .map((t) => (
-            <div key={t.key} className="dossier__table-wrap" role="region" aria-label={tr(`shell.dossier.table.${t.key}`)} tabIndex={0}>
-              <table className="dossier__table" data-testid="dossier-table" data-table={t.key}>
-                <caption className="dossier__caption">{tr(`shell.dossier.table.${t.key}`)}</caption>
-                <thead>
-                  <tr>
-                    {t.columns.map((c) => (
-                      <th key={c.key} scope="col">
-                        {colLabel(c, lang)}
-                        {lang === 'fr' && c.de !== c.fr ? <span className="term">{c.de}</span> : null}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {t.rows.map((r) => (
-                    <tr key={r.id}>
-                      {r.cells.map((cell, i) => (
-                        <td key={i} className={cell.from === 'default' || cell.from === 'estimate' ? 'is-assumed' : ''}>
-                          <ValueCell value={cell} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {tables.map((t) => (
+          <SheetTable key={t.key} sheet={section.key} table={t} />
+        ))}
+        {blocks.map((b) => (
+          <div className="dpaste" key={b.key} data-testid="paste-block" data-table={b.key}>
+            <div className="dpaste__bar">
+              <span className="dpaste__name">{tr('ui.dossier.paste.block')}</span>
+              <CopyButton text={b.pasteBlock} label={tr('shell.result.copyBlock')} variant="solid" testId="copy-block" />
             </div>
-          ))}
+            {b.pasteHint ? <p className="dpaste__hint">{b.pasteHint}</p> : null}
+          </div>
+        ))}
+        {items.length > 0 ? (
+          <ul className="dlines dlines--check">
+            {items.map((l) => (
+              <LineRow key={l.id} sheet={section.key} line={l} />
+            ))}
+          </ul>
+        ) : null}
         {section.notes.length > 0 ? (
-          <ul className="dossier__notes">
+          <ul className="dsheet__notes">
             {section.notes.map((n, i) => (
               <li key={i}>{n}</li>
             ))}
@@ -183,8 +522,8 @@ function SectionPanel({ section, index }: { section: DossierSection; index: numb
   );
 }
 
-/** Le dossier feuille par feuille, dans l'ordre de LuxEeB-Tool, et les hypothèses à confirmer. */
-export function DossierSheets() {
+/** Les feuilles de LuxEeB-Tool dans leur ordre, chacune repliée. */
+export function DossierSheets({ guide }: { guide: readonly GuideSection[] }) {
   const tr = useT();
   const dossier = useDossier();
   if (!dossier) {
@@ -199,33 +538,17 @@ export function DossierSheets() {
   }
   const sections = dossier.sections.filter(hasContent);
   return (
-    <>
-      <section className="card dossier" aria-labelledby="dossier-sheets-title" data-testid="dossier-sheets">
-        <h2 id="dossier-sheets-title" className="card__title">
-          {tr('shell.dossier.sheets.title')}
-        </h2>
-        <p className="dossier__lead">{tr('shell.dossier.sheets.lead', { version: dossier.tool.version })}</p>
+    <section className="dsheets" aria-labelledby="dossier-sheets-title" data-testid="dossier-sheets">
+      <h2 id="dossier-sheets-title" className="dsheets__title">
+        {tr('shell.dossier.paste.title')}
+      </h2>
+      <p className="dsheets__lead">{tr('shell.dossier.sheets.lead', { version: dossier.tool.version })}</p>
+      <div className="dsheets__list" role="group" aria-label={tr('shell.dossier.sheets.title')}>
         {sections.map((s, i) => (
-          <SectionPanel key={s.key} section={s} index={i} />
+          <SheetPanel key={s.key} section={s} index={i} guide={guide} assumed={dossier.assumptions.filter((a) => a.sheet === s.key).length} />
         ))}
-      </section>
-      {dossier.assumptions.length > 0 ? (
-        <section className="card assumptions" aria-labelledby="assumptions-title" data-testid="dossier-assumptions">
-          <h2 id="assumptions-title" className="card__title">
-            {tr('shell.dossier.assumptions.title', { count: dossier.assumptions.length })}
-          </h2>
-          <p className="dossier__lead">{tr('shell.dossier.assumptions.lead')}</p>
-          <ul className="assumptions__list">
-            {dossier.assumptions.map((a) => (
-              <li key={a.key}>
-                <span>{a.text}</span>
-                <span className="assumptions__source">{a.source}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-    </>
+      </div>
+    </section>
   );
 }
 
@@ -247,3 +570,4 @@ export function StillInLuxeeb() {
     </section>
   );
 }
+

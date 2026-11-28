@@ -1,0 +1,764 @@
+/*
+ * Le dossier en un seul parcours (DossierExtras.tsx, ResultScreen variant « dossier ») et l'accueil à deux exemples.
+ * Uniquement des jetons de tokens.css : le thème sombre suit sans bloc à part. Cibles d'au moins 44 px au toucher ;
+ * sur un téléphone (390 px), aucune ligne ne déborde : les lignes passent en cartes, les tableaux en fiches.
+ */
+
+/* ───────────── Tête ───────────── */
+
+.dossier {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.dossier .trust {
+  white-space: normal;
+  text-align: left;
+  border-radius: 10px;
+  line-height: 1.35;
+  padding: 2px 8px;
+}
+
+.dossier__head .downloads {
+  margin-top: 4px;
+}
+
+.dossier__lead {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* ───────────── Chiffres clés ───────────── */
+
+.dfig__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.dfig__item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+}
+
+.dfig__label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dfig__value {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.dfig__unit {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dfig__trust {
+  margin: 0;
+}
+
+/* ───────────── Plis : questions ouvertes, à vérifier ───────────── */
+
+.dfold {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+}
+
+.dfold--doubts {
+  border-color: var(--warn-line);
+}
+
+.dfold__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 48px;
+  padding: 10px 16px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius);
+}
+
+.dfold__summary::-webkit-details-marker {
+  display: none;
+}
+
+.dfold__summary::after,
+.dsheet__summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-left: auto;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+details[open] > .dfold__summary::after,
+details[open] > .dsheet__summary::after {
+  transform: rotate(-135deg);
+}
+
+.dfold--doubts .dfold__summary > svg {
+  color: var(--warn);
+}
+
+.dfold--check .dfold__summary > svg {
+  color: var(--info);
+}
+
+.dfold__title {
+  flex: 1 1 0;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--ink);
+}
+
+.dfold__hint {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+details[open] > .dfold__summary .dfold__hint {
+  display: none;
+}
+
+.dfold__body {
+  padding: 0 16px 14px;
+  min-width: 0;
+}
+
+.dfold__lead {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
+.dfold__sub {
+  margin: 14px 0 6px;
+  font-size: 0.95rem;
+}
+
+.dfold__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dfold__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border-radius: var(--radius-s);
+}
+
+.dfold__what {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dfold__meta {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.dfold__go {
+  min-height: 44px;
+}
+
+.dfold .findings {
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.dcheck {
+  margin-top: 8px;
+}
+
+.dcheck__sheet {
+  margin: 8px 0 4px;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+
+.dcheck__group {
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  background: var(--warn-bg);
+  border-left: 3px solid var(--warn-line);
+  border-radius: var(--radius-s);
+}
+
+.dcheck__source {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  color: var(--warn);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dcheck__list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ink);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dcheck__more {
+  list-style: none;
+  margin-left: -18px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ───────────── Feuilles ───────────── */
+
+.dsheets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dsheets__title {
+  margin: 8px 0 0;
+  font-size: 1.3rem;
+}
+
+.dsheets__lead {
+  margin: 0;
+  color: var(--muted);
+}
+
+.dsheets__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dsheet {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.dsheet[open] {
+  box-shadow: var(--shadow-1);
+}
+
+.dsheet__summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius);
+}
+
+.dsheet__summary::-webkit-details-marker {
+  display: none;
+}
+
+.dsheet__summary:hover {
+  background: var(--surface-2);
+}
+
+.dsheet__num {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.dsheet__name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dsheet__title {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dsheet__term {
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dsheet__line {
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsheet__state {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 45%;
+}
+
+.pill--plain {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--muted);
+}
+
+.pill--done {
+  background: var(--ok-bg);
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.dsheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 14px 16px;
+  min-width: 0;
+}
+
+.dsheet__notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* Lignes d'une feuille : coche · libellé de l'outil · valeur · confiance · copier. */
+.dlines {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.dlines--check {
+  border-top-style: dashed;
+}
+
+.dline {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, auto) auto;
+  grid-template-areas: 'check label value trust copy';
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.dline.is-entered .dline__value {
+  color: var(--ok);
+}
+
+.dline__check {
+  grid-area: check;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+}
+
+.dline__check input,
+.dtable__tick input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--ok);
+  cursor: pointer;
+}
+
+.dline__label {
+  grid-area: label;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dline__term {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dline__translation {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.dline__value {
+  grid-area: value;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+.dline__none {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--bad);
+}
+
+.dline__trust {
+  grid-area: trust;
+  min-width: 0;
+}
+
+.dline__copy {
+  grid-area: copy;
+}
+
+.dline__copy .copy {
+  min-height: 44px;
+}
+
+.dline__note {
+  grid-column: 2 / -1;
+  font-size: 0.82rem;
+  color: var(--muted);
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+
+/* Tableaux d'une feuille (couches, fenêtres, enveloppe…) : colonnes de l'outil, dans son ordre. */
+.dtable {
+  min-width: 0;
+}
+
+.dtable__name {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+}
+
+.dtable__count {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.dtable__frame {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+}
+
+.dtable__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.dtable__table th {
+  position: sticky;
+  top: 0;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  text-align: left;
+  vertical-align: bottom;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+.dtable__translation {
+  display: block;
+  font-weight: 400;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.dtable__table td {
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.dtable__table tr.is-entered td {
+  background: var(--ok-bg);
+}
+
+.dtable__table td.is-assumed {
+  background: var(--warn-bg);
+}
+
+.dtable__table .copy--cell {
+  min-height: 40px;
+}
+
+.dtable__tick {
+  width: 44px;
+  text-align: center;
+}
+
+.dtable__none {
+  color: var(--muted);
+}
+
+/* Bloc à coller d'une feuille. */
+.dpaste {
+  padding: 10px 12px;
+  background: var(--accent-soft);
+  border-radius: var(--radius-s);
+}
+
+.dpaste__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dpaste__name {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dpaste__bar .copy {
+  min-height: 44px;
+}
+
+.dpaste__hint {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* ───────────── Téléphone ───────────── */
+
+@media (max-width: 639px) {
+  .dsheet__summary {
+    flex-wrap: wrap;
+  }
+
+  .dsheet__name {
+    flex-basis: calc(100% - 70px);
+  }
+
+  .dsheet__state {
+    order: 3;
+    justify-content: flex-start;
+    max-width: none;
+    padding-left: 42px;
+  }
+
+  .dsheet__body {
+    padding: 4px 10px 14px;
+  }
+
+  .dline {
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check label label'
+      'check value copy'
+      'check trust trust';
+  }
+
+  .dline__note {
+    grid-column: 2 / -1;
+  }
+
+  /* Un tableau devient une suite de fiches : chaque cellule porte le nom de sa colonne. */
+  .dtable__frame {
+    overflow: visible;
+    border: 0;
+  }
+
+  .dtable__table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .dtable__table,
+  .dtable__table tbody,
+  .dtable__table tr,
+  .dtable__table td {
+    display: block;
+  }
+
+  .dtable__table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px 10px;
+    margin-bottom: 8px;
+    padding: 8px 10px 8px 52px;
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-s);
+    background: var(--surface);
+  }
+
+  .dtable__table tr.is-entered {
+    background: var(--ok-bg);
+  }
+
+  .dtable__table td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: break-word;
+  hyphens: auto;
+  }
+
+  .dtable__table td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+
+  .dtable__table td.dtable__tick {
+    position: absolute;
+    top: 6px;
+    left: 4px;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+  }
+
+  .dtable__table td.dtable__tick::before,
+  .dtable__table td.dtable__trust::before {
+    content: none;
+  }
+
+  .dtable__table td.dtable__trust {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+
+  .dtable__table tr.is-entered td,
+  .dtable__table td.is-assumed {
+    background: transparent;
+  }
+
+  .dtable__table td.is-assumed .copy__content {
+    color: var(--warn);
+  }
+}
+
+/* ───────────── Accueil : deux exemples ───────────── */
+
+.home__sample {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.home__sample-dxf {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 8px 12px;
+  margin-left: 52px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-s);
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.9rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.home__sample-dxf:hover {
+  color: var(--accent-hover);
+}
+
+.home__sample-dxf:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+/* Lecture guidée : la raison reste visible en tête. */
+.read-guided {
+  margin-bottom: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dfold__summary::after,
+  .dsheet__summary::after {
+    transition: none;
+  }
+}
+
+/* Cibles d'au moins 44 px dans le dossier (boutons, plis, copies). */
+.dossier .btn,
+.dossier .copy,
+.dossier .findings summary {
+  min-height: 44px;
+}
+
+.dossier .findings summary {
+  display: flex;
+  align-items: center;
+}
+
+.dline__check,
+.dtable__hit {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}

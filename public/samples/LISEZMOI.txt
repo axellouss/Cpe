@@ -1,10 +1,23 @@
-maison-exemple.dxf
-==================
+Exemples de Plan2CPE
+====================
 
-Plan d'exemple pour le bouton « Essayer avec un exemple » de Plan2CPE.
+Deux fichiers d'exemple, proposés par l'accueil. Tous deux sont SYNTHÉTIQUES, dessinés par un script pour ce projet :
+ils ne représentent aucun bâtiment réel et ne proviennent d'aucun bureau d'architecture. Ils peuvent être copiés et
+modifiés librement.
 
-C'est un plan SYNTHÉTIQUE, dessiné par un script pour ce projet : il ne représente aucun bâtiment réel
-et ne provient d'aucun bureau d'architecture. Il peut être copié et modifié librement.
+1. planche-exemple.pdf — bouton « Essayer avec un exemple » (parcours automatique)
+-----------------------------------------------------------------------------------
+
+Copie conforme de tests/fixtures/pdf/planche/planche_A1_archicad.pdf (voir le LISEZMOI.txt de ce dossier, qui décrit
+son contenu et sa vérité de référence planche_A1_archicad.truth.json). Ne la modifiez pas à la main : régénérez la
+planche d'essai (python3 tests/fixtures/pdf/planche/make_planches.py) puis recopiez-la ici.
+
+Une planche d'autorisation de bâtir A1 inventée : maison jumelée « Maison Exemple », plans du rez-de-chaussée, de
+l'étage et de la toiture, coupes, façades, compositions de parois, tableau des surfaces, cartouche et nord sur une
+seule page. Toutes les données (noms, adresse, parcelle) sont inventées.
+
+2. maison-exemple.dxf — lien « ou un plan DXF, parcours guidé »
+---------------------------------------------------------------
 
 Contenu (unité du dessin : centimètre, DXF version 2010) :
   - une maison unifamiliale fictive de 10,00 m x 8,00 m, murs extérieurs de 40 cm, cloisons de 15 cm ;
@@ -21,6 +34,8 @@ sans les défauts de dessin volontaires des fichiers de test.
 
 ---
 
-Beispielplan für die Schaltfläche „Mit einem Beispiel ausprobieren“ von Plan2CPE.
-Es handelt sich um einen SYNTHETISCHEN, per Skript für dieses Projekt gezeichneten Plan: Er stellt kein
-wirkliches Gebäude dar und stammt aus keinem Architekturbüro.
+Beispiele von Plan2CPE. Beide Dateien sind SYNTHETISCH, per Skript für dieses Projekt gezeichnet: Sie stellen kein
+wirkliches Gebäude dar und stammen aus keinem Architekturbüro.
+  1. planche-exemple.pdf — Schaltfläche „Mit einem Beispiel ausprobieren“ (automatischer Ablauf): ein erfundenes
+     Bauantragsblatt A1, Kopie von tests/fixtures/pdf/planche/planche_A1_archicad.pdf.
+  2. maison-exemple.dxf — Link „oder ein DXF-Plan, geführter Ablauf“: ein erfundenes Haus mit zwei Geschossen.

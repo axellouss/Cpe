@@ -8,6 +8,7 @@ import { t } from '../../../i18n';
 import { readFileText } from '../browser';
 import { useShell, useShellStore } from '../store';
 import type { ShellStore } from '../store';
+import '../messages-dossier';
 import { useT } from './common';
 import { Icon } from './icons';
 import { ReadingProgress } from './ReadingProgress';
@@ -230,15 +231,28 @@ export function HomeScreen() {
       </p>
 
       <div className="home__alt">
-        <button type="button" className="choice choice--row" onClick={() => void store.getState().loadSample()} disabled={busy} data-testid="try-sample">
-          <span className="choice__icon" aria-hidden="true">
-            <Icon name="sparkle" />
-          </span>
-          <span className="choice__body">
-            <span className="choice__title">{tr('shell.home.sample')}</span>
-            <span className="choice__sub">{tr('shell.home.sample.sub')}</span>
-          </span>
-        </button>
+        {/* L'exemple montre le parcours automatique sur une planche inventée ; le DXF reste proposé, en second. */}
+        <div className="home__sample">
+          <button type="button" className="choice choice--row" onClick={() => void store.getState().loadSample('planche')} disabled={busy} data-testid="try-sample">
+            <span className="choice__icon" aria-hidden="true">
+              <Icon name="sparkle" />
+            </span>
+            <span className="choice__body">
+              <span className="choice__title">{tr('shell.home.sample')}</span>
+              <span className="choice__sub">{tr('shell.home.sample.sub')}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="home__sample-dxf"
+            onClick={() => void store.getState().loadSample('dxf')}
+            disabled={busy}
+            aria-label={tr('ui.home.sample.dxf.aria')}
+            data-testid="try-sample-dxf"
+          >
+            {tr('ui.home.sample.dxf')}
+          </button>
+        </div>
         <button type="button" className="choice choice--row" onClick={() => store.getState().startBlank()} disabled={busy} data-testid="start-blank">
           <span className="choice__icon" aria-hidden="true">
             <Icon name="grid" />

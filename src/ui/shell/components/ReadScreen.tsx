@@ -4,7 +4,7 @@
  * Un toucher pour accepter ; tout reste ajustable ici même, et plus tard sur le plan.
  */
 import { useRef } from 'react';
-import type { Lang, PlanDocument, PlanSheet } from '../../../core/types';
+import type { Lang, PlanDocument, PlanSheet, SourceKind } from '../../../core/types';
 import {
   includedSheets,
   moveProposalSheet,
@@ -20,6 +20,7 @@ import type { Proposal, SheetProposal } from '../documents';
 import { fixed, rounded, unitLength } from '../numbers';
 import { selectProject, useShell, useShellStore } from '../store';
 import type { LoadedDocument } from '../types';
+import '../messages-dossier';
 import { Badge, useT } from './common';
 import type { BadgeTone, Translate } from './common';
 import { handleDroppedFiles, PLAN_ACCEPT, ReadingList } from './HomeScreen';
@@ -317,6 +318,30 @@ function BuildingStack({ proposal }: { proposal: Proposal }) {
   );
 }
 
+/** Formats qui ne portent pas les annotations d'une planche : ils passent toujours par la lecture guidée. */
+const GUIDED_FORMATS: ReadonlySet<SourceKind> = new Set<SourceKind>(['dxf', 'dwg', 'ifc', 'image']);
+
+/**
+ * Pourquoi la lecture est guidée, toujours dit. Pour une planche PDF, le moteur donne sa raison (bandeau de l'App,
+ * « guided-reason ») ; pour un DXF, DWG, IFC ou une image, aucune lecture automatique n'est tentée : la raison est le
+ * format lui-même. Sans aucune des deux (PDF ajouté à un projet en cours), rien n'est affiché.
+ */
+function FormatReason({ documents }: { documents: readonly LoadedDocument[] }) {
+  const tr = useT();
+  const engineReason = useShell((s) => s.guidedReason);
+  if (engineReason) return null;
+  if (!documents.some((d) => GUIDED_FORMATS.has(d.doc.kind))) return null;
+  return (
+    <div className="notice notice--info read-guided" role="status" data-testid="format-reason">
+      <Icon name="info" />
+      <div className="notice__body">
+        <strong>{tr('ui.read.guided.why')}</strong>
+        <span>{tr('ui.read.guided.format')}</span>
+      </div>
+    </div>
+  );
+}
+
 export function ReadScreen() {
   const tr = useT();
   const store = useShellStore();
@@ -347,6 +372,7 @@ export function ReadScreen() {
         <h1 id="read-title">{tr('shell.read.title')}</h1>
         <p className="lead">{tr('shell.read.lead')}</p>
       </header>
+      <FormatReason documents={documents} />
 
       {hasStoreys ? (
         <div className="notice notice--info">

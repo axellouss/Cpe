@@ -86,8 +86,8 @@ export interface ShellDeps {
   revokeUrl: (url: string) => void;
   /** Délai de l'enregistrement automatique (ms) ; 0 = immédiat (tests). */
   autosaveDelay: number;
-  /** Va chercher le plan d'exemple ; lève une erreur s'il est absent. */
-  fetchSample: () => Promise<FileLike>;
+  /** Va chercher un plan d'exemple (la planche par défaut ici, le DXF sinon) ; lève une erreur s'il est absent. */
+  fetchSample: (kind?: SampleKind) => Promise<FileLike>;
   languages: readonly string[];
   /**
    * Temps minimal (ms) pendant lequel chaque étape de lecture reste « en cours » à l'écran, pour qu'on puisse la lire
@@ -96,20 +96,29 @@ export interface ShellDeps {
   stagePause: number;
 }
 
-const SAMPLE_PATH = './samples/maison-exemple.dxf';
-/** Nom du plan d'exemple fourni avec l'application : un projet né de lui peut le recharger d'un geste. */
+/**
+ * Exemples fournis avec l'application (public/samples, données inventées) : une planche d'autorisation synthétique,
+ * lue de bout en bout par le parcours automatique, et un plan DXF, qui passe par le parcours guidé.
+ */
+export type SampleKind = 'planche' | 'dxf';
+/** Nom du plan d'exemple DXF : un projet né de lui peut le recharger d'un geste. */
 export const SAMPLE_NAME = 'maison-exemple.dxf';
+/** Nom de la planche d'exemple. */
+export const SAMPLE_PLANCHE_NAME = 'planche-exemple.pdf';
+const SAMPLE_FILES: Record<SampleKind, string> = { dxf: SAMPLE_NAME, planche: SAMPLE_PLANCHE_NAME };
 
-async function fetchSampleFromServer(): Promise<FileLike> {
-  const response = await fetch(SAMPLE_PATH);
+async function fetchSampleFromServer(kind: SampleKind = 'dxf'): Promise<FileLike> {
+  const name = SAMPLE_FILES[kind];
+  const response = await fetch(`./samples/${name}`);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const data = await response.arrayBuffer();
   // Un serveur qui renvoie la page d'accueil pour toute adresse inconnue ne doit pas passer pour un plan.
   const head = new TextDecoder().decode(new Uint8Array(data, 0, Math.min(64, data.byteLength))).trimStart().toLowerCase();
   if (data.byteLength < 200 || head.startsWith('<!doctype') || head.startsWith('<html')) throw new Error('sample-missing');
+  if (kind === 'planche' && !head.startsWith('%pdf')) throw new Error('sample-missing');
   // La taille entre dans l'empreinte du document : avec elle, l'exemple et le même fichier déposé à la main
   // sont reconnus comme un seul et même plan.
-  return { name: SAMPLE_NAME, size: data.byteLength, arrayBuffer: async () => data };
+  return { name, size: data.byteLength, arrayBuffer: async () => data };
 }
 
 function defaultDeps(): ShellDeps {
@@ -209,7 +218,8 @@ export interface ShellState {
   dismissToast(): void;
 
   ingestFiles(files: readonly FileLike[]): Promise<void>;
-  loadSample(): Promise<void>;
+  /** Charge un exemple fourni : le DXF (parcours guidé) sans précision, la planche d'autorisation avec « planche ». */
+  loadSample(kind?: SampleKind): Promise<void>;
   startBlank(): void;
   openProjectText(json: string): boolean;
   resumeSaved(): void;
@@ -886,11 +896,11 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         set(patch);
       },
 
-      async loadSample() {
+      async loadSample(kind = 'dxf') {
         if (get().busy) return;
         let file: FileLike;
         try {
-          file = await deps.fetchSample();
+          file = await deps.fetchSample(kind);
         } catch {
           toast(tr('shell.home.sample.missing'), 'warn');
           return;

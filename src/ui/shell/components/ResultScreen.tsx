@@ -23,7 +23,7 @@ import { AnimatedNumber, Badge, CopyButton, ProvenanceTag, useT } from './common
 import type { BadgeTone } from './common';
 import { Icon } from './icons';
 import type { IconName } from './icons';
-import { DossierSheets, OpenDoubts, StillInLuxeeb } from './DossierExtras';
+import { CheckFold, DossierFigures, DossierSheets, OpenDoubts, StillInLuxeeb } from './DossierExtras';
 import { UnconfirmedSteps } from './UnconfirmedSteps';
 import './result.css';
 
@@ -479,7 +479,12 @@ function Downloads({ sheets, project }: { sheets: LuxeebSheets; project: Project
       const html = buildReportHtml(sheets, project, lang, { date: new Date(), sources: documents.map((d) => d.doc.fileName) });
       // Dans une page hôte, aucune fenêtre ne s'ouvre : le dossier est enregistré, à ouvrir puis imprimer.
       const hosted = isHosted();
-      if (!hosted && openPrintable(html)) return;
+      // La fenêtre d'impression ne laisse aucun fichier (et certains navigateurs l'ouvrent vide ou sans imprimer) :
+      // le dossier est donc toujours enregistré aussi, pour qu'il reste un fichier à ouvrir, imprimer ou transmettre.
+      if (!hosted && openPrintable(html)) {
+        void save('report', () => html, false, 'ui.dossier.report.opened', 'ok');
+        return;
+      }
       // Ailleurs, on n'arrive ici que si le navigateur a bloqué la fenêtre : le dossier est alors téléchargé.
       void save('report', () => html, false, hosted ? 'shell.result.report.saved' : 'shell.result.report.blocked', 'info');
     } catch (error) {
@@ -555,20 +560,60 @@ export function ResultScreen({ variant = 'result' }: { variant?: 'result' | 'dos
     document.getElementById(`section-title-${key}`)?.focus({ preventScroll: true });
   };
 
+  if (dossier) {
+    // Le dossier en un seul parcours : chiffres clés, questions et points à vérifier repliés, puis les feuilles.
+    const blocking = sheets.findings.filter((f) => f.severity === 'block');
+    const others = sheets.findings.filter((f) => f.severity !== 'block');
+    return (
+      <section className="result dossier" aria-labelledby="result-title" data-testid="dossier">
+        <header className="screen-head dossier__head">
+          <h1 id="result-title">{tr('shell.dossier.title')}</h1>
+          <p className="lead dossier__ready">{tr('shell.dossier.ready')}</p>
+          <Downloads sheets={sheets} project={project} />
+        </header>
+        <DossierFigures sheets={sheets} sections={sections ?? []} />
+        {blocking.length > 0 ? <FindingsPanel findings={blocking} project={project} /> : null}
+        <OpenDoubts />
+        <CheckFold findingCount={others.length} findings={<FindingsPanel findings={others} project={project} />} />
+        {sections ? (
+          <DossierSheets guide={sections} />
+        ) : (
+          <div className="notice notice--warn" role="alert">
+            <div className="notice__body">
+              <strong>{tr('shell.error.guide.title')}</strong>
+              <span>{tr('shell.error.text')}</span>
+              {built?.error ? <code className="crash__detail">{built.error}</code> : null}
+            </div>
+          </div>
+        )}
+        <StillInLuxeeb />
+        <p className="lead dossier__lead">{tr('shell.result.lead')}</p>
+        <p className="disclaimer">{guideDisclaimer(lang)}</p>
+        <footer className="actions">
+          <button type="button" className="btn btn--ghost" onClick={() => store.getState().goTo('doubts')}>
+            <Icon name="arrowLeft" size={18} />
+            <span>{tr('shell.dossier.backDoubts')}</span>
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={() => store.getState().goTo('overview')}>
+            <Icon name="arrowLeft" size={18} />
+            <span>{tr('shell.dossier.backOverview')}</span>
+          </button>
+        </footer>
+      </section>
+    );
+  }
+
   return (
     <section className="result" aria-labelledby="result-title">
       <header className="screen-head">
-        <h1 id="result-title">{tr(dossier ? 'shell.dossier.title' : 'shell.result.title')}</h1>
-        {dossier ? <p className="lead dossier__ready">{tr('shell.dossier.ready')}</p> : null}
+        <h1 id="result-title">{tr('shell.result.title')}</h1>
         <p className="lead">{tr('shell.result.lead')}</p>
         <Downloads sheets={sheets} project={project} />
       </header>
 
-      {dossier ? <OpenDoubts /> : <UnconfirmedSteps />}
+      <UnconfirmedSteps />
       <FindingsPanel findings={sheets.findings} project={project} />
       <KeyFigures sheets={sheets} sections={sections ?? []} />
-      {dossier ? <DossierSheets /> : null}
-      {dossier ? <h2 className="dossier__paste-title">{tr('shell.dossier.paste.title')}</h2> : null}
 
       {sections ? (
         <div className="result__layout">
@@ -608,21 +653,8 @@ export function ResultScreen({ variant = 'result' }: { variant?: 'result' | 'dos
         </div>
       )}
 
-      {dossier ? <StillInLuxeeb /> : null}
       <p className="disclaimer">{guideDisclaimer(lang)}</p>
 
-      {dossier ? (
-        <footer className="actions">
-          <button type="button" className="btn btn--ghost" onClick={() => store.getState().goTo('doubts')}>
-            <Icon name="arrowLeft" size={18} />
-            <span>{tr('shell.dossier.backDoubts')}</span>
-          </button>
-          <button type="button" className="btn btn--ghost" onClick={() => store.getState().goTo('overview')}>
-            <Icon name="arrowLeft" size={18} />
-            <span>{tr('shell.dossier.backOverview')}</span>
-          </button>
-        </footer>
-      ) : (
       <footer className="actions">
         <button type="button" className="btn btn--ghost" onClick={() => store.getState().goTo('questions')}>
           <Icon name="arrowLeft" size={18} />
@@ -633,7 +665,6 @@ export function ResultScreen({ variant = 'result' }: { variant?: 'result' | 'dos
           <span>{tr('shell.result.backPlan')}</span>
         </button>
       </footer>
-      )}
     </section>
   );
 }
