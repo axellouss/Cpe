@@ -22,6 +22,7 @@ import {
   luxeebOrientation,
   luxeebUValue,
   orientationLabel,
+  rowOrientation,
   provenanceLabel,
   termLabel,
   weakestProvenance,
@@ -380,11 +381,12 @@ function envelopeSection(rows: readonly EnvelopeRow[], lang: Lang): GuideSection
       // Saisie par surface (ordre « expert ») : « Länge » reste vide, la surface est dans la colonne suivante.
       r.entry === 'area' ? '' : luxeebNumber(r.length),
       luxeebNumber(r.width),
-      luxeebOrientation(r.orientation),
+      rowOrientation(r),
       r.deduct ? E.deductMark : '',
       luxeebNumber(r.netArea),
       excelSafeText(r.label),
-      orientationLabel(r.orientation, lang),
+      // Aide de lecture : l'azimut d'une façade, ou « horizontal » ; rien d'inventé pour un mur vers le non chauffé.
+      r.boundary === 'outside' || r.orientation === 'H' ? orientationLabel(r.orientation, lang) : '',
       enumText(lang, 'boundary', r.boundary) ?? '',
     ];
     // Changer le type d'une paroi change l'entrée à choisir dans la liste « Bauteil » sans toucher aux nombres.

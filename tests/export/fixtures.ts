@@ -158,7 +158,8 @@ export const ENVELOPE_BLOCK =
   '1,00\t8,00\t2,80\tOst\r\n' +
   '1,00\t10,00\t2,80\tSüd\r\n' +
   '1,00\t10,00\t8,00\tHorizontal\r\n' +
-  '1,00\t10,00\t8,00\tHorizontal';
+  // Dalle contre terre : l'outil ne demande l'orientation que vers l'extérieur, la cellule reste vide (comme le dossier).
+  '1,00\t10,00\t8,00\t';
 
 export const ZONES_BLOCK = 'Zone chauffée – Rez-de-chaussée\t1,00\t1,00\t68,40';
 export const VOLUMES_BLOCK = 'Rez-de-chaussée\t1,00\t1,00\t80,00\t2,80';

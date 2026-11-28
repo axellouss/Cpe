@@ -38,6 +38,7 @@ import { CONFIDENCE_SINGLE_SOURCE, type SheetReading } from '../core/reading';
 import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, WindowType } from '../core/types';
 import { collectDoubts, deriveSheets } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
+import { heightFromOf } from '../engine/provenance';
 import { computeU, meanU, precalculatedUw } from '../engine/uvalue';
 import { t } from '../i18n';
 import { answerProvenance, enumText, integerText, yesNoText } from './answers';
@@ -305,10 +306,14 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
   S('zones').tables.push({
     key: 'zones',
     columns: [col('name', Z.name), col('count', Z.count), col('length', Z.length), col('widthOrArea', Z.widthOrArea), col('height', Z.height), col('ventilation', Z.ventilation)],
-    rows: derived.zones.map((z) => ({
-      id: z.id,
-      cells: [text(z.label, 'plan'), num(1, 'calc', 0), EMPTY, num(z.area, z.from), num(z.clearHeight, z.from), text(a.ventilationUnit ?? null)],
-    })),
+    rows: derived.zones.map((z) => {
+      // Hauteur libre : sa propre provenance et sa source (lue, lue pour le niveau voisin, valeur d'usage).
+      const clear = model.storeys.find((st) => st.id === z.storeyId)?.clearHeight;
+      const clearCell = clear
+        ? num(z.clearHeight, weakestOf([z.from, clear.from]) ?? z.from, 2, { ...(clear.confidence !== undefined ? { confidence: clear.confidence } : {}), ...(clear.note ? { source: clear.note } : {}) })
+        : num(z.clearHeight, z.from);
+      return { id: z.id, cells: [text(z.label, 'plan'), num(1, 'calc', 0), EMPTY, num(z.area, z.from), clearCell, text(a.ventilationUnit ?? null)] };
+    }),
   });
   const V = LUXEEB_COLUMNS.volumes;
   S('volumes').tables.push({
@@ -359,9 +364,28 @@ export function buildDossier(project: Project, sheets: readonly PlanSheet[], lan
   );
   S('summer').notes.push(t(lang, 'export.dossier.note.summer'));
 
-  // ── Hypothèses du modèle : hauteurs, nord, échelle ──
+  // ── Hypothèses du modèle : hauteurs d'étage, hauteurs libres, hauteurs des portes et fenêtres, nord ──
   for (const st of model.storeys) assume(`height:${st.id}`, 'envelope', t(lang, 'export.dossier.assumption.height', { storey: st.name, value: luxeebNumber(st.grossHeight.value) }), st.grossHeight);
+  for (const st of model.storeys) {
+    assume(`clear:${st.id}`, 'zones', t(lang, 'export.dossier.assumption.clearHeight', { storey: st.name, value: luxeebNumber(st.clearHeight.value) }), {
+      from: st.clearHeight.from,
+      source: st.clearHeight.note ?? t(lang, 'export.dossier.assumption.usageHeight'),
+    });
+  }
+  // Hauteur d'usage d'une baie (aucune hauteur lue ni saisie) : une hypothèse, toujours listée, même sans question.
+  for (const st of model.storeys) {
+    for (const o of st.openings) {
+      const hf = heightFromOf(o);
+      if (hf !== 'default' && hf !== 'estimate') continue;
+      assume(`opening-height:${st.id}:${o.id}`, 'envelope', t(lang, o.kind === 'door' ? 'export.dossier.assumption.doorHeight' : 'export.dossier.assumption.windowHeight', { storey: st.name, count: o.count, width: luxeebNumber(o.width), value: luxeebNumber(o.height) }), {
+        from: hf,
+        source: t(lang, 'export.dossier.assumption.usageHeight'),
+      });
+    }
+  }
   assume('north', 'envelope', t(lang, 'export.dossier.assumption.north', { value: luxeebNumber(model.northAngle.value, 0) }), model.northAngle);
+  // Convention des hauteurs d'étage, choisie une fois pour tout le projet : dite, et le repli annoncé comme tel.
+  if (model.heightConventionApplied) S('envelope').notes.push(t(lang, model.heightConventionApplied === 'external' ? 'export.dossier.note.heightsExternal' : 'export.dossier.note.heightsLevels'));
 
   // ── Contrôle de plausibilité ──
   const plausibility = plausibilityChecks(project, derived, lang);

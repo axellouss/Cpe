@@ -53,6 +53,14 @@ export function luxeebOrientation(o: OrientationOrHorizontal): string {
   return LUXEEB_ORIENTATION[o] ?? '';
 }
 
+/**
+ * Orientation d'une ligne d'enveloppe telle que l'outil la demande : seulement vers l'extérieur. Vers un local non
+ * chauffé ou contre terre, la cellule reste vide (jamais un « Nord » inventé), comme dans la saisie de l'outil.
+ */
+export function rowOrientation(r: { boundary: string; orientation: OrientationOrHorizontal }): string {
+  return r.boundary === 'outside' ? luxeebOrientation(r.orientation) : '';
+}
+
 /** Libellé d'orientation pour l'utilisateur, avec l'azimut : « Est (90°) » en français, « Ost (90°) » en allemand. */
 export function orientationLabel(o: OrientationOrHorizontal, lang: Lang): string {
   const name = t(lang, `export.orient.${o}`);

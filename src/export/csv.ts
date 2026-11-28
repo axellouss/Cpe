@@ -3,7 +3,7 @@
  * Un seul fichier, plusieurs tableaux séparés par une ligne vide et précédés de leur titre,
  * dans l'ordre de saisie de LuxEeB-Tool (les tableaux sont ceux du guide, avec provenance et remarque).
  */
-import { bilingual, type DossierValue } from '../core/cpe';
+import { bilingual, LUXEEB_COLUMNS, type DossierValue } from '../core/cpe';
 import type { Lang, LuxeebSheets, Project, Provenance } from '../core/types';
 import { t } from '../i18n';
 import { projectFacts, yesNoText } from './answers';
@@ -45,6 +45,29 @@ function tableTitle(table: GuideTable, lang: Lang): string {
   return entry ? `${entry[0]} — ${t(lang, entry[1])}` : table.key;
 }
 
+/**
+ * Zones et volumes dans l'ordre des colonnes de la feuille LuxEeB-Tool 6.25 (celui du dossier) : Bezeichnung |
+ * Anzahl | Länge (vide) | Breite od. Fläche (la surface) | Höhe, puis la valeur de contrôle. Une ligne par ligne
+ * du guide, dans le même ordre ; null si les deux ne se correspondent pas.
+ */
+function areaLayout(table: GuideTable, sheets: LuxeebSheets, lang: Lang): { columns: string[]; rows: string[][] } | null {
+  const one = luxeebNumber(1);
+  if (table.key === 'zones') {
+    if (table.rows.length !== sheets.zones.length) return null;
+    const Z = LUXEEB_COLUMNS.zones;
+    return {
+      columns: [bilingual(Z.name, lang), bilingual(Z.count, lang), bilingual(Z.length, lang), bilingual(Z.widthOrArea, lang), `${bilingual(Z.height, lang)} — ${t(lang, 'export.col.clearHeight')}`, table.columns[5] ?? ''],
+      rows: sheets.zones.map((z) => [excelSafeText(z.label), one, '', luxeebNumber(z.area), luxeebNumber(z.clearHeight), luxeebNumber(z.airVolume)]),
+    };
+  }
+  if (table.rows.length !== sheets.volumes.length) return null;
+  const V = LUXEEB_COLUMNS.volumes;
+  return {
+    columns: [bilingual(V.name, lang), bilingual(V.count, lang), bilingual(V.length, lang), bilingual(V.widthOrArea, lang), bilingual(V.height, lang), table.columns[5] ?? ''],
+    rows: table.rows.map((r) => [r.cells[0] ?? '', one, '', r.cells[3] ?? '', r.cells[4] ?? '', r.cells[5] ?? '']),
+  };
+}
+
 /** Tout le relevé en CSV (séparateur « ; », virgule décimale, UTF-8 avec BOM pour Excel). */
 export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang): string {
   const lines: string[] = [];
@@ -74,14 +97,16 @@ export function sheetsToCsv(sheets: LuxeebSheets, project: Project, lang: Lang):
   }
   blank();
 
-  // Tableaux du guide, dans l'ordre de saisie de l'outil
+  // Tableaux du guide, dans l'ordre de saisie de l'outil. Zones et volumes : les colonnes de la feuille 6.25, dans
+  // le même ordre que le dossier (« Länge » vide, la surface dans « Breite od. Fläche », puis la hauteur).
   for (const section of buildGuide(sheets, project, lang)) {
     for (const table of section.tables) {
+      const layout = table.key === 'zones' || table.key === 'volumes' ? areaLayout(table, sheets, lang) : null;
       lines.push(line([tableTitle(table, lang)]));
-      lines.push(line([...table.columns, provenanceHeader, noteHeader]));
-      for (const row of table.rows) {
-        lines.push(line([...row.cells, provenanceLabel(row.from, lang), row.note ?? '']));
-      }
+      lines.push(line([...(layout?.columns ?? table.columns), provenanceHeader, noteHeader]));
+      table.rows.forEach((row, i) => {
+        lines.push(line([...(layout?.rows[i] ?? row.cells), provenanceLabel(row.from, lang), row.note ?? '']));
+      });
       blank();
     }
   }

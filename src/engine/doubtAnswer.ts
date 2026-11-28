@@ -69,8 +69,10 @@ export function applyDoubtAnswer(project: Project, doubt: Doubt, value: string, 
   const handler = HANDLERS[doubt.id];
   const ok = handler(step, v, doubt);
   if (!ok && !unknown) return project;
+  // Un gestionnaire peut ramener une réponse à « je ne sais pas » (valider sans donner la valeur demandée).
+  const how = step.mode;
   const answers = step.project.answers;
-  return { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: unknown ? 'unknown' : 'user' } } };
+  return { ...step.project, answers: { ...answers, resolvedDoubts: { ...(answers.resolvedDoubts ?? {}), [doubt.id]: how } } };
 }
 
 /**
@@ -220,6 +222,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // Le local est dans le volume chauffé : l'emprise entière redevient le contour, le local compte dans An.
     const m = s.project.model;
     const annexNames: string[] = [];
+    const restoredIds = new Set<string>();
     let annexDoors = 0;
     m.storeys = m.storeys.map((st) => {
       if (!st.footprint || !st.edges.some((e) => e.boundary === 'unheated')) return st;
@@ -252,7 +255,15 @@ const HANDLERS: Record<DoubtId, Handler> = {
         return { ...o, constructionId: DOOR_ANNEX_ID };
       });
       const { footprint: _f, ...rest } = restored;
+      restoredIds.add(st.id);
       return { ...rest, rooms, openings };
+    });
+    // Le local est chauffé : le plancher de l'étage du dessus ne donne plus sur un local non chauffé.
+    m.storeys = m.storeys.map((st, i) => {
+      const below = m.storeys[i - 1];
+      if (!below || !restoredIds.has(below.id) || !st.floorOverUnheated) return st;
+      const { floorOverUnheated: _o, ...rest } = st;
+      return rest;
     });
     if (annexDoors > 0 && !m.constructions.some((c) => c.id === DOOR_ANNEX_ID)) {
       const names = [...new Set(annexNames)];
@@ -428,9 +439,9 @@ const HANDLERS: Record<DoubtId, Handler> = {
     const m = s.project.model;
     // Hauteur donnée par l'utilisateur (ou hypothèse étiquetée) : la largeur garde sa provenance ; la baie entière
     // prend la plus faible des deux (une largeur supposée reste « estimate », jamais confirmée par ricochet).
-    const heightMark: Provenance = s.mode === 'user' ? 'user' : 'default';
     const setHeight = (o: OpeningHeights, height: number): OpeningHeights => {
       const widthFrom: Provenance = o.from === 'default' ? 'plan' : o.from;
+      const heightMark: Provenance = s.mode === 'user' ? 'user' : 'default';
       return { ...o, height, heightFrom: heightMark, from: s.mode === 'user' ? weakest(widthFrom, 'user') : o.from };
     };
     // Convention de hauteur pour tout le projet : cote du plan, cote du plan + 5 cm, ou hauteur vue en façade.
@@ -449,20 +460,26 @@ const HANDLERS: Record<DoubtId, Handler> = {
           return h === null ? o : setHeight(o as OpeningHeights, h);
         }),
       }));
+      // Les types de fenêtres (« AV 101*125 X2 »), leur géométrie et leur Uw suivent les nouvelles hauteurs.
+      s.project.model = retypeExpertWindows(m, s.lang);
       return true;
     }
-    // Seules les FENÊTRES dont la hauteur est une valeur d'usage sont visées : une hauteur lue n'est jamais remplacée,
-    // une porte garde sa hauteur de porte.
-    const target = (o: Opening): boolean => o.kind === 'window' && heightFromOf(o) === 'default';
+    // Seules les FENÊTRES ANNONCÉES par la question (hauteur d'usage) sont visées : une hauteur lue n'est jamais
+    // remplacée, une porte garde sa hauteur de porte.
+    const listed = new Set((doubt.openings ?? []).map((o) => `${o.storeyId}:${o.openingId}`));
+    const target = (st: Storey, o: Opening): boolean =>
+      o.kind === 'window' && heightFromOf(o) === 'default' && (listed.size === 0 || listed.has(`${st.id}:${o.id}`));
+    // Valider sans donner de hauteur : rien n'a été vu ni saisi. La hauteur d'usage reste une HYPOTHÈSE étiquetée,
+    // jamais une valeur « confirmée par vous » ni « lue » (comme « je ne sais pas »).
     if (isConfirm(v)) {
-      if (s.mode === 'unknown') return true;
-      m.storeys = m.storeys.map((st) => ({ ...st, openings: st.openings.map((o) => (target(o) ? setHeight(o as OpeningHeights, o.height) : o)) }));
+      s.mode = 'unknown';
       return true;
     }
     const h = parseNumber(v);
     if (h === null || !(h > 0.2 && h < 6)) return false;
-    if (!m.storeys.some((st) => st.openings.some(target))) return false;
-    m.storeys = m.storeys.map((st) => ({ ...st, openings: st.openings.map((o) => (target(o) ? setHeight(o as OpeningHeights, h) : o)) }));
+    if (!m.storeys.some((st) => st.openings.some((o) => target(st, o)))) return false;
+    m.storeys = m.storeys.map((st) => ({ ...st, openings: st.openings.map((o) => (target(st, o) ? setHeight(o as OpeningHeights, h) : o)) }));
+    s.project.model = retypeExpertWindows(m, s.lang);
     return true;
   },
 
@@ -527,33 +544,61 @@ function formatDen(den: number): string {
 
 /**
  * Nord corrigé : l'orientation des façades dessinées suit (côté du plan + nouveau nord), et les types de fenêtres
- * nommés par façade sont refaits. Les valeurs confirmées d'un type sont reportées sur le type de mêmes dimensions.
+ * nommés par façade sont refaits (voir `retypeExpertWindows`).
  */
 function reorient(model: BuildingModel, lang: Lang): BuildingModel {
   const north = model.northAngle.value;
   const facadeViews = model.facadeViews?.map((f) =>
     f.planSideDeg !== undefined ? { ...f, orientation: sectorOfAzimuth((((north + f.planSideDeg) % 360) + 360) % 360) } : f,
   );
-  const auto = /^window-(N|NE|E|SE|S|SW|W|NW)-\d+-\d+$/;
-  const old = model.windowTypes.filter((w) => auto.test(w.id));
+  return retypeExpertWindows({ ...model, ...(facadeViews ? { facadeViews } : {}) }, lang);
+}
+
+const AUTO_WINDOW_TYPE = /^window-(N|NE|E|SE|S|SW|W|NW)-\d+-\d+$/;
+
+/**
+ * Types de fenêtres « à la manière de l'expert » refaits d'après les baies du modèle (façade, largeur, hauteur) :
+ * après un changement de nord ou de hauteur, le nom (« AV 101*125 X2 »), la géométrie de la feuille des fenêtres et
+ * le Uw pré-calculé suivent. Les valeurs que l'utilisateur avait confirmées sur l'ancien type d'une baie (Ug, Uf, Ψg,
+ * g, cadre) sont reportées sur son nouveau type, avec les nouvelles dimensions et le Uw recalculé. Les types choisis
+ * à la main ne bougent pas.
+ */
+export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingModel {
+  const isAuto = (id: string | null): id is string => id !== null && AUTO_WINDOW_TYPE.test(id) && id !== DEFAULT_WINDOW_TYPE_ID;
+  const before = new Map(model.windowTypes.map((w) => [w.id, w]));
+  const previous = new Map<string, string>(); // `${étage}:${baie}` → ancien type
+  for (const st of model.storeys) for (const o of st.openings) if (isAuto(o.windowTypeId)) previous.set(`${st.id}:${o.id}`, o.windowTypeId);
   const reset: BuildingModel = {
     ...model,
-    ...(facadeViews ? { facadeViews } : {}),
-    windowTypes: model.windowTypes.filter((w) => !auto.test(w.id)),
+    windowTypes: model.windowTypes.filter((w) => !isAuto(w.id)),
     storeys: model.storeys.map((st) => ({
       ...st,
-      openings: st.openings.map((o) => (o.windowTypeId !== null && auto.test(o.windowTypeId) ? { ...o, windowTypeId: null } : o)),
+      openings: st.openings.map((o) => (isAuto(o.windowTypeId) ? { ...o, windowTypeId: null } : o)),
     })),
   };
   const next = withExpertWindowTypes(reset, lang);
-  // Report des valeurs confirmées par dimensions (largeur × hauteur en cm).
-  const dims = (id: string): string => id.replace(/^window-[A-Z]+-/, '');
+  const confirmed = (w: WindowType | undefined): w is WindowType => !!w && (w.ug?.from === 'user' || w.uw?.from === 'user');
+  const carried = new Map<string, WindowType>(); // nouveau type → ancien type confirmé d'une de ses baies
+  for (const st of next.storeys) {
+    for (const o of st.openings) {
+      if (!isAuto(o.windowTypeId) || carried.has(o.windowTypeId)) continue;
+      const old = before.get(previous.get(`${st.id}:${o.id}`) ?? '');
+      if (confirmed(old)) carried.set(o.windowTypeId, old);
+    }
+  }
   return {
     ...next,
-    windowTypes: next.windowTypes.map((w) => {
-      if (!auto.test(w.id) || w.id === DEFAULT_WINDOW_TYPE_ID) return w;
-      const before = old.find((o) => dims(o.id) === dims(w.id) && (o.ug?.from === 'user' || o.uw?.from === 'user'));
-      return before ? { ...before, id: w.id, name: w.name } : w;
+    windowTypes: next.windowTypes.map((w): WindowType => {
+      const old = isAuto(w.id) ? carried.get(w.id) : undefined;
+      if (!old) return w;
+      const out: WindowType = { ...old, id: w.id, name: w.name };
+      if (w.geometry) out.geometry = { ...w.geometry, ...(old.geometry ? { frameWidth: old.geometry.frameWidth, fensterTyp: old.geometry.fensterTyp, panes: old.geometry.panes } : {}) };
+      const uw = precalculatedUw(out);
+      if (uw) {
+        const { detail: _detail, ...value } = uw;
+        out.uw = value;
+      }
+      return out;
     }),
   };
 }

@@ -84,8 +84,10 @@ describe('sheetsToCsv — format', () => {
     const text = csv();
     expect(text).toContain('\r\n1;Fenêtre PVC;2,00;1,20;1,35;Nord;x;3,24;');
     expect(text).toContain('\r\n2;Mur extérieur;1,00;10,00;2,80;Nord;;24,76;');
-    expect(text).toContain('\r\nZone chauffée – Rez-de-chaussée;1,00;1,00;68,40;2,50;171,00;estimation — à remplacer;\r\n');
-    expect(text).toContain('\r\nRez-de-chaussée;1,00;1,00;80,00;2,80;224,00;lu sur le plan;\r\n');
+    // Attendu changé : zones et volumes dans l'ordre de la feuille 6.25, comme le dossier (« Länge » vide, la surface
+    // dans « Breite od. Fläche », puis la hauteur).
+    expect(text).toContain('\r\nZone chauffée – Rez-de-chaussée;1,00;;68,40;2,50;171,00;estimation — à remplacer;\r\n');
+    expect(text).toContain('\r\nRez-de-chaussée;1,00;;80,00;2,80;224,00;lu sur le plan;\r\n');
     // aucun nombre à point décimal
     expect(text).not.toMatch(/\d\.\d/);
   });
@@ -162,7 +164,8 @@ describe('sheetsToCsv — contenu', () => {
       'lu sur le plan',
       'À déduire de la prochaine ligne sans « x ».',
     ]);
-    expect(tb[6]!.slice(0, 8)).toEqual(['6', 'Dalle sur terre-plein', '1,00', '10,00', '8,00', 'Horizontal', '', '80,00']);
+    // Attendu changé : contre terre, l'outil ne demande pas d'orientation (cellule vide, comme dans le dossier).
+    expect(tb[6]!.slice(0, 8)).toEqual(['6', 'Dalle sur terre-plein', '1,00', '10,00', '8,00', '', '', '80,00']);
   });
 
   it.each(['fr', 'de'] as const)('garde toutes les colonnes du guide, aides de lecture comprises, et rien des repères internes (%s)', (lang) => {
@@ -170,7 +173,8 @@ describe('sheetsToCsv — contenu', () => {
     const rows = rowsOf(csv(lang));
     const tables = buildGuide(makeSheets(), makeProject(), lang).flatMap((s) => s.tables);
     expect(tables.map((tb) => tb.key)).toEqual(['constructions', 'windowTypes', 'envelope', 'zones', 'volumes']);
-    for (const tb of tables) {
+    // Zones et volumes : réécrits dans l'ordre de la feuille 6.25 (voir le test « format »), contrôlés à part.
+    for (const tb of tables.filter((x) => x.key !== 'zones' && x.key !== 'volumes')) {
       const header = rows.findIndex((r) => r.length === tb.columns.length + 2 && tb.columns.every((column, c) => r[c] === column));
       expect(header, tb.key).toBeGreaterThan(0);
       expect(tb.aside.every((c) => rows[header]![c] === tb.columns[c]), tb.key).toBe(true);

@@ -86,7 +86,7 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
 
 export { basementSheetIds, isBasementSheetName, orderSheetsBottomUp, proposeTopClosure, rescaleStorey, restoreFootprint, roomsOutsideOutline, pickRoomArea } from './storey';
 export { DEFAULT_CONSTRUCTION_IDS, DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
-export { doubtDecision } from './doubtAnswer';
+export { doubtDecision, retypeExpertWindows } from './doubtAnswer';
 export { FINDING_CODES, countedKey, countedText, findingText, type FindingCode } from './messages';
 export { weakest } from './provenance';
 // Dossier CPE : ordre « expert », hauteurs d'enveloppe, pré-calcul U / Uw, matériaux, doutes.
@@ -103,7 +103,7 @@ export {
   windowTypeHypothesis,
   type OfficeLibrary,
 } from './materials';
-export { DOUBT_CATALOG, OFF_PLAN_DOUBTS, answerUnknown, collectDoubts, confirmedAnswers, evaluate, isPlanDoubt, type Doubt, type DoubtId, type DoubtPart, type Signal } from './doubts';
+export { DOUBT_CATALOG, OFF_PLAN_DOUBTS, answerUnknown, collectDoubts, confirmedAnswers, evaluate, isPlanDoubt, type Doubt, type DoubtId, type DoubtOpening, type DoubtPart, type Signal } from './doubts';
 export {
   carryOverFromPrevious,
   excludeRoomFromOutline,

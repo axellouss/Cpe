@@ -315,6 +315,28 @@ function edgeThrough(at: Vec2, outline: readonly Vec2[], tol: number): { index: 
   return best ? { index: best.index, t: best.t } : null;
 }
 
+/**
+ * Arête de `outline` qui recouvre le plus longuement l'arête `index` de `target` (deux arêtes alignées, à `tol`
+ * près) ; null si aucune ne la recouvre sur au moins un dixième de sa longueur.
+ */
+function longestOverlap(target: readonly Vec2[], index: number, outline: readonly Vec2[], tol: number): number | null {
+  const [a, b] = edgeEnds(target, index);
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (!(len > 0)) return null;
+  let best: { index: number; length: number } | null = null;
+  for (let j = 0; j < outline.length; j++) {
+    const [p, q] = edgeEnds(outline, j);
+    const cp = closestOnSegment(p, a, b);
+    const cq = closestOnSegment(q, a, b);
+    // Les deux bouts de l'arête sur la droite de l'arête visée (et non seulement près d'elle).
+    const lineDist = (pt: Vec2): number => Math.abs((b.x - a.x) * (pt.y - a.y) - (b.y - a.y) * (pt.x - a.x)) / len;
+    if (lineDist(p) > tol || lineDist(q) > tol) continue;
+    const length = Math.abs(cq.t - cp.t) * len;
+    if (length > (best?.length ?? 0)) best = { index: j, length };
+  }
+  return best && best.length >= 0.1 * len ? best.index : null;
+}
+
 function pointOnEdge(outline: readonly Vec2[], index: number, t: number): Vec2 {
   const [p, q] = edgeEnds(outline, index);
   return lerp(p, q, t);
@@ -348,9 +370,12 @@ export function restoreFootprint(storey: Storey, sheet: PlanSheet | null): Store
   const tol = ON_OUTLINE_TOL_M / scale;
 
   const edges: StoreyEdge[] = footprint.map((_, i) => {
-    // L'arête actuelle qui passe par le milieu de cette arête de l'emprise lui transmet nature et type de mur.
-    const through = edgeThrough(pointOnEdge(footprint, i, 0.5), storey.outline, tol);
-    const old = through ? storey.edges[through.index] : undefined;
+    // L'arête actuelle qui RECOUVRE le plus cette arête de l'emprise lui transmet nature et type de mur : un mur
+    // mitoyen lu sur la partie chauffée reste mitoyen sur toute la longueur de l'emprise, même quand le milieu de
+    // l'arête tombe sur la partie réintégrée (garage le long du mitoyen). Repli : l'arête qui passe par le milieu.
+    const best = longestOverlap(footprint, i, storey.outline, tol);
+    const through = best ?? edgeThrough(pointOnEdge(footprint, i, 0.5), storey.outline, tol)?.index ?? null;
+    const old = through !== null ? storey.edges[through] : undefined;
     return old ? { ...old } : { boundary: 'outside', constructionId: null };
   });
 

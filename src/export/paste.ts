@@ -7,7 +7,7 @@
  * Ces blocs sont donc présentés à l'utilisateur comme « à essayer » ; la recopie ligne par ligne reste la voie sûre.
  */
 import type { Construction, EnvelopeRow, VolumeRow, WindowType, ZoneRow } from '../core/types';
-import { excelSafeText, luxeebNumber, luxeebOrientation } from './format';
+import { excelSafeText, luxeebNumber, rowOrientation } from './format';
 
 /** Séparateur de lignes des blocs (celui du presse-papiers d'Excel sous Windows). */
 export const PASTE_EOL = '\r\n';
@@ -19,7 +19,7 @@ function block(lines: readonly (readonly string[])[]): string {
 
 /**
  * « Flächeneingabe der Gebäudehülle », à partir de la colonne « Anzahl » :
- * Anzahl ⇥ Länge ⇥ Breite ⇥ Orientierung. Les lignes à déduire sont incluses à leur place : le « x » de la
+ * Anzahl ⇥ Länge ⇥ Breite ⇥ Orientierung (vide hors de l'extérieur). Les lignes à déduire sont incluses à leur place : le « x » de la
  * colonne « Abzug » (séparée du bloc par deux colonnes calculées) se saisit à la main, voir `envelopeDeductLines`.
  */
 export function envelopePasteBlock(rows: readonly EnvelopeRow[]): string {
@@ -27,8 +27,8 @@ export function envelopePasteBlock(rows: readonly EnvelopeRow[]): string {
     rows.map((r) =>
       // Saisie par surface (ordre « expert ») : « Länge » vide, la surface dans « Breite [m] od. Fläche [m²] ».
       r.entry === 'area'
-        ? [luxeebNumber(r.count), '', luxeebNumber(r.grossArea / Math.max(1, r.count)), luxeebOrientation(r.orientation)]
-        : [luxeebNumber(r.count), luxeebNumber(r.length), luxeebNumber(r.width), luxeebOrientation(r.orientation)],
+        ? [luxeebNumber(r.count), '', luxeebNumber(r.grossArea / Math.max(1, r.count)), rowOrientation(r)]
+        : [luxeebNumber(r.count), luxeebNumber(r.length), luxeebNumber(r.width), rowOrientation(r)],
     ),
   );
 }

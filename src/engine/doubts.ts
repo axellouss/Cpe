@@ -18,10 +18,10 @@
  *
  * Fonctions pures : rien n'est lu ailleurs que dans les arguments.
  */
-import { pointInPolygon, polygonArea } from '../core/geometry';
+import { edgeAzimuth, pointInPolygon, polygonArea, scalePolygon, sectorOfAzimuth } from '../core/geometry';
 import type { DossierSheetKey } from '../core/cpe';
 import type { Read, SheetReading } from '../core/reading';
-import type { BBox, Lang, PlanSheet, Project, ProjectAnswers, Sourced } from '../core/types';
+import type { BBox, Lang, Orientation, PlanSheet, Project, ProjectAnswers, Sourced } from '../core/types';
 import { formatNumber, t } from '../i18n';
 import { deriveSheets } from './derive';
 import { constructionFromComposition, dominantInsulation, isEnvelopeComposition } from './materials';
@@ -201,6 +201,30 @@ export interface Doubt {
    * niveau par niveau : `<key>=<choix>` séparés par « ; » (ex. « st1=include;st2=exclude »).
    */
   parts?: DoubtPart[];
+  /**
+   * Baies visées par la question des hauteurs de baies, une par groupe de baies identiques : l'interface les montre
+   * (étage, façade, largeur, hauteur d'usage proposée) ; une hauteur saisie ne touche que celles-ci.
+   */
+  openings?: DoubtOpening[];
+}
+
+/** Une baie (ou un groupe de baies identiques d'une même façade) visée par une question. */
+export interface DoubtOpening {
+  storeyId: string;
+  /** Nom de l'étage (« Rez-de-chaussée »). */
+  storey: string;
+  openingId: string;
+  kind: 'window' | 'door';
+  /** Orientation de la façade qui la porte ; null si elle donne sur un local non chauffé ou si on ne la connaît pas. */
+  orientation: Orientation | null;
+  /** Nom court de la façade (« AV », « NE ») ; null si inconnu. */
+  facade: string | null;
+  /** Largeur (m), et sa provenance. */
+  width: number;
+  widthFrom: Sourced<number>['from'];
+  /** Hauteur d'usage proposée (m), jamais lue. */
+  height: number;
+  count: number;
 }
 
 export interface DoubtPart {
@@ -238,6 +262,7 @@ interface Draft {
   /** Libellés de ces choix propres (sinon `doubt.<id>.option.<valeur>`). */
   optionLabels?: Readonly<Record<string, string>>;
   parts?: DoubtPart[];
+  openings?: DoubtOpening[];
   /** Endroit propre à cette question (il prime sur celui du catalogue) et endroit de chaque ligne de détail. */
   place?: Where | null;
   detailWhere?: (Where | null)[];
@@ -265,10 +290,14 @@ export function collectDoubts(reading: SheetReading | undefined, project: Projec
   // PROPOSÉ ≠ CONFIRMÉ : une réponse que l'outil a seulement proposée (lue ou supposée) ne tranche aucune question.
   const ctx = context(reading, { ...project, answers: confirmedAnswers(project.answers) }, sheets, derived);
   const resolved = project.answers.resolvedDoubts ?? {};
+  // Projet rouvert sans sa planche (ni lecture ni feuille) : rien ne permet de refaire les recoupements de la lecture.
+  const blind = reading === undefined && sheets.length === 0;
   const out: Doubt[] = [];
   for (const spec of DOUBT_CATALOG) {
     // Question déjà tranchée par l'utilisateur (réponse ou « je ne sais pas ») : jamais reposée.
     if (Object.prototype.hasOwnProperty.call(resolved, spec.id)) continue;
+    // … ni, sans la planche pour refaire les recoupements, celle que la lecture avait tranchée (non posée alors).
+    if (blind && (project.answers.readSettled ?? []).includes(spec.id)) continue;
     const d = COLLECTORS[spec.id](ctx, lang);
     if (!d.applicable || d.answered) continue;
     const e = evaluate(d.signals);
@@ -286,6 +315,7 @@ export function collectDoubts(reading: SheetReading | undefined, project: Projec
       options: (d.options ?? spec.options).map((v) => ({ value: v, label: d.optionLabels?.[v] ?? choiceLabel(spec.id, v, lang) })),
       details: d.details ?? [],
       ...(d.parts && d.parts.length > 0 ? { parts: d.parts } : {}),
+      ...(d.openings && d.openings.length > 0 ? { openings: d.openings } : {}),
       ...(d.detailWhere && d.detailWhere.some((w) => w !== null) ? { detailWhere: d.detailWhere } : {}),
       effect: d.effect?.text ?? null,
       effectShare: d.effect?.share ?? null,
@@ -489,6 +519,35 @@ interface Ctx {
   heatedPlans: readonly PlanSheet[];
   derived: ReturnType<typeof deriveSheets>;
   texts: string[];
+}
+
+/** Fenêtres du modèle dont la hauteur est une valeur d'usage, avec leur étage, leur façade et leurs dimensions. */
+function guessedOpenings(ctx: Ctx, lang: Lang): DoubtOpening[] {
+  const model = ctx.project.model;
+  const north = Number.isFinite(model.northAngle.value) ? model.northAngle.value : 0;
+  const out: DoubtOpening[] = [];
+  for (const st of model.storeys) {
+    const poly = Number.isFinite(st.metresPerUnit.value) && st.metresPerUnit.value > 0 ? scalePolygon(st.outline, st.metresPerUnit.value) : [];
+    for (const o of st.openings) {
+      if (o.kind !== 'window' || heightFromOf(o) !== 'default') continue;
+      const boundary = st.edges[o.edgeIndex]?.boundary ?? 'outside';
+      const orientation = boundary === 'outside' && poly.length >= 3 && o.edgeIndex >= 0 && o.edgeIndex < poly.length ? sectorOfAzimuth(edgeAzimuth(poly, o.edgeIndex, north)) : null;
+      const facade = orientation ? (model.facadeViews?.find((f) => f.orientation === orientation)?.short || t(lang, `engine.short.${orientation}`)) : null;
+      out.push({
+        storeyId: st.id,
+        storey: st.name,
+        openingId: o.id,
+        kind: o.kind,
+        orientation,
+        facade,
+        width: o.width,
+        widthFrom: o.from === 'default' ? 'plan' : o.from,
+        height: o.height,
+        count: o.count,
+      });
+    }
+  }
+  return out;
 }
 
 function context(reading: SheetReading | undefined, project: Project, sheets: readonly PlanSheet[], derived: ReturnType<typeof deriveSheets>): Ctx {
@@ -939,7 +998,26 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const guessedArea =
       guessedModel.reduce((a, o) => a + o.width * o.height * o.count, 0) + guessedDetected.reduce((a, o) => a + (o.width ?? 1) * (o.height ?? 1.25), 0);
     const minor = env > 0 && guessedArea / env < 0.01;
-    if (guessed > 0 && !minor) return { signals: [], applicable: true, answered: false, params: { count: guessed } };
+    if (guessed > 0 && !minor) {
+      const openings = guessedOpenings(ctx, lang);
+      return {
+        signals: [],
+        applicable: true,
+        answered: false,
+        params: { count: guessed },
+        proposal: null,
+        openings,
+        details: openings.map((o) =>
+          countedText(lang, 'doubt.opening-heights.detail.opening', {
+            count: o.count,
+            storey: o.storey,
+            facade: o.orientation ? t(lang, `engine.orientation.${o.orientation}`) : t(lang, 'doubt.opening-heights.facade.unknown'),
+            width: formatNumber(o.width, 2),
+            height: formatNumber(o.height, 2),
+          }),
+        ),
+      };
+    }
     if (guessed > 0) return NOT_APPLICABLE;
     const signals: Signal[] = [];
     if ((ctx.reading?.openingPairs ?? []).length > 0) signals.push(sig('plan-text', 'strong', 'ok', 'opening-pairs'));

@@ -85,6 +85,8 @@ const A_OVER_VE_RANGE = { min: 0.25, max: 1.3 }; // 1/m
 const PITCH_RANGE = { min: 3, max: 75 }; // degrés
 const BORDERLINE_MARGIN = 5; // degrés autour d'une limite de secteur
 const STEP_MIN_AREA = 0.5; // m² : en dessous, un décalage entre étages est du bruit de tracé
+/** Part de la surface sous laquelle deux contours de même aire ne diffèrent que par un décalage de tracé. */
+const SAME_OUTLINE_SHARE = 0.02;
 /** Un local et ses murs extérieurs : portée de la dilatation de son polygone (m). */
 const ROOM_WALL_REACH = 0.65;
 /** Épaisseur de mur typique, quand seule une surface peut être estimée (m). */
@@ -685,6 +687,13 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
         overhang = o;
         exact = true;
       }
+    }
+    // Deux contours de même surface que seul un léger décalage de tracé sépare (autant de « toiture » que de
+    // « surplomb », chacun sous 2 % de la surface) : c'est un seul et même contour, sans toiture-terrasse ni surplomb.
+    const smaller = Math.min(lower.area, upper.area);
+    if (exposed > 0 && overhang > 0 && Math.abs(exposed - overhang) <= STEP_MIN_AREA && Math.max(exposed, overhang) <= SAME_OUTLINE_SHARE * smaller) {
+      exposed = 0;
+      overhang = 0;
     }
     // Un alignement peu sûr ne vaut pas une lecture : ce qu'il donne reste à confirmer.
     const alignmentDoubt: Provenance[] =

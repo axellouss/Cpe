@@ -32,7 +32,7 @@ import {
   radToDeg,
   round,
 } from '../core/geometry';
-import { CONFIDENCE_SINGLE_SOURCE, type ElementType, type ReadComposition, type ReadLevels, type SheetReading } from '../core/reading';
+import { CONFIDENCE_SINGLE_SOURCE, type ElementType, type ReadClearHeight, type ReadComposition, type ReadLevels, type SheetReading } from '../core/reading';
 import type {
   BottomClosure,
   BuildingModel,
@@ -57,7 +57,7 @@ import { formatNumber, t } from '../i18n';
 import { guessStorey, isRoofLevelName } from '../semantics/labels';
 import { DEFAULT_CONSTRUCTION_IDS, DEFAULT_DOOR_HEIGHT, DEFAULT_WINDOW_HEIGHT, defaultBottom, defaultTop, emptyModel } from './defaults';
 import { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes } from './derive';
-import { collectDoubts, isPlanDoubt, type Doubt } from './doubts';
+import { DOUBT_CATALOG, collectDoubts, isPlanDoubt, type Doubt } from './doubts';
 import {
   constructionFromComposition,
   doorHypothesis,
@@ -206,6 +206,7 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
 
   // ── Le parcours par cartes de doute est-il possible ? ──
   const doubts: Doubt[] = collectDoubts(reading, project, doc.sheets, lang);
+  markSettledByReading(project.answers, doubts);
   const reasons: string[] = [];
   // Échelle sûre : lue (cartouche, cote) ou seulement supposée mais recoupée par les surfaces écrites ou les cotes
   // hors tout (le moteur de doutes ne pose alors pas la question de l'échelle).
@@ -227,6 +228,16 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
     storeySheetIds: project.model.storeys.map((s) => s.sheetId).filter((id): id is string => id !== null),
     notes: [...reasons, ...notes],
   };
+}
+
+/**
+ * Questions que la lecture tranche (non posées après la lecture, ni déjà tranchées par l'utilisateur) : gardées dans
+ * le projet, pour qu'un projet rouvert sans sa planche ne les repose pas.
+ */
+function markSettledByReading(answers: ProjectAnswers, asked: readonly Doubt[]): void {
+  const settled = DOUBT_CATALOG.map((d) => d.id).filter((id) => !asked.some((d) => d.id === id) && !answers.resolvedDoubts?.[id]);
+  if (settled.length > 0) answers.readSettled = settled;
+  else delete answers.readSettled;
 }
 
 /** Questions dont la réponse est une réponse du questionnaire, gardée telle quelle d'un projet à l'autre. */
@@ -645,6 +656,8 @@ function applyHeights(model: BuildingModel, built: BuiltStoreys, reading: SheetR
   if (lv) {
     const eh = envelopeHeights(lv, reading?.compositions ?? [], n, pitched ? 'levels' : convention);
     if (eh) {
+      // Une seule convention pour tout le projet, gardée dans le modèle et dite dans le dossier.
+      model.heightConventionApplied = eh.convention;
       const note = t(lang, eh.convention === 'external' ? 'auto.height.external' : 'auto.height.levels');
       model.storeys.forEach((s, i) => {
         const h = eh.heights[i]!;
@@ -658,27 +671,43 @@ function applyHeights(model: BuildingModel, built: BuiltStoreys, reading: SheetR
       top.grossHeight = { value: round(levels.eaves - last.rel, 3), from: 'plan', note: t(lang, 'auto.height.eaves'), confidence: last.confidence };
     }
   }
-  // Hauteurs libres rattachées à leur niveau par le lecteur : prioritaires, étage par étage.
+  // Hauteurs libres rattachées à leur niveau par le lecteur : prioritaires, étage par étage. Chaque valeur lue sert
+  // pour SON niveau ; elle n'est jamais remplacée par la valeur d'usage.
   const byFloor = (reading?.clearHeightsByFloor ?? []).filter((h) => h.floorIndex !== null && Number.isFinite(h.value) && h.value > 1 && h.value < 6);
-  let placed = 0;
-  if (lv && byFloor.length > 0) {
-    model.storeys.forEach((s, i) => {
-      const index = levels.floors.indexOf(lv.floors[i]!);
-      const hit = index >= 0 ? byFloor.filter((h) => h.floorIndex === index).sort((a, b) => b.confidence - a.confidence)[0] : undefined;
-      if (!hit) return;
-      s.clearHeight = { value: hit.value, from: 'plan', note: t(lang, 'auto.clear.levels'), confidence: hit.confidence };
-      placed++;
-    });
-  }
+  const hits: (ReadClearHeight | undefined)[] = model.storeys.map((_, i) => {
+    if (!lv || byFloor.length === 0) return undefined;
+    const index = levels.floors.indexOf(lv.floors[i]!);
+    return index >= 0 ? byFloor.filter((h) => h.floorIndex === index).sort((a, b) => b.confidence - a.confidence)[0] : undefined;
+  });
+  model.storeys.forEach((s, i) => {
+    const hit = hits[i];
+    if (hit) s.clearHeight = { value: hit.value, from: 'plan', note: t(lang, 'auto.clear.levels'), confidence: hit.confidence };
+  });
+  const placed = hits.filter((h) => h !== undefined).length;
   if (placed === n) return;
-  // Repli : hauteurs libres écrites sans niveau, une par étage, ou une seule pour tous.
+  // Repli 1 : hauteurs libres écrites sans niveau, une par étage, ou une seule pour tous.
   const clear = levels.clearHeights.filter((h) => Number.isFinite(h) && h > 1 && h < 6);
   if (placed === 0 && (clear.length === n || clear.length === 1)) {
     model.storeys.forEach((s, i) => {
       s.clearHeight = { value: clear.length === n ? clear[i]! : clear[0]!, from: 'plan', note: t(lang, 'auto.clear.levels') };
     });
+    return;
   }
+  // Repli 2 : un niveau sans hauteur libre lue prend celle du niveau VOISIN lue sur une coupe qui montre aussi ce
+  // niveau ; étiquetée « lue pour le niveau voisin », avec une confiance réduite. Sinon la valeur d'usage reste.
+  if (!lv) return;
+  model.storeys.forEach((s, i) => {
+    if (hits[i]) return;
+    const own = lv.floors[i];
+    const near = [hits[i - 1], hits[i + 1]].filter((h): h is ReadClearHeight => h !== undefined && (h.viewId === null || (own?.viewIds ?? []).includes(h.viewId)));
+    const best = near.sort((a, b) => b.confidence - a.confidence)[0];
+    if (!best) return;
+    s.clearHeight = { value: best.value, from: 'plan', note: t(lang, 'auto.clear.neighbour'), confidence: Math.round(best.confidence * NEIGHBOUR_CLEAR_FACTOR * 100) / 100 };
+  });
 }
+
+/** Hauteur libre lue pour le niveau voisin : confiance réduite d'autant (une source indirecte, pas une lecture). */
+const NEIGHBOUR_CLEAR_FACTOR = 0.6;
 
 function isPitchedReading(reading: SheetReading | undefined): boolean {
   if (!reading) return false;

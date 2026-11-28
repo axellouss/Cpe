@@ -81,7 +81,9 @@ describe('question « hauteurs des baies » en saisie libre', () => {
     expect(all.filter((o) => o.kind === 'window').every((o) => o.from === 'plan')).toBe(true);
   });
 
-  it('« confirmer » accepte la hauteur d’usage des seules fenêtres concernées', () => {
+  // Attendu changé : valider sans donner de hauteur ne vaut plus confirmation (l'utilisateur n'a vu aucune valeur) ;
+  // la hauteur d'usage reste une hypothèse étiquetée et la question est notée « je ne sais pas ».
+  it('« confirmer » sans hauteur : la hauteur d’usage reste une hypothèse, jamais « vous »', () => {
     const doc = docOf('planche_2pages');
     for (const o of doc.sheets[0]!.detected.openings) if (o.kind === 'window') {
       delete o.height;
@@ -91,7 +93,9 @@ describe('question « hauteurs des baies » en saisie libre', () => {
     const q = doubts(doc, auto.project).find((d) => d.id === 'opening-heights')!;
     const next = applyDoubtAnswer(auto.project, q, DOUBT_CONFIRM, 'fr');
     expect(openings(next, 1).every((o) => o.heightFrom === 'plan')).toBe(true);
-    expect(openings(next, 0).filter((o) => o.kind === 'window').every((o) => o.heightFrom === 'user')).toBe(true);
+    expect(openings(next, 0).filter((o) => o.kind === 'window').every((o) => o.heightFrom === 'default')).toBe(true);
+    expect(JSON.stringify(next.model)).not.toMatch(/"heightFrom":"user"/);
+    expect(next.answers.resolvedDoubts?.['opening-heights']).toBe('unknown');
     const unknown = applyDoubtAnswer(auto.project, q, DOUBT_UNKNOWN, 'fr');
     expect(JSON.stringify(unknown.model)).not.toMatch(/"heightFrom":"user"/);
   });

@@ -522,6 +522,8 @@ const readModel: Reader<BuildingModel> = (value, path) => {
   if (facadeViews !== undefined) model.facadeViews = facadeViews;
   const heightConvention = optional(o, 'heightConvention', path, HEIGHT_CONVENTION);
   if (heightConvention !== undefined) model.heightConvention = heightConvention;
+  const heightConventionApplied = optional(o, 'heightConventionApplied', path, HEIGHT_CONVENTION);
+  if (heightConventionApplied !== undefined) model.heightConventionApplied = heightConventionApplied;
   const envelopeOrder = optional(o, 'envelopeOrder', path, ENVELOPE_ORDER);
   if (envelopeOrder !== undefined) model.envelopeOrder = envelopeOrder;
   const unheatedStoreys = optional(o, 'unheatedStoreys', path, listOf(readStorey));
@@ -580,6 +582,8 @@ const readAnswers: Reader<ProjectAnswers> = (value, path) => {
   // fichier plus ancien, elles restent absentes (ses réponses étaient toutes saisies par l'utilisateur).
   extra('proposed', recordOf(readProposal));
   extra('resolvedDoubts', recordOf(RESOLUTION));
+  // Questions tranchées par la lecture : gardées, pour ne pas les reposer à la reprise sans la planche.
+  extra('readSettled', listOf(asString));
   return answers;
 };
 

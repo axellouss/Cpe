@@ -141,7 +141,9 @@ describe('chaque question du catalogue : chaque réponse la fait disparaître', 
         const next = applyDoubtAnswer(s.project, d, v, s.lang);
         expect(next, `${id}=${v}`).not.toBe(s.project);
         expect(doubtsOf(s, next).map((x) => x.id), `${id}=${v}`).not.toContain(id);
-        expect(next.answers.resolvedDoubts?.[id], `${id}=${v}`).toBe(v === DOUBT_UNKNOWN ? 'unknown' : 'user');
+        // Valider la question des hauteurs de baies sans donner de hauteur vaut « je ne sais pas » (hypothèse).
+        const asUnknown = v === DOUBT_UNKNOWN || (id === 'opening-heights' && v === DOUBT_CONFIRM && !d.proposal);
+        expect(next.answers.resolvedDoubts?.[id], `${id}=${v}`).toBe(asUnknown ? 'unknown' : 'user');
         expect(() => deriveSheets(next, s.lang)).not.toThrow();
       }
       expect(JSON.stringify(s.project)).toBe(before);

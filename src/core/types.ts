@@ -448,6 +448,11 @@ export interface BuildingModel {
    */
   heightConvention?: 'external' | 'levels';
   /**
+   * Convention de hauteur d'étage effectivement appliquée à la lecture, une fois pour tout le projet ('levels' =
+   * repli quand la coupe ne donne pas de quoi compter en cotes extérieures). Absent : hauteurs non tirées de la coupe.
+   */
+  heightConventionApplied?: 'external' | 'levels';
+  /**
    * Ordre des lignes d'enveloppe : 'expert' = planchers bas, toiture, puis façade par façade (portes, fenêtres, mur),
    * puis parois vers le non chauffé ; absent ou 'luxeeb' = ordre historique par orientation.
    */
@@ -537,6 +542,12 @@ export interface ProjectAnswers {
    * réponse listée ici n'est jamais tenue pour une réponse de l'utilisateur. Absent = aucune proposition.
    */
   proposed?: Record<string, { confidence: number; source: string }>;
+  /**
+   * Questions de doute que la LECTURE a tranchées (recoupements suffisants : non posées après la lecture), par
+   * identifiant. Un projet rouvert sans sa planche ne les repose pas ; leurs valeurs restent des lectures, jamais des
+   * réponses de l'utilisateur. Absent = aucune (ou projet sans lecture).
+   */
+  readSettled?: string[];
   /**
    * Questions de doute tranchées, par identifiant (« an-unlabelled »…) : 'user' = réponse donnée ; 'unknown' =
    * « je ne sais pas » (la proposition est gardée, étiquetée hypothèse). Une question tranchée n'est plus posée.
