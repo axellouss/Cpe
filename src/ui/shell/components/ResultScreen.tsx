@@ -18,12 +18,14 @@ import { serializeWorkspace } from '../autosave';
 import { isHosted, openPrintable, saveText } from '../browser';
 import { derive, guide } from '../compute';
 import { jumpLabelKey, jumpTargetFor } from '../jump';
-import { selectMarks, selectProject, useShell, useShellStore } from '../store';
+import { overviewFields } from '../auto';
+import { selectAssumptionCards, selectMarks, selectProject, selectProjectDocuments, selectReading, useShell, useShellStore } from '../store';
 import { AnimatedNumber, Badge, CopyButton, ProvenanceTag, useT } from './common';
 import type { BadgeTone } from './common';
 import { Icon } from './icons';
 import type { IconName } from './icons';
 import { CheckFold, DossierFigures, DossierSheets, OpenDoubts, StillInLuxeeb } from './DossierExtras';
+import { TrustBadge } from './OverviewScreen';
 import { UnconfirmedSteps } from './UnconfirmedSteps';
 import './result.css';
 
@@ -222,7 +224,8 @@ function ItemRow({ item }: { item: GuideItem }) {
       </div>
       <div className="gitem__value">
         <span className="gitem__text">{item.value}</span>
-        <ProvenanceTag from={item.from} />
+        {/* Valeur fixée par l'outil (n50 de l'option choisie) : « outil », jamais « calcul » ni « lu ». */}
+        {item.tool ? <ToolTag /> : <ProvenanceTag from={item.from} />}
       </div>
       <div className="gitem__copy">
         {item.copy && item.copyIsMark ? (
@@ -242,6 +245,69 @@ function ItemRow({ item }: { item: GuideItem }) {
       </div>
       {item.note ? <p className="gitem__note">{item.note}</p> : null}
     </li>
+  );
+}
+
+function ToolTag() {
+  const tr = useT();
+  return (
+    <span className="tag tag--tool" title={tr('shell.prov.long.tool')} data-testid="tag-tool">
+      {tr('shell.prov.tool')}
+    </span>
+  );
+}
+
+// ───────────────────────────── Hypothèses de construction neuve (parcours guidé) ─────────────────────────────
+
+/**
+ * Bâtiment neuf dans le parcours guidé : ce que l'outil a supposé sans question (triple vitrage, pompe à chaleur
+ * air/eau, eau chaude par la pompe à chaleur, ballon dans le volume chauffé, double flux dimensionnée d'après An),
+ * chaque ligne « hypothèse · construction neuve » avec son « Modifier » (la carte de l'hypothèse). Les mêmes valeurs
+ * sont dans le guide ci-dessous et dans les téléchargements, marquées hypothèses.
+ */
+function GuidedAssumptions() {
+  const tr = useT();
+  const store = useShellStore();
+  const project = useShell(selectProject);
+  const lang = useShell((s) => s.lang);
+  const cards = useShell(selectAssumptionCards);
+  const documents = useShell(selectProjectDocuments);
+  const { reading } = useShell(selectReading);
+  const derived = derive(project, lang).sheets;
+  const rows = useMemo(
+    () => (cards.length > 0 ? overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open: [], lang, assumed: cards }).filter((f) => f.assumed !== undefined) : []),
+    [cards, project, derived, reading, documents, lang],
+  );
+  if (rows.length === 0) return null;
+  const supposed = rows.some((f) => f.trust === 'assumption');
+  return (
+    <section className="card gnewbuild" aria-labelledby="gnewbuild-title" data-testid="guided-assumptions">
+      <h2 id="gnewbuild-title" className="card__title">
+        <Icon name="info" size={20} />
+        <span>{tr('shell.assume.guided.title')}</span>
+      </h2>
+      {supposed ? (
+        <p className="ov-group__rule" data-testid="assume-rule">
+          <Icon name="info" size={16} />
+          <span>{tr('shell.assume.rule')}</span>
+        </p>
+      ) : null}
+      <p>{tr('shell.assume.guided.text')}</p>
+      <ul className="gnewbuild__list">
+        {rows.map((f) => (
+          <li key={f.id} className="gnewbuild__item" data-testid="guided-assumption" data-field={f.id} data-assumption={f.assumed}>
+            <strong>{f.label}</strong>
+            <span className="gnewbuild__value">{f.value}</span>
+            <TrustBadge trust={f.trust} assumed />
+            {f.warning ? <span className="ov-field__warn" data-testid="field-warning">{f.warning}</span> : null}
+            <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(f.assumed!)} aria-label={tr('shell.assume.edit.named', { what: f.label })} data-testid="guided-assumption-edit">
+              <Icon name="edit" size={15} />
+              {tr('shell.assume.edit')}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -614,6 +680,7 @@ export function ResultScreen({ variant = 'result' }: { variant?: 'result' | 'dos
       <UnconfirmedSteps />
       <FindingsPanel findings={sheets.findings} project={project} />
       <KeyFigures sheets={sheets} sections={sections ?? []} />
+      <GuidedAssumptions />
 
       {sections ? (
         <div className="result__layout">

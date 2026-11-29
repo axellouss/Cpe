@@ -3,7 +3,7 @@
  * chacune une ligne qui dit pourquoi le plan ne peut pas répondre. Les réponses sur la toiture et le plancher bas
  * modifient le bâtiment (provenance « vous ») : les totaux affichés en bas réagissent aussitôt.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import type {
   BottomKind,
@@ -21,7 +21,10 @@ import type {
   WindowGeneration,
 } from '../../../core/types';
 import { ORIENTATIONS } from '../../../core/types';
-import { roofRidgeChoices } from '../../../engine';
+import { NEW_BUILD_FIELDS, isNewBuildAssumed, roofRidgeChoices } from '../../../engine';
+import type { NewBuildId } from '../../../engine';
+import { overviewFields } from '../auto';
+import { colon } from '../../../export/presented';
 import { prefersReducedMotion } from '../browser';
 import { derive } from '../compute';
 import { envelopeProvenance } from '../../../export';
@@ -40,10 +43,11 @@ import {
   relevantQuestions,
   visitNoteRank,
 } from '../questions';
-import { selectMarks, selectProject, useShell, useShellStore } from '../store';
+import { selectAssumptionCards, selectMarks, selectProject, selectProjectDocuments, selectReading, useShell, useShellStore } from '../store';
 import type { QuestionId } from '../types';
 import { AnimatedNumber, NumberField, ProvenanceTag, useT } from './common';
 import { Icon } from './icons';
+import { TrustBadge } from './OverviewScreen';
 import { BottomPicto, ShapePicto, TopPicto } from './pictos';
 
 // ───────────────────────────── Choix ─────────────────────────────
@@ -152,6 +156,64 @@ function options<T extends string>(tr: Tr, prefix: string, values: readonly T[])
     const sub = tr(subKey);
     return sub !== subKey ? { value, title, sub } : { value, title };
   });
+}
+
+// ───────────────────────────── Hypothèses de construction neuve ─────────────────────────────
+
+/** Lignes de l'écran « lu » que porte chaque note de visite (même découpage que les cartes d'hypothèse). */
+const ASSUMED_ROWS: Partial<Record<QuestionId, { id: NewBuildId; rows: readonly string[] }>> = {
+  windows: { id: 'windows', rows: ['glazing', 'doors'] },
+  heating: { id: 'heating', rows: ['heating'] },
+  hotWater: { id: 'heating', rows: ['hotWater'] },
+  ventilation: { id: 'ventilation', rows: ['ventilation'] },
+};
+
+/**
+ * Bâtiment neuf, parcours guidé : ce que l'outil suppose pour cette note de visite (triple vitrage, pompe à chaleur
+ * air/eau, eau chaude par la pompe à chaleur avec ballon dans le volume chauffé, double flux dimensionnée d'après An),
+ * « hypothèse · construction neuve », avec « Modifier » (la même carte que dans le parcours automatique). Choisir une
+ * autre réponse ci-dessous la remplace : elle devient la vôtre.
+ */
+export function AssumedNote({ question }: { question: QuestionId }) {
+  const tr = useT();
+  const store = useShellStore();
+  const project = useShell(selectProject);
+  const lang = useShell((s) => s.lang);
+  const cards = useShell(selectAssumptionCards);
+  const documents = useShell(selectProjectDocuments);
+  const { reading } = useShell(selectReading);
+  const spec = ASSUMED_ROWS[question];
+  const card = spec ? (cards.find((c) => c.id === spec.id) ?? null) : null;
+  const derived = derive(project, lang).sheets;
+  const rows = useMemo(
+    () => (card && spec ? overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open: [], lang, assumed: [card] }).filter((f) => f.assumed === spec.id && spec.rows.includes(f.id) && f.trust === 'assumption') : []),
+    [card, spec, project, derived, reading, documents, lang],
+  );
+  if (!spec || !card) return null;
+  // Encore supposée : une valeur de cette note porte la marque de l'hypothèse (une ligne déjà « vous » n'y est pas).
+  const fields = NEW_BUILD_FIELDS[spec.id] as readonly string[];
+  const supposed = fields.some((k) => isNewBuildAssumed(project.answers, k));
+  if (!supposed || rows.length === 0) return null;
+  return (
+    <div className="q-assumed" data-testid="q-assumed" data-assumption={spec.id}>
+      <p className="q-assumed__head">
+        <TrustBadge trust="assumption" assumed />
+        <span>{tr('shell.assume.guided.lead')}</span>
+      </p>
+      {rows.map((f) => (
+        <p key={f.id} className="q-assumed__value" data-testid="q-assumed-value" data-field={f.id}>
+          {f.label}{colon(lang)}{f.value}
+          {f.warning ? <span className="ov-field__warn">{f.warning}</span> : null}
+        </p>
+      ))}
+      <p>
+        <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(spec.id)} aria-label={tr('shell.assume.edit.named', { what: card.datum })} data-testid="q-assumed-edit">
+          <Icon name="edit" size={15} />
+          {tr('shell.assume.edit')}
+        </button>
+      </p>
+    </div>
+  );
 }
 
 // ───────────────────────────── 1. Contexte ─────────────────────────────
@@ -429,6 +491,19 @@ function ClosurePart({ project, tr, actions }: PartProps) {
         {!bottomChosen ? <p className="q-assumed">{tr('shell.q.closure.assumed', { kind: tr(`shell.bottom.${bottom.kind}`) })}</p> : null}
       </div>
 
+      {topChosen && bottomChosen && (project.answers.occasion === null || project.answers.proposed?.['occasion'] !== undefined) ? (
+        // Avant le résultat : neuf ou existant ? Toute la règle de construction neuve en dépend (fenêtres, chauffage,
+        // ventilation supposés pour un bâtiment neuf). Lu sur la planche : déjà choisi, à confirmer d'un geste.
+        <ChoiceGroup
+          legend={tr('shell.q.closure.occasion')}
+          options={options(tr, 'shell.q.occasion', OCCASIONS)}
+          value={project.answers.occasion}
+          onPick={(occasion) => actions.answer({ occasion })}
+          variant="chips"
+          testId="q-closure-occasion"
+        />
+      ) : null}
+
       {totals && project.model.storeys.length > 0 ? (
         <p className="q-live" aria-live="polite" data-testid="q-live">
           <span>
@@ -503,6 +578,8 @@ const WINDOW_GENERATIONS: readonly WindowGeneration[] = ['single', 'double-old',
 function WindowsPart({ project, tr, actions, advanceSoon }: PartProps) {
   const value = project.answers.windowGeneration;
   return (
+    <>
+    <AssumedNote question="windows" />
     <ChoiceGroup
       legend={tr('shell.q.windows.title')}
       hideLegend
@@ -515,6 +592,7 @@ function WindowsPart({ project, tr, actions, advanceSoon }: PartProps) {
       hot
       testId="q-windows"
     />
+    </>
   );
 }
 
@@ -541,6 +619,7 @@ function HeatingPart({ project, tr, actions }: PartProps) {
   const thisYear = new Date().getFullYear();
   return (
     <>
+      <AssumedNote question="heating" />
       <ChoiceGroup
         legend={tr('shell.q.heating.generator')}
         options={options(tr, 'shell.q.generator', GENERATORS)}
@@ -590,6 +669,8 @@ const HOT_WATER: readonly HotWater[] = ['with-heating', 'separate-electric', 'se
 function HotWaterPart({ project, tr, actions, advanceSoon }: PartProps) {
   const value = project.answers.hotWater;
   return (
+    <>
+    <AssumedNote question="hotWater" />
     <ChoiceGroup
       legend={tr('shell.q.hotWater.title')}
       hideLegend
@@ -602,6 +683,7 @@ function HotWaterPart({ project, tr, actions, advanceSoon }: PartProps) {
       hot
       testId="q-hot-water"
     />
+    </>
   );
 }
 
@@ -613,6 +695,7 @@ function VentilationPart({ project, tr, actions }: PartProps) {
   const a = project.answers;
   return (
     <>
+      <AssumedNote question="ventilation" />
       <ChoiceGroup
         legend={tr('shell.q.ventilation.system')}
         options={options(tr, 'shell.q.ventilationKind', VENTILATIONS)}

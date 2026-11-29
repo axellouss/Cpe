@@ -4,9 +4,10 @@
  * (engine/doubts) deviennent des cartes : réponse proposée, « pourquoi je demande », temps estimé, extrait, outil du
  * plan pour « corriger sur le plan ».
  *
- * Confiance lisible, quatre états plus « vous » (mêmes paliers que core/reading.ts) :
+ * Confiance lisible, quatre états plus « vous » et « outil » (mêmes paliers que core/reading.ts) :
  *   crossChecked  lu et recoupé : confiance ≥ 0,85 (deux signaux indépendants concordent) ;
  *   read          lu : une source, ou un calcul fait sur des valeurs lues ;
+ *   tool          outil : valeur FIXÉE par LuxEeB-Tool (n50 de l'option choisie, Fx vers l'extérieur, règlement) ;
  *   assumption    hypothèse : rien sur la planche, valeur d'usage de l'outil (provenance « default » / « estimate ») ;
  *   missing       manquant : rien de lu ni de proposé ;
  *   user          vous : saisi ou confirmé par l'expert (provenance « user », ou réponse à une question).
@@ -15,9 +16,11 @@
 import { SHEETS_625 } from '../../core/cpe';
 import type { DossierSheetKey, LuxeebElementType } from '../../core/cpe';
 import type { ElementType, Read, ReadView, SheetReading, ViewKind } from '../../core/reading';
-import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, Provenance, Sourced, Vec2 } from '../../core/types';
+import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, ProjectAnswers, Provenance, Sourced, Vec2 } from '../../core/types';
 import { sectorOfAzimuth } from '../../core/geometry';
-import { DOUBT_CONFIRM, doubtDecision, evaluate, ventilationUnitByName, ventilationUnitName } from '../../engine';
+import { DOUBT_CONFIRM, doubtDecision, evaluate, ventilationRangeWarning, ventilationUnitByName, ventilationUnitName } from '../../engine';
+import { answerProvenance } from '../../export';
+import { fanPowerText, flowText, recoveryText } from '../../export/presented';
 import type { Doubt, DoubtId, VentilationUnit } from '../../engine';
 import { formatNumber, t } from '../../i18n';
 import { thicknessCm } from './numbers';
@@ -26,8 +29,8 @@ import { READING_STAGES } from './types';
 
 // ───────────────────────────── Confiance lisible ─────────────────────────────
 
-export type Trust = 'crossChecked' | 'read' | 'assumption' | 'missing' | 'user';
-export const TRUSTS: readonly Trust[] = ['crossChecked', 'read', 'assumption', 'missing', 'user'];
+export type Trust = 'crossChecked' | 'read' | 'tool' | 'assumption' | 'missing' | 'user';
+export const TRUSTS: readonly Trust[] = ['crossChecked', 'read', 'tool', 'assumption', 'missing', 'user'];
 
 /** Palier « lu et recoupé » du contrat de lecture. */
 const CROSS_CHECKED = 0.85;
@@ -55,7 +58,7 @@ export function trustOfRead(r: Pick<Read<unknown>, 'confidence'> | null | undefi
 /** La plus faible de plusieurs confiances (une seule hypothèse suffit à faire une hypothèse). */
 export function weakestTrust(list: readonly Trust[]): Trust {
   if (list.length === 0) return 'missing';
-  const rank: Record<Trust, number> = { missing: 0, assumption: 1, read: 2, crossChecked: 3, user: 4 };
+  const rank: Record<Trust, number> = { missing: 0, assumption: 1, read: 2, tool: 3, crossChecked: 4, user: 5 };
   return list.reduce((a, b) => (rank[b] < rank[a] ? b : a));
 }
 
@@ -494,6 +497,31 @@ export function mergeDeck(seen: readonly Doubt[], current: readonly Doubt[]): Do
   return out;
 }
 
+/**
+ * Question « neuf ou existant » pour CORRIGER le type de preuve (ligne « Type de preuve » de l'écran « lu », parcours
+ * guidé) : celle que le moteur pose quand elle est ouverte, sinon la même, à deux choix. La réponse passe par
+ * applyDoubtAnswer, qui applique (neuf) ou retire (existant) les hypothèses de construction neuve.
+ */
+export function occasionDoubt(lang: Lang, open?: readonly Doubt[]): Doubt {
+  const asked = open?.find((d) => d.id === 'occasion');
+  if (asked) return asked;
+  return {
+    id: 'occasion',
+    sheet: 'general',
+    impact: 'high',
+    grouped: false,
+    datum: t(lang, 'shell.ov.f.occasion'),
+    question: t(lang, 'shell.q.context.occasion'),
+    proposal: null,
+    options: (['new', 'existing'] as const).map((value) => ({ value, label: t(lang, `shell.q.occasion.${value}`) })),
+    details: [],
+    effect: null,
+    effectShare: null,
+    confidence: 0,
+    signals: [],
+  };
+}
+
 // ───────────────────────────── Progression de la lecture ─────────────────────────────
 
 export function pendingStages(): ReadingStage[] {
@@ -556,6 +584,11 @@ export interface OverviewField {
    * « hypothèse · construction neuve » tant que l'expert ne l'a pas enregistrée, et « Modifier » ouvre la carte.
    */
   assumed?: DoubtId;
+  /**
+   * Mise en garde sur la valeur, quelle qu'en soit l'origine (débit de ventilation hors de la plage certifiée de
+   * l'appareil : engine `ventilationRangeWarning`), montrée sous la valeur.
+   */
+  warning?: string;
 }
 
 export interface OverviewInput {
@@ -570,6 +603,32 @@ export interface OverviewInput {
   lang: Lang;
   /** Hypothèses de construction neuve appliquées sans question (store.selectAssumptionCards) ; absent = aucune. */
   assumed?: readonly Doubt[];
+}
+
+/**
+ * Réponses que montre chaque ligne d'une hypothèse de construction neuve. La ligne est « vous » quand TOUTES sont
+ * les vôtres ; une seule encore supposée (eau chaude restée hypothèse après un autre générateur, appareil supposé
+ * derrière une ventilation répondue) la laisse « hypothèse ». Jamais « lu ».
+ */
+const ASSUMED_ROW_ANSWERS: Readonly<Record<string, readonly (keyof ProjectAnswers)[]>> = {
+  glazing: ['windowGeneration'],
+  heating: ['heatGenerator'],
+  hotWater: ['hotWater', 'hotWaterStorageInside'],
+  ventilation: ['ventilation', 'ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower'],
+};
+
+function assumedRowTrust(row: string, sourced: Trust, a: ProjectAnswers): Trust {
+  // Portes : leur U vient des types d'éléments du projet (valeur d'usage, lue ou saisie), pas d'une réponse.
+  if (row === 'doors') return sourced === 'user' ? 'user' : 'assumption';
+  const keys = (ASSUMED_ROW_ANSWERS[row] ?? []).filter((k) => {
+    const v = a[k];
+    return v !== null && v !== undefined && v !== '';
+  });
+  const mine = keys.length > 0 && answerProvenance(a, ...(keys as string[])).from === 'user';
+  // Vitrage : la génération répondue, et les Ug, Uf, g des types de fenêtres (valeurs d'usage tant qu'ils ne sont
+  // pas saisis).
+  if (row === 'glazing') return mine && (sourced === 'user' || sourced === 'missing') ? 'user' : 'assumption';
+  return mine ? 'user' : 'assumption';
 }
 
 /** Lignes de l'écran « lu » que porte chaque hypothèse de construction neuve. */
@@ -588,15 +647,20 @@ export function ventilationUnitOf(designation: string | null | undefined): Venti
   return ventilationUnitByName(designation);
 }
 
-/** « Double flux — Zehnder ComfoAir Q350, 104 m³/h » : type, appareil et débit quand ils sont connus. */
-export function ventilationText(answers: Pick<Project['answers'], 'ventilation' | 'ventilationUnit' | 'ventilationFlow'>, lang: Lang): string {
+/**
+ * « Double flux — Zehnder ComfoAir Q350 · 96 m³/h · 90 % · 0,24 W/(m³/h) » : type, appareil, débit, rendement et
+ * puissance quand ils sont connus, écrits comme dans les exports (export/presented).
+ */
+export function ventilationText(answers: Pick<Project['answers'], 'ventilation' | 'ventilationUnit' | 'ventilationFlow' | 'heatRecovery' | 'fanPower'>, lang: Lang): string {
   if (!answers.ventilation) return '';
   const kind = t(lang, `shell.q.ventilationKind.${answers.ventilation}`);
   if (answers.ventilation !== 'balanced-hr') return kind;
   const unit = ventilationUnitOf(answers.ventilationUnit);
   const name = unit ? ventilationUnitName(unit) : (answers.ventilationUnit ?? '').trim();
-  const flow = answers.ventilationFlow != null && answers.ventilationFlow > 0 ? `${formatNumber(answers.ventilationFlow, 0)} m³/h` : '';
-  const tail = [name, flow].filter(Boolean).join(', ');
+  const flow = answers.ventilationFlow != null && answers.ventilationFlow > 0 ? flowText(answers.ventilationFlow) : '';
+  const recovery = answers.heatRecovery != null && answers.heatRecovery > 0 ? recoveryText(answers.heatRecovery) : '';
+  const power = answers.fanPower != null && answers.fanPower > 0 ? fanPowerText(answers.fanPower) : '';
+  const tail = [name, flow, recovery, power].filter(Boolean).join(' · ');
   return tail ? `${kind} — ${tail}` : kind;
 }
 
@@ -624,11 +688,24 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     out.push({ ...f, trust, doubt: doubt !== null && openIds.has(doubt) ? doubt : null });
   };
 
+  /**
+   * Confiance d'une réponse, d'après QUI l'a posée (answers.proposed, la même règle que les exports) : rien de
+   * proposé, c'est l'utilisateur (« vous ») ; une hypothèse de l'outil ou une absence seulement déduite (« pas de
+   * panneaux » faute d'en voir) est une « hypothèse », jamais « lu » ; une proposition de la lecture est « lu »,
+   * recoupée selon la lecture qui l'appuie.
+   */
+  const answerTrust = (keys: readonly string[], read: Pick<Read<unknown>, 'confidence'> | null | undefined): Trust => {
+    const how = answerProvenance(a, ...keys);
+    if (how.from === 'user') return 'user';
+    if (how.from === 'default' || how.from === 'estimate') return 'assumption';
+    // Sans lecture qui l'appuie (projet repris sans la planche) : « lu », jamais « recoupé ».
+    return read ? trustOfRead(read) : 'read';
+  };
+
   /** Réponse du projet, recoupée avec la lecture du cartouche ; sans réponse, la proposition du moteur (hypothèse). */
-  const answer = (id: string, group: OverviewGroup, labelKey: string, term: string, value: string | null, read: Pick<Read<unknown>, 'confidence'> | null | undefined, doubt: DoubtId | null, where: Anchor | null): void => {
+  const answer = (id: string, group: OverviewGroup, labelKey: string, term: string, value: string | null, read: Pick<Read<unknown>, 'confidence'> | null | undefined, doubt: DoubtId | null, where: Anchor | null, keys: readonly string[] = [id]): void => {
     if (value) {
-      // Sans lecture qui l'appuie (projet repris sans la planche, réponse d'une autre source) : « lu », jamais « recoupé ».
-      push({ id, group, label: tr(labelKey), term, value, trust: read ? trustOfRead(read) : 'read', doubt, anchor: where });
+      push({ id, group, label: tr(labelKey), term, value, trust: answerTrust(keys, read), doubt, anchor: where });
       return;
     }
     const proposed = doubt ? proposalOf(doubt) : undefined;
@@ -642,7 +719,7 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   push({ id: 'address', group: 'project', label: tr('shell.ov.f.address'), term: 'Straße, PLZ, Ort', value: address, trust: address ? (tb?.street ? trustOfRead({ confidence: tb.confidence }) : 'read') : 'missing', doubt: 'identity', anchor: tbAnchor });
   answer('buildingType', 'project', 'shell.ov.f.buildingType', 'Gebäudetyp', a.buildingType ? tr(`shell.q.buildingType.${a.buildingType}`) : null, tb?.buildingType, 'building-type', evidenceAnchor(r, tb?.buildingType) ?? tbAnchor);
   answer('occasion', 'project', 'shell.ov.f.occasion', 'Nachweisart', a.occasion ? tr(`shell.q.occasion.${a.occasion}`) : null, tb?.occasion, 'occasion', evidenceAnchor(r, tb?.occasion) ?? tbAnchor);
-  answer('year', 'project', 'shell.ov.f.year', 'Baujahr', a.yearBuilt !== null ? String(a.yearBuilt) : null, tb?.year ? { confidence: tb.confidence } : null, 'year', tbAnchor);
+  answer('year', 'project', 'shell.ov.f.year', 'Baujahr', a.yearBuilt !== null ? String(a.yearBuilt) : null, tb?.year ? { confidence: tb.confidence } : null, 'year', tbAnchor, ['yearBuilt']);
   if (a.dwellings !== null || tb?.dwellings) answer('dwellings', 'project', 'shell.ov.f.dwellings', 'Wohneinheiten', a.dwellings !== null ? String(a.dwellings) : null, tb?.dwellings, null, evidenceAnchor(r, tb?.dwellings) ?? tbAnchor);
   const floorViews = (r?.views ?? []).filter((v) => v.kind === 'floor-plan');
   if (model.storeys.length > 0) {
@@ -783,15 +860,15 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   // ── Installations (Lüftung, Heizung, Warmwasser, sonstige Parameter) ──
   const sys = r?.systems ?? null;
   const heatAnchor = doubtAnchor('heating', r, sheets);
-  answer('heating', 'systems', 'shell.ov.f.heating', 'Wärmeerzeuger', a.heatGenerator ? tr(`shell.q.generator.${a.heatGenerator}`) : null, sys?.heatGenerator, 'heating', heatAnchor);
+  answer('heating', 'systems', 'shell.ov.f.heating', 'Wärmeerzeuger', a.heatGenerator ? tr(`shell.q.generator.${a.heatGenerator}`) : null, sys?.heatGenerator, 'heating', heatAnchor, ['heatGenerator']);
   // L'eau chaude se montre sur le ballon (local technique), pas sur l'unité extérieure de la pompe à chaleur.
   const tank = (r?.equipment ?? []).find((x) => x.kind === 'hot-water-tank') ?? (r?.equipment ?? []).find((x) => x.kind === 'boiler');
   const waterAnchor = tank ? pointAnchor(r, tank.page, tank.at, tank.viewId) : heatAnchor;
   answer('hotWater', 'systems', 'shell.ov.f.hotWater', 'Warmwasser', a.hotWater ? tr(`shell.q.hotWaterKind.${a.hotWater}`) : null, sys?.hotWater, 'heating', waterAnchor);
-  answer('ventilation', 'systems', 'shell.ov.f.ventilation', 'Lüftung', a.ventilation ? tr(`shell.q.ventilationKind.${a.ventilation}`) : null, sys?.ventilation, 'ventilation', doubtAnchor('ventilation', r, sheets));
-  answer('bridges', 'systems', 'shell.ov.f.bridges', 'Wärmebrücken', a.thermalBridges ? tr(`shell.ov.bridges.${a.thermalBridges.replace('.', '')}`) : null, null, 'thermal-bridges', null);
+  answer('ventilation', 'systems', 'shell.ov.f.ventilation', 'Lüftung', a.ventilation ? ventilationText(a, lang) : null, sys?.ventilation, 'ventilation', doubtAnchor('ventilation', r, sheets));
+  answer('bridges', 'systems', 'shell.ov.f.bridges', 'Wärmebrücken', a.thermalBridges ? tr(`shell.ov.bridges.${a.thermalBridges.replace('.', '')}`) : null, null, 'thermal-bridges', null, ['thermalBridges']);
   const renew = a.photovoltaic === null && a.solarThermal === null ? null : a.photovoltaic || a.solarThermal ? [a.photovoltaic ? tr('shell.ov.v.pv') : null, a.solarThermal ? tr('shell.ov.v.solar') : null].filter(Boolean).join(' · ') : tr('shell.ov.v.none');
-  answer('renewables', 'systems', 'shell.ov.f.renewables', 'Photovoltaik', renew, sys?.photovoltaic, 'renewables', doubtAnchor('renewables', r, sheets));
+  answer('renewables', 'systems', 'shell.ov.f.renewables', 'Photovoltaik', renew, sys?.photovoltaic, 'renewables', doubtAnchor('renewables', r, sheets), ['photovoltaic', 'solarThermal']);
 
   // ── Hypothèses de construction neuve : valeur en clair, « hypothèse · construction neuve » tant que l'expert ne
   // les a pas enregistrées (alors « vous »), jamais « lu » ni « à vérifier ». ──
@@ -799,10 +876,12 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     for (const f of out) {
       const id = Object.keys(ASSUMED_FIELDS).find((k) => assumedIds.has(k as DoubtId) && ASSUMED_FIELDS[k]!.includes(f.id)) as DoubtId | undefined;
       if (!id) continue;
+      // Portes sans U (aucune valeur posée) : rien n'est supposé sur cette ligne, elle reste « manquant ».
+      if (f.id === 'doors' && f.trust === 'missing') continue;
       f.assumed = id;
       f.doubt = null;
       delete f.note;
-      f.trust = decisionOf(project, id) === 'user' ? 'user' : 'assumption';
+      f.trust = assumedRowTrust(f.id, f.trust, a);
       if (f.id === 'glazing') {
         const gen = a.windowGeneration ?? 'triple';
         f.value = [tr(`shell.q.windowGeneration.${gen}`), f.value].filter(Boolean).join(' · ');
@@ -814,14 +893,19 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     }
   }
 
+  // Débit hors de la plage certifiée de l'appareil : dit sur la ligne, comme dans le dossier et les relevés.
+  const vent = out.find((f) => f.id === 'ventilation');
+  const range = ventilationRangeWarning(a, lang);
+  if (vent && range) vent.warning = range.text;
+
   return out;
 }
 
 /** Comptes de la phrase de tête : « J'ai lu 30 données : 24 sûres, 6 hypothèses ». */
 export function overviewCounts(fields: readonly OverviewField[]): Record<Trust, number> & { total: number; sure: number } {
-  const c: Record<Trust, number> = { crossChecked: 0, read: 0, assumption: 0, missing: 0, user: 0 };
+  const c: Record<Trust, number> = { crossChecked: 0, read: 0, tool: 0, assumption: 0, missing: 0, user: 0 };
   for (const f of fields) c[f.trust]++;
-  return { ...c, total: fields.length, sure: c.crossChecked + c.read };
+  return { ...c, total: fields.length, sure: c.crossChecked + c.read + c.tool };
 }
 
 // ───────────────────────────── Miniature de la planche ─────────────────────────────

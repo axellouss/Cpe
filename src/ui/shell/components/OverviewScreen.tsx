@@ -9,13 +9,16 @@
  * Après un rechargement, la lecture est gardée avec le projet : seules la miniature et les extraits attendent la
  * planche, qu'on propose de redéposer.
  */
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ChangeEvent } from 'react';
 import { budget, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
 import type { OverviewField, OverviewGroup, Trust } from '../auto';
+import type { Occasion } from '../../../core/types';
 import { assumptionCount, derive } from '../compute';
 import { selectAssumptionCards, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { useT } from './common';
+import { Dialog } from './Dialog';
 import { Icon } from './icons';
 import { SheetThumb } from './SheetThumb';
 
@@ -51,7 +54,8 @@ export function TrustBadge({ trust, check, assumed }: { trust: Trust; check?: bo
 /** Ligne sûre : rien à faire dessus (ni question, ni « à vérifier »). */
 // Une hypothèse de construction neuve, même confirmée, reste en vue avec son « Modifier » (jamais repliée parmi les
 // données sûres : sa ligne ne disparaît pas sous les yeux de l'expert qui vient de l'enregistrer).
-const isSure = (f: OverviewField): boolean => (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'user') && f.doubt === null && !f.note && f.assumed === undefined;
+// « Type de preuve » reste en vue : toute la règle de construction neuve en dépend, et il se corrige de là.
+const isSure = (f: OverviewField): boolean => f.id !== 'occasion' && (f.trust === 'crossChecked' || f.trust === 'read' || f.trust === 'tool' || f.trust === 'user') && f.doubt === null && !f.note && !f.warning && f.assumed === undefined;
 
 /** Hauteur de la barre collante du haut (variable --topbar-h posée par la barre), 0 si inconnue. */
 function topbarHeight(): number {
@@ -77,9 +81,57 @@ export function bringThumb(): void {
   window.scrollBy({ top: r.top - top - offset, behavior: reduce ? 'auto' : 'smooth' });
 }
 
+/**
+ * « Neuf ou existant ? » : corriger le type de preuve lu (toute la règle de construction neuve en dépend). Deux
+ * choix ; « Enregistrer » passe par le moteur (un pas d'annulation), « Annuler » referme sans rien changer.
+ */
+function OccasionDialog({ current, onClose }: { current: Occasion | null; onClose(): void }) {
+  const tr = useT();
+  const store = useShellStore();
+  const [value, setValue] = useState<Occasion | null>(current);
+  const save = (): void => {
+    if (value === null) return;
+    store.getState().changeOccasion(value);
+    onClose();
+  };
+  return (
+    <Dialog
+      title={tr('shell.occasion.title')}
+      onClose={onClose}
+      testId="occasion-dialog"
+      footer={
+        <div className="dcard__actions">
+          <button type="button" className="btn btn--primary" onClick={save} disabled={value === null} data-testid="occasion-save">
+            <Icon name="check" size={18} />
+            <span>{tr('shell.occasion.save')}</span>
+          </button>
+          <button type="button" className="btn btn--ghost" onClick={onClose} data-testid="occasion-cancel" data-autofocus>
+            {tr('shell.occasion.cancel')}
+          </button>
+        </div>
+      }
+    >
+      <p className="dialog__lead">{tr('shell.occasion.lead')}</p>
+      <fieldset className="occasion__choices">
+        <legend className="visually-hidden">{tr('shell.occasion.title')}</legend>
+        {(['new', 'existing'] as const).map((o) => (
+          <label key={o} className={`occasion__choice ${value === o ? 'is-selected' : ''}`} data-testid="occasion-choice" data-value={o}>
+            <input type="radio" name="occasion" value={o} checked={value === o} onChange={() => setValue(o)} />
+            <span>{tr(`shell.q.occasion.${o}`)}</span>
+          </label>
+        ))}
+      </fieldset>
+    </Dialog>
+  );
+}
+
 function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewField; canLocate: boolean; answerHere: boolean; editHere: boolean }) {
   const tr = useT();
   const store = useShellStore();
+  const occasion = useShell((s) => selectProject(s).answers.occasion);
+  const [editOccasion, setEditOccasion] = useState(false);
+  // « Type de preuve » : corrigeable à tout moment (neuf ↔ existant), sauf quand la question est là pour ça.
+  const canOccasion = field.id === 'occasion' && !(field.doubt && answerHere);
   // Allumée par CETTE ligne (une autre ligne au même endroit ne passe pas pour active : son toucher rallume).
   const lit = useShell((s) => s.locate !== null && (s.locateBy !== null ? s.locateBy === field.id : sameAnchor(s.locate, field.anchor)));
   const canFix = useShell((s) => field.fix !== undefined && selectProject(s).model.storeys.length > 0);
@@ -92,13 +144,19 @@ function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewF
         </span>
         <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} assumed={field.assumed !== undefined} />
       </div>
-      <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr('shell.overview.missing')}</span>}</div>
+      <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr(field.doubt ? 'shell.overview.missingAsk' : 'shell.overview.missing')}</span>}</div>
+      {field.warning ? (
+        <p className="ov-field__warn" data-testid="field-warning">
+          <Icon name="warning" size={15} />
+          <span>{field.warning}</span>
+        </p>
+      ) : null}
       {field.note ? (
         <p className="ov-field__note" data-testid="field-note">
           {tr('shell.overview.note', { reason: field.note })}
         </p>
       ) : null}
-      {(canLocate && field.anchor) || (field.doubt && answerHere) || canFix || (field.assumed && editHere) ? (
+      {(canLocate && field.anchor) || (field.doubt && answerHere) || canFix || (field.assumed && editHere) || canOccasion ? (
         <div className="ov-field__actions">
           {canLocate && field.anchor ? (
             <button
@@ -135,6 +193,18 @@ function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewF
               {tr('shell.assume.edit')}
             </button>
           ) : null}
+          {canOccasion ? (
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => setEditOccasion(true)}
+              aria-label={tr('shell.occasion.edit.named', { what: field.value || field.label })}
+              data-testid="field-occasion"
+            >
+              <Icon name="edit" size={15} />
+              {tr('shell.occasion.edit')}
+            </button>
+          ) : null}
           {canFix && field.fix ? (
             <button
               type="button"
@@ -149,6 +219,8 @@ function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewF
           ) : null}
         </div>
       ) : null}
+      {/* Par-dessus tout l'écran (hors de la ligne, qui crée son propre empilement). */}
+      {editOccasion ? createPortal(<OccasionDialog current={occasion} onClose={() => setEditOccasion(false)} />, document.body) : null}
     </li>
   );
 }
@@ -157,10 +229,11 @@ function GroupBlock({ group, fields, canLocate, answerFirst, rule }: { group: Ov
   const tr = useT();
   if (fields.length === 0) return null;
   const counts = overviewCounts(fields);
-  const shown: Trust[] = ['crossChecked', 'read', 'user', 'assumption', 'missing'];
+  const shown: Trust[] = ['crossChecked', 'read', 'tool', 'user', 'assumption', 'missing'];
   const sure = fields.filter(isSure);
   const rest = fields.filter((f) => !isSure(f));
-  const row = (f: OverviewField) => <FieldRow key={f.id} field={f} canLocate={canLocate} answerHere={answerFirst.has(f.id)} editHere={answerFirst.has(f.id)} />;
+  // Chaque ligne supposée a son « Modifier » (eau chaude → carte du chauffage, portes → carte des menuiseries).
+  const row = (f: OverviewField) => <FieldRow key={f.id} field={f} canLocate={canLocate} answerHere={answerFirst.has(f.id)} editHere={f.assumed !== undefined} />;
   return (
     <section className="ov-group" aria-labelledby={`ov-${group}`} data-testid="ov-group" data-group={group}>
       <h2 id={`ov-${group}`} className="ov-group__title">
@@ -216,8 +289,8 @@ export function OverviewScreen() {
   const b = budget(open);
   // Sans image de la page (planche reprise de l'enregistrement), pas de miniature : les données restent là.
   const canLocate = pages.some((p) => p.image !== null);
-  // Un seul « Répondre » par question : sur la première donnée qu'elle concerne. De même un seul « Modifier » par
-  // hypothèse de construction neuve (sur la première de ses lignes, repliée ou non).
+  // Un seul « Répondre » par question : sur la première donnée qu'elle concerne. Chaque ligne supposée, elle, a son
+  // « Modifier » (qui ouvre la carte de son hypothèse).
   const answerFirst = useMemo(() => {
     const seen = new Set<string>();
     const out = new Set<string>();
@@ -228,18 +301,12 @@ export function OverviewScreen() {
           out.add(f.id);
         }
       }
-    const edited = new Set<string>();
-    for (const g of OVERVIEW_GROUPS)
-      for (const f of fields.filter((x) => x.group === g)) {
-        if (f.assumed && !edited.has(f.assumed)) {
-          edited.add(f.assumed);
-          out.add(f.id);
-        }
-      }
     return out;
   }, [fields]);
-  // La règle de construction neuve se lit une fois, en tête du premier groupe qui porte une hypothèse encore supposée.
-  const ruleGroup = OVERVIEW_GROUPS.find((g) => fields.some((f) => f.group === g && f.assumed && f.trust === 'assumption')) ?? null;
+  // La règle de construction neuve se dit une fois : près des installations quand elles portent une hypothèse encore
+  // supposée (pompe à chaleur, ventilation), sinon en tête du premier groupe qui en porte une.
+  const supposed = (g: OverviewGroup): boolean => fields.some((f) => f.group === g && f.assumed && f.trust === 'assumption');
+  const ruleGroup = supposed('systems') ? 'systems' : (OVERVIEW_GROUPS.find(supposed) ?? null);
 
   const onPick = (e: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(e.target.files ?? []);

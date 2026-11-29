@@ -12,16 +12,28 @@ import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
 import { createContext, useContext } from 'react';
 import type { SheetReading } from '../../core/reading';
-import type { BottomKind, Lang, PlanSheet, Project, ProjectAnswers, Storey, TopClosure } from '../../core/types';
-import { applyDoubtAnswer, buildAutoProject, carryOverFromPrevious, collectAssumptionCards, collectDoubts, createEmptyProject, followNewBuildAssumptions } from '../../engine';
+import type { BottomKind, Lang, Occasion, PlanSheet, Project, ProjectAnswers, Storey, TopClosure } from '../../core/types';
+import {
+  applyDoubtAnswer,
+  applyNewBuildAssumptions,
+  buildAutoProject,
+  carryOverFromPrevious,
+  collectAssumptionCards,
+  collectDoubts,
+  createEmptyProject,
+  followNewBuildAssumptions,
+  isNewBuildAssumed,
+  NEW_BUILD_FIELDS,
+  newBuildSettled,
+} from '../../engine';
 import type { DoubtAnswerContext, VentilationCardAnswer } from '../../engine';
-import type { AutoBuild, Doubt, DoubtId } from '../../engine';
+import type { AutoBuild, Doubt, DoubtId, NewBuildId } from '../../engine';
 import { projectFileErrorMessage } from '../../export';
 import { t } from '../../i18n';
 import { readPlanFile, UnsupportedFormatError } from '../../readers';
 import type { FileLike } from '../../readers';
 import type { PlanTool } from '../plan';
-import { bulkAcceptable, confirmValueOf, doubtStamp, isAnswered, mergeDeck, openDoubts, pendingStages, setStage, stageDetails } from './auto';
+import { bulkAcceptable, confirmValueOf, doubtStamp, isAnswered, mergeDeck, occasionDoubt, openDoubts, pendingStages, setStage, stageDetails } from './auto';
 import type { Anchor } from './auto';
 import { browserStorage, clearBulkUndo, clearWorkspace, loadBulkUndo, saveBulkUndo, dropLegacyEntered, initialLang, lightPlanche, loadPosition, loadWorkspace, parseWorkspace, restoredDocument, saveLang, savePosition, saveWorkspace } from './autosave';
 import type { StorageLike, StoredWorkspace } from './autosave';
@@ -73,6 +85,9 @@ import {
   relevantQuestions,
   REQUIRED_QUESTIONS,
 } from './questions';
+
+/** Confiance d'un « neuf » lu dans le cartouche à partir de laquelle le parcours guidé applique la règle (lu, une source). */
+const READ_OCCASION_SURE = 0.65;
 
 /** Première question du parcours : la seule indispensable. */
 const FIRST_QUESTION: QuestionId = QUESTION_ORDER[0]!;
@@ -277,6 +292,12 @@ export interface ShellState {
 
   openQuestion(id: QuestionId, part?: 'top' | 'bottom' | null): void;
   answer(patch: Partial<ProjectAnswers>, key?: string): void;
+  /**
+   * Corrige « neuf ou existant » (écran « lu », parcours guidé) : neuf applique les hypothèses de construction neuve
+   * avec l'analyse de la planche, existant les retire (les questions vitrage, chauffage, ventilation reviennent).
+   * Un pas d'annulation.
+   */
+  changeOccasion(value: Occasion): void;
   answerYear(year: number | null, fromPeriod: boolean): void;
   /** `confirmed = false` : détails d'un toit incliné encore à confirmer (voir `modelOps.setTop`). */
   setTop(patch: Partial<Omit<TopClosure, 'from'>>, key?: string, confirmed?: boolean): void;
@@ -309,6 +330,11 @@ export interface ShellState {
    */
   undoBulk(): void;
   showDoubt(id: DoubtId | null): void;
+  /**
+   * Rouvre une question déjà répondue (pour changer la réponse) : sa carte, telle que le moteur la poserait sans la
+   * réponse, s'affiche avec la réponse donnée ; rien ne change tant qu'on ne répond pas.
+   */
+  reopenDoubt(id: DoubtId): void;
   /** Ouvre la carte d'une hypothèse de construction neuve pour la modifier (null : la referme sans rien changer). */
   openAssumption(id: DoubtId | null): void;
   /**
@@ -425,15 +451,19 @@ let lastAssumed: { project: Project; documents: readonly LoadedDocument[]; lang:
 /**
  * Hypothèses de construction neuve appliquées SANS question (engine/assumptions `collectAssumptionCards`) : une carte
  * par hypothèse, pour la modifier. Jamais une question posée (la même donnée posée comme question l'emporte : la
- * planche contredit l'hypothèse), jamais dans le parcours guidé. Une hypothèse déjà tranchée par l'utilisateur
+ * planche contredit l'hypothèse) ; dans le parcours guidé, seulement pour un bâtiment neuf. Une hypothèse déjà tranchée par l'utilisateur
  * (confirmée ou modifiée) garde sa carte, marquée `confirmed` par le moteur : elle reste modifiable, aussi après un
  * rechargement (la réponse est dans le projet), tant que le bâtiment reste neuf.
  */
 const NO_ASSUMPTIONS: Doubt[] = [];
 
+/** Hypothèses dont la réponse à la donnée principale, hors de leur carte, passe quand même par la carte (store.answer). */
+const CARD_ANSWERED: readonly NewBuildId[] = ['heating', 'ventilation'];
+
 export function selectAssumptionCards(s: ShellState): Doubt[] {
-  if (!selectAutoFlow(s)) return NO_ASSUMPTIONS;
   const project = selectProject(s);
+  // Parcours guidé : les mêmes cartes, seulement pour un bâtiment neuf (réponse « Bâtiment neuf » ou lue).
+  if (!selectAutoFlow(s) && project.answers.occasion !== 'new') return NO_ASSUMPTIONS;
   const all = selectAllDoubts(s);
   if (lastAssumed && lastAssumed.project === project && lastAssumed.documents === s.documents && lastAssumed.lang === s.lang && lastAssumed.autoDocId === s.autoDocId && lastAssumed.all === all) return lastAssumed.result;
   const asked = new Set(all.map((d) => d.id));
@@ -610,6 +640,94 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
     const answerContext = (): DoubtAnswerContext => {
       const state = get();
       return { reading: selectReading(state).reading, sheets: selectProjectDocuments(state).flatMap((d) => d.doc.sheets) };
+    };
+
+    /**
+     * « Neuf ou existant » tranché par l'utilisateur, par le moteur (applyDoubtAnswer sur la question « occasion ») :
+     * neuf applique les hypothèses de construction neuve avec l'analyse de la planche (contradictions comprises),
+     * existant les retire et rend ce que la lecture proposait. Le moteur en échec : la seule réponse est notée.
+     */
+    const withOccasion = (project: Project, value: Occasion): Project => {
+      const state = get();
+      try {
+        return applyDoubtAnswer(project, occasionDoubt(state.lang, selectOpenDoubts(state)), value, state.lang, answerContext());
+      } catch {
+        return setAnswers(project, { occasion: value });
+      }
+    };
+
+    /**
+     * Parcours guidé d'une planche dont le cartouche dit « neuf » ou « existant » (phase « autorisation de bâtir »…) :
+     * le type de preuve est repris de la lecture, comme une proposition, et, quand il est lu avec assez de confiance
+     * pour ne pas poser la question (engine `newBuildSettled`), les hypothèses de construction neuve s'appliquent
+     * avec l'analyse de la planche. Une réponse déjà donnée n'est jamais remplacée.
+     */
+    const withReadOccasion = (project: Project): Project => {
+      const state = get();
+      if (project.answers.occasion !== null) return project;
+      const reading = selectReading(state).reading;
+      const read = reading?.titleBlock?.occasion;
+      if (!reading || !read) return project;
+      try {
+        const sheets = state.documents.flatMap((d) => d.doc.sheets);
+        const proposed = { ...(project.answers.proposed ?? {}), occasion: { confidence: Math.max(0, Math.min(1, read.confidence)), source: t(state.lang, 'auto.source.titleBlock') } };
+        const next: Project = { ...project, answers: { ...project.answers, occasion: read.value, proposed } };
+        // Lu « neuf » assez sûrement (cartouche d'une autorisation de bâtir) : la règle s'applique tout de suite ; la
+        // réponse lue reste montrée sur l'écran de la question indispensable, à confirmer ou corriger.
+        const sure = read.value === 'new' && (read.confidence >= READ_OCCASION_SURE || newBuildSettled(reading, next, sheets, state.lang));
+        return sure ? followNewBuildAssumptions(applyNewBuildAssumptions(next, reading, sheets, state.lang), state.lang) : next;
+      } catch {
+        return project;
+      }
+    };
+
+    /**
+     * Réponse donnée sur une note de visite (questions du parcours guidé, mode expert) à la donnée PRINCIPALE d'une
+     * hypothèse de construction neuve encore supposée (générateur, système de ventilation) : elle tranche la carte de
+     * l'hypothèse par le moteur (applyDoubtAnswer), comme son dialogue, pour que ce qui reste supposé (eau chaude,
+     * ballon, appareil, débit, rendement, puissance, étanchéité) garde sa carte, son affichage et son « Modifier ».
+     * Seules les données répondues deviennent « vous » : ce que le moteur confirmerait avec la carte sans que
+     * l'utilisateur l'ait touché reste une hypothèse. Le reste du patch passe par setAnswers.
+     */
+    const withAssumptionAnswer = (project: Project, patch: Partial<ProjectAnswers>): Project => {
+      const state = get();
+      let cards: Doubt[];
+      try {
+        cards = selectAssumptionCards(state);
+      } catch {
+        cards = [];
+      }
+      let next = project;
+      const handled = new Set<string>();
+      for (const id of CARD_ANSWERED) {
+        const fields = NEW_BUILD_FIELDS[id];
+        const key = fields[0]!;
+        const value = patch[key];
+        if (value === null || value === undefined || !isNewBuildAssumed(next.answers, key)) continue;
+        const card = cards.find((c) => c.id === id && c.assumed === true);
+        if (!card) continue;
+        const before = next.answers;
+        let after: Project;
+        try {
+          // Ventilation : aucun champ de l'appareil touché (la note ne donne que le système).
+          after = applyDoubtAnswer(next, card, String(value), state.lang, id === 'ventilation' ? { ...answerContext(), ventilation: {} } : answerContext());
+        } catch {
+          continue;
+        }
+        if (after === next || !isAnswered(card, after)) continue;
+        const proposed = { ...(after.answers.proposed ?? {}) };
+        for (const k of fields) {
+          if (k === key || Object.prototype.hasOwnProperty.call(patch, k)) continue;
+          const was = before.proposed?.[k];
+          if (was && isNewBuildAssumed(before, k) && proposed[k] === undefined && after.answers[k] === before[k]) proposed[k] = was;
+        }
+        next = { ...after, answers: { ...after.answers, ...(Object.keys(proposed).length > 0 ? { proposed } : {}) } };
+        handled.add(key);
+      }
+      if (handled.size === 0) return setAnswers(project, patch);
+      const rest: Partial<ProjectAnswers> = { ...patch };
+      for (const k of handled) delete (rest as Record<string, unknown>)[k];
+      return Object.keys(rest).length > 0 ? setAnswers(next, rest) : next;
     };
 
     const stepsOf = (storey: Storey): ReturnType<typeof storeySteps> => {
@@ -1258,7 +1376,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         if (included > 0) {
           apply(
             (ws) => ({
-              project: applyProposal(proposal, state.documents, ws.project, state.lang),
+              project: withReadOccasion(applyProposal(proposal, state.documents, ws.project, state.lang)),
               // Autre bâtiment : ni les étapes validées ni les lignes cochées « saisies » du précédent ne valent encore.
               marks: proposal.mode === 'replace' ? { ...ws.marks, plan: {}, entered: {} } : ws.marks,
             }),
@@ -1414,7 +1532,24 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           options.key = `answer:${key}`;
           options.window = 1500;
         }
-        updateProject((p) => setAnswers(p, patch), options);
+        // « Neuf ou existant » répondu ici (questions du parcours guidé, mode expert) : la même règle que sur l'écran
+        // « lu » — neuf applique les hypothèses de construction neuve, existant les retire.
+        const occasion = patch.occasion;
+        const was = selectProject(get()).answers;
+        // Une réponse différente, ou la même que celle seulement lue sur la planche (elle devient la vôtre).
+        if (occasion !== undefined && occasion !== null && (occasion !== was.occasion || was.proposed?.['occasion'] !== undefined)) {
+          const rest: Partial<ProjectAnswers> = { ...patch };
+          delete rest.occasion;
+          updateProject((p) => withOccasion(setAnswers(p, rest), occasion), options);
+          return;
+        }
+        updateProject((p) => withAssumptionAnswer(p, patch), options);
+      },
+
+      changeOccasion(value) {
+        if (selectProject(get()).answers.occasion === value && isAnswered({ id: 'occasion' }, selectProject(get()))) return;
+        updateProject((p) => withOccasion(p, value), { label: 'shell.undo.occasion' });
+        toast(tr(value === 'new' ? 'shell.occasion.changed.new' : 'shell.occasion.changed.existing'), 'ok');
       },
 
       answerYear(year, fromPeriod) {
@@ -1622,6 +1757,25 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
 
       showDoubt(id) {
         set((st) => ({ doubtId: id, doubtSeen: selectDeck(st), step: 'doubts', doubtRecap: null }));
+      },
+
+      reopenDoubt(id) {
+        const state = get();
+        const deck = selectDeck(state);
+        let doubt = deck.find((d) => d.id === id) ?? null;
+        if (!doubt) {
+          try {
+            const project = selectProject(state);
+            const resolved = { ...(project.answers.resolvedDoubts ?? {}) };
+            delete resolved[id];
+            const asked: Project = { ...project, answers: { ...project.answers, resolvedDoubts: resolved } };
+            doubt = collectDoubts(selectReading(state).reading, asked, selectProjectDocuments(state).flatMap((d) => d.doc.sheets), state.lang).find((d) => d.id === id) ?? null;
+          } catch {
+            doubt = null;
+          }
+        }
+        if (!doubt) return;
+        set({ doubtSeen: mergeDeck(deck, [doubt]), doubtId: id, step: 'doubts', doubtRecap: null });
       },
 
       openAssumption(id) {

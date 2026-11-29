@@ -282,6 +282,45 @@ et les propositions de la LECTURE qu'elles recouvraient reviennent (PAC lue, bal
 `readingSystemProposals`), comme pour un bâtiment lu existant d'emblée. Sans la lecture, les valeurs retirées
 restent vides.
 
+**Corriger « neuf ou existant » dans l'interface** (`store.changeOccasion`). La ligne « Type de preuve » de l'écran
+« lu » porte un « Modifier » (deux choix) tant que la question « occasion » n'est pas posée. La réponse passe par
+`applyDoubtAnswer` sur la question « occasion » (celle du moteur quand elle est ouverte, sinon la même à deux choix,
+`auto.occasionDoubt`), avec la lecture et les feuilles : « existant » retire les hypothèses et fait revenir les
+questions vitrage, chauffage et ventilation ; « neuf » les applique avec l'analyse de la planche. Un pas d'annulation.
+Le même chemin sert quand « neuf ou existant » est répondu dans les questions du parcours guidé ou dans le mode
+expert (`store.answer` avec `occasion`).
+
+**Parcours guidé** (plans DWG/DXF/IFC, images, PDF qui ne suffisent pas à la lecture automatique). La règle vaut aussi
+là, sans second mécanisme : une planche dont le cartouche dit « neuf » ou « existant » donne le type de preuve à
+l'acceptation du plan, comme proposition de la lecture ; un « neuf » lu avec une confiance d'au moins 0,65 (ou
+`newBuildSettled`) applique aussitôt `applyNewBuildAssumptions` / `followNewBuildAssumptions` avec sa lecture, et la
+réponse lue reste montrée, à confirmer d'un geste, sur l'écran de la question indispensable ; sinon la question « neuf ou existant » est posée sur l'écran de la question indispensable
+(toiture et plancher bas), avant le résultat et avant les notes fenêtres, chauffage et ventilation. Les cartes
+`collectAssumptionCards` sont offertes dans le parcours guidé pour un bâtiment neuf : les notes de visite et le
+résultat montrent les valeurs supposées « hypothèse · construction neuve » avec « Modifier ». Une réponse donnée sur
+une note de visite (`setAnswers`) retire `answers.proposed[clé]` : elle est « vous », jamais « hypothèse » ni
+« proposée par la lecture ». Une réponse à la donnée PRINCIPALE d'une hypothèse encore supposée (générateur,
+système de ventilation) passe par la carte du moteur (`applyDoubtAnswer` sur la carte, `store.withAssumptionAnswer`),
+comme depuis son dialogue : la carte reste (marquée confirmée), et ce qui reste supposé (eau chaude, ballon, appareil,
+débit, rendement, puissance, étanchéité) reste montré « hypothèse · construction neuve » avec « Modifier ». Seule la
+donnée répondue devient « vous » : la ventilation passe sans champ d'appareil touché, et une valeur que le moteur
+confirmerait avec la carte sans que l'utilisateur l'ait touchée garde sa marque d'hypothèse. Bâtiment existant : rien
+n'est supposé.
+
+**Étiquettes à l'écran** (`ui/shell/auto.ts`, `DossierExtras.tsx`). La confiance d'une réponse se lit sur
+`answers.proposed` (`answerProvenance`, la même règle que les exports) : rien de proposé = « vous » ; hypothèse de
+l'outil ou absence seulement déduite (photovoltaïque « Non » faute de panneaux) = « hypothèse » ; proposition de la
+lecture = « lu ». Une valeur du dossier se lit sur `DossierValue.basis` : 'tool' (n50 de l'option, Fx, règlement) =
+« outil », 'usage' = « hypothèse », 'user' = « vous ». Une ligne de tableau se juge sans ses colonnes
+`identifier` ; lues et saisies, elle dit les deux (« lu + vous ») ; une valeur « outil » ne fait pas la confiance
+d'une ligne qui en porte d'autres. `GuideItem.tool` et `ProjectFact.tool` s'affichent « outil ». Les contrôles du
+Plausibilitätscheck (`plausibilityRowTrust`) prennent la base des valeurs du dossier dont ils sont calculés (n50 →
+champ n50 de la feuille 8, rendement → champ « Wärmerückgewinnung », rapports → surfaces et hauteurs des tableaux),
+jamais celle de la plage ou du verdict ; non calculés, ils n'ont pas d'étiquette. Une ligne d'hypothèse de construction neuve
+(vitrage, chauffage, eau chaude, ventilation) n'est « vous » que si TOUTES les réponses qu'elle montre sont les
+vôtres (`assumedRowTrust`) : l'eau chaude restée supposée après un autre générateur reste « hypothèse », et une note
+de visite ne montre que ce qui est encore supposé.
+
 **Pourquoi des hypothèses.** Aucune planche d'autorisation ne porte le rendement ni la puissance de la centrale
 réellement posée, ni le débit réglé à la mise en service. Les valeurs proposées sont plausibles pour un logement neuf
 mais ce ne sont pas celles du projet, et elles peuvent être plus favorables que celles de l'appareil posé (sur la

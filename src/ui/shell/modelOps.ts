@@ -384,10 +384,25 @@ export function setBottom(project: Project, kind: BottomKind): Project {
 
 // ───────────────────────────── Réponses ─────────────────────────────
 
+/**
+ * Réponses données par l'utilisateur lui-même (questions du parcours guidé, mode expert) : elles deviennent les
+ * siennes. Une proposition de la lecture ou une hypothèse de l'outil portée par le même champ (`answers.proposed`)
+ * est retirée, même quand la valeur choisie est la même (« Non » au photovoltaïque déjà proposé) : sans quoi les
+ * exports la diraient encore « hypothèse » ou « proposée par la lecture ».
+ */
 export function setAnswers(project: Project, patch: Partial<ProjectAnswers>): Project {
-  const keys = Object.keys(patch) as (keyof ProjectAnswers)[];
-  if (keys.every((k) => project.answers[k] === patch[k])) return project;
-  return { ...project, answers: { ...project.answers, ...patch } };
+  const keys = (Object.keys(patch) as (keyof ProjectAnswers)[]).filter((k) => k !== 'proposed');
+  const proposed = project.answers.proposed;
+  const owned = proposed ? keys.filter((k) => Object.prototype.hasOwnProperty.call(proposed, k)) : [];
+  if (owned.length === 0 && keys.every((k) => project.answers[k] === patch[k])) return project;
+  const answers: ProjectAnswers = { ...project.answers, ...patch };
+  if (proposed && owned.length > 0) {
+    const rest = { ...proposed };
+    for (const k of owned) delete rest[k];
+    if (Object.keys(rest).length > 0) answers.proposed = rest;
+    else delete answers.proposed;
+  }
+  return { ...project, answers };
 }
 
 // ───────────────────────────── Mode expert : types d'éléments ─────────────────────────────

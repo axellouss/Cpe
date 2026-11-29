@@ -13,16 +13,20 @@
  *
  * Confiance d'une ligne mesurée dont une partie est supposée (fenêtre lue sur le plan, vitrage d'usage) : « lu · dont
  * 2 valeurs supposées », jamais « hypothèse » pour toute la ligne ; une ligne entièrement supposée est « hypothèse ».
+ * Une ligne qui mêle des valeurs lues et des valeurs saisies montre les deux (« lu + vous ») ; une valeur fixée par
+ * LuxEeB-Tool (n50 de l'option, Fx, règlement) se lit « outil », jamais « lu ». Les colonnes qui ne font que NOMMER
+ * la ligne (numéro, nom, type : DossierColumn.identifier) ne comptent pas.
  */
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { Dossier, DossierAssumption, DossierSection, DossierSheetKey, DossierValue } from '../../../core/cpe';
 import type { Lang, LuxeebSheets } from '../../../core/types';
 import { NEW_BUILD_FIELDS, NEW_BUILD_IDS } from '../../../engine';
-import type { Doubt, NewBuildId } from '../../../engine';
+import type { Doubt, DoubtId, NewBuildId } from '../../../engine';
 import type { GuideItem, GuideSection } from '../../../export';
 import { countAssumptions } from '../../../export/dossier';
-import { overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
+import { fanPowerText, flowText } from '../../../export/presented';
+import { isAnswered, overviewFields, sheetOf, trustOfProvenance, weakestTrust } from '../auto';
 import type { Trust } from '../auto';
 import { derive, dossierOf, dossierWithOpen } from '../compute';
 import '../messages-dossier';
@@ -44,6 +48,22 @@ export function useDossier(): Dossier | null {
   }, [project, lang, documents, reading, open]);
 }
 
+/**
+ * Ce qui identifie une valeur pour la coche « saisie » : le nombre lui-même quand c'en est un (« 0,9 » reste la même
+ * valeur, écrite « 0,90 » ou « 90 % »), sinon le texte. Une coche ne se perd donc que si la VALEUR change.
+ */
+export function stampOfValue(v: Pick<DossierValue, 'text' | 'number'>): string {
+  return v.number !== undefined && Number.isFinite(v.number) && v.text !== '' ? `#${Math.round(v.number * 1e6) / 1e6}` : v.text;
+}
+
+/**
+ * Texte copié d'une valeur : le même que le guide de saisie pour une même valeur — un pourcentage sans espace
+ * (« 90% », que la cellule de LuxEeB-Tool reconnaît), le reste tel qu'affiché.
+ */
+export function copyOfValue(text: string): string {
+  return /%$/.test(text.trim()) ? text.replace(/\s+/g, '') : text;
+}
+
 /** Empreinte courte d'un texte : une ligne cochée dont une valeur change se décoche. */
 function stampOf(text: string): string {
   let h = 5381;
@@ -58,34 +78,134 @@ export function dossierLineKey(sheet: DossierSheetKey, lineId: string, values: r
 
 // ───────────────────────────── Confiance ─────────────────────────────
 
-/** Confiance d'une valeur du dossier (même traduction que l'écran « lu »). */
-export function trustOfValue(v: Pick<DossierValue, 'text' | 'from' | 'confidence'>): Trust {
-  return v.text ? trustOfProvenance(v.from, v.confidence) : 'missing';
+/**
+ * Confiance d'une valeur du dossier (même traduction que l'écran « lu »), d'après sa nature quand le dossier la donne
+ * (DossierValue.basis) : fixée par l'outil = « outil », valeur d'usage = « hypothèse », saisie = « vous ».
+ */
+export function trustOfValue(v: Pick<DossierValue, 'text' | 'from' | 'confidence' | 'basis'>): Trust {
+  if (!v.text) return 'missing';
+  if (v.basis === 'tool') return 'tool';
+  if (v.basis === 'usage') return 'assumption';
+  if (v.basis === 'user') return 'user';
+  return trustOfProvenance(v.from, v.confidence);
 }
 
-/** Confiance d'une ligne : la plus faible de ses valeurs lues ou mesurées, et le nombre de valeurs supposées. */
+/**
+ * Confiance d'une ligne : la base de ses valeurs (« lu », « vous », ou les deux : `also`), et le nombre de valeurs
+ * supposées. Une valeur fixée par l'outil ne fait pas la confiance d'une ligne qui porte d'autres valeurs.
+ */
 export interface LineTrust {
   trust: Trust;
   assumed: number;
+  /** Autre base présente dans la ligne (« lu + vous ») ; absente si une seule. */
+  also?: Trust[];
 }
 
-export function lineTrust(values: readonly Pick<DossierValue, 'text' | 'from' | 'confidence'>[]): LineTrust {
+const READ_FAMILY: readonly Trust[] = ['read', 'crossChecked'];
+
+export function lineTrust(values: readonly Pick<DossierValue, 'text' | 'from' | 'confidence' | 'basis'>[]): LineTrust {
   const trusts = values.filter((v) => v.text !== '').map(trustOfValue);
   if (trusts.length === 0) return { trust: 'missing', assumed: 0 };
-  const assumed = trusts.filter((t) => t === 'assumption').length;
-  const sure = trusts.filter((t) => t !== 'assumption');
+  const info = trusts.filter((t) => t !== 'tool');
+  // Rien que des valeurs fixées par l'outil : « outil ».
+  if (info.length === 0) return { trust: 'tool', assumed: 0 };
+  const assumed = info.filter((t) => t === 'assumption').length;
+  const sure = info.filter((t) => t !== 'assumption');
   // Entièrement supposée : une hypothèse. Mesurée avec une part supposée : la mesure, et la part supposée dite à côté.
   if (sure.length === 0) return { trust: 'assumption', assumed: 0 };
-  return { trust: weakestTrust(sure), assumed };
+  const read = sure.filter((t) => READ_FAMILY.includes(t));
+  const user = sure.includes('user');
+  if (read.length > 0) return { trust: weakestTrust(read), assumed, ...(user ? { also: ['user' as Trust] } : {}) };
+  return { trust: 'user', assumed };
 }
 
-export function LineTrustBadge({ trust, assumed = 0 }: LineTrust | { trust: Trust; assumed?: number }) {
+/** Confiance d'une ligne de tableau : sans ses colonnes qui ne font que la nommer. */
+export function rowTrust(table: Pick<DossierSection['tables'][number], 'columns'>, cells: readonly DossierValue[]): LineTrust {
+  return lineTrust(cells.filter((_, i) => table.columns[i]?.identifier !== true));
+}
+
+/** Une entrée d'un contrôle de plausibilité : un champ d'une feuille, ou une colonne d'un tableau. */
+type CheckInput = { field: string } | { table: string; column: string };
+
+const GEOMETRY_AN: readonly CheckInput[] = [{ table: 'zones', column: 'widthOrArea' }];
+const GEOMETRY_ENVELOPE: readonly CheckInput[] = [{ table: 'envelope', column: 'area' }];
+const GEOMETRY_VOLUME: readonly CheckInput[] = [
+  { table: 'volumes', column: 'widthOrArea' },
+  { table: 'volumes', column: 'height' },
+];
+const GEOMETRY_ZONES: readonly CheckInput[] = [...GEOMETRY_AN, { table: 'zones', column: 'height' }];
+
+/**
+ * Valeurs du dossier dont chaque contrôle du Plausibilitätscheck est CALCULÉ (export/dossier `plausibilityChecks`) :
+ * le contrôle n'est pas lu sur la planche, il hérite de la base de ses entrées.
+ */
+const CHECK_INPUTS: Readonly<Record<string, readonly CheckInput[]>> = {
+  anPerStorey: GEOMETRY_AN,
+  roofPerAn: [...GEOMETRY_ENVELOPE, ...GEOMETRY_AN],
+  floorPerAn: [...GEOMETRY_ENVELOPE, ...GEOMETRY_AN],
+  facadePerAn: [...GEOMETRY_ENVELOPE, ...GEOMETRY_AN],
+  windowPerAn: [...GEOMETRY_ENVELOPE, ...GEOMETRY_AN],
+  envelopePerAn: [...GEOMETRY_ENVELOPE, ...GEOMETRY_AN],
+  windowShare: GEOMETRY_ENVELOPE,
+  aOverVe: [...GEOMETRY_ENVELOPE, ...GEOMETRY_VOLUME],
+  vnOverVe: [...GEOMETRY_ZONES, ...GEOMETRY_VOLUME],
+  meanU: [{ table: 'envelope', column: 'u' }, { field: 'thermalBridges' }],
+  n50: [{ field: 'n50' }],
+  heatRecovery: [{ field: 'recovery' }],
+};
+const CHECK_DEFAULT: readonly CheckInput[] = [...GEOMETRY_ENVELOPE, ...GEOMETRY_ZONES, ...GEOMETRY_VOLUME];
+
+function inputValues(dossier: Pick<Dossier, 'sections'>, inputs: readonly CheckInput[]): DossierValue[] {
+  const out: DossierValue[] = [];
+  for (const input of inputs) {
+    for (const section of dossier.sections) {
+      if ('field' in input) {
+        for (const f of section.fields) if (f.key === input.field) out.push(f.value);
+        continue;
+      }
+      for (const table of section.tables) {
+        if (table.key !== input.table) continue;
+        const at = table.columns.findIndex((c) => c.key === input.column);
+        if (at < 0) continue;
+        for (const row of table.rows) {
+          const cell = row.cells[at];
+          if (cell) out.push(cell);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Confiance d'un contrôle du Plausibilitätscheck : celle des valeurs dont il est calculé (n50 de l'option supposée →
+ * « hypothèse », rendement de l'appareil supposé → « hypothèse », rapports de surfaces lues → « lu », avec la part
+ * supposée). Jamais la plage ni le verdict de l'outil, qui ne sont pas des valeurs du projet. null : contrôle non
+ * calculé (aucune étiquette).
+ */
+export function plausibilityRowTrust(dossier: Pick<Dossier, 'sections'>, rowId: string, value: Pick<DossierValue, 'text'> | undefined): LineTrust | null {
+  if (!value || value.text === '') return null;
+  const inputs = inputValues(dossier, CHECK_INPUTS[rowId] ?? CHECK_DEFAULT);
+  const trust = lineTrust(inputs);
+  return trust.trust === 'missing' ? null : trust;
+}
+
+export function LineTrustBadge({ trust, assumed = 0, also = [] }: LineTrust | { trust: Trust; assumed?: number; also?: Trust[] }) {
   const tr = useT();
-  const base = tr(`shell.trust.${trust}`);
+  const bases = [trust, ...also];
+  const base = bases.map((b) => tr(`shell.trust.${b}`)).join(' + ');
   const text = assumed === 0 ? base : tr(assumed === 1 ? 'ui.dossier.trust.partOne' : 'ui.dossier.trust.partMany', { trust: base, count: assumed });
-  const title = assumed === 0 ? tr(`shell.trust.${trust}.title`) : tr(assumed === 1 ? 'ui.dossier.trust.partOne.title' : 'ui.dossier.trust.partMany.title', { count: assumed });
+  const baseTitle = bases.map((b) => tr(`shell.trust.${b}.title`)).join(' · ');
+  const title = assumed === 0 ? baseTitle : tr(assumed === 1 ? 'ui.dossier.trust.partOne.title' : 'ui.dossier.trust.partMany.title', { count: assumed });
   return (
-    <span className={`trust trust--${trust} ${assumed > 0 ? 'dtrust--part' : ''}`} title={title} data-testid="trust" data-trust={trust} data-assumed={assumed}>
+    <span
+      className={`trust trust--${trust} ${assumed > 0 ? 'dtrust--part' : ''}`}
+      title={title}
+      data-testid="trust"
+      data-trust={trust}
+      data-also={also.length > 0 ? also.join(' ') : undefined}
+      data-assumed={assumed}
+    >
       {text}
     </span>
   );
@@ -287,17 +407,32 @@ function NewBuildAssumptions({ cards, items }: { cards: readonly Doubt[]; items:
           // « vous » une fois tranchée par l'expert (aucune valeur du groupe ne reste supposée), sinon hypothèse.
           const trust: Trust = card?.confirmed && mine.length === 0 ? 'user' : 'assumption';
           const datum = card?.datum ?? tr(`doubt.${id}.datum`);
+          // Plus de carte (la question posée sur cette donnée est répondue) mais des valeurs encore supposées
+          // (émission, températures, ballon après une contradiction de l'eau chaude) : on rouvre la question.
+          const reopen = !card && mine.length > 0 && isAnswered({ id }, project);
+          const warning = rows.map((f) => f.warning).find(Boolean);
           return (
             <li key={id} className="dnewbuild" data-testid="newbuild-assumption" data-assumption={id}>
               <span className="dnewbuild__what">
                 <strong>{datum}</strong>
                 {value ? <span className="dnewbuild__value">{value}</span> : null}
+                {warning ? (
+                  <span className="dnewbuild__warn" data-testid="newbuild-warning">
+                    <Icon name="warning" size={15} />
+                    {warning}
+                  </span>
+                ) : null}
               </span>
               <TrustBadge trust={trust} assumed />
               {card ? (
                 <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(id)} aria-label={tr('shell.assume.edit.named', { what: datum })} data-testid="newbuild-edit">
                   <Icon name="edit" size={15} />
                   {tr('shell.assume.edit')}
+                </button>
+              ) : reopen ? (
+                <button type="button" className="link-btn" onClick={() => store.getState().reopenDoubt(id)} aria-label={tr('shell.assume.heating.reopen.named', { what: datum })} data-testid="newbuild-reopen">
+                  <Icon name="edit" size={15} />
+                  {tr('shell.assume.heating.reopen')}
                 </button>
               ) : null}
               {mine.length > 0 ? (
@@ -399,6 +534,8 @@ interface Line {
   stamp: string[];
   /** Ligne de contrôle (pas de coche « saisie »). */
   check?: boolean;
+  /** Valeur à saisir sur laquelle une question est encore ouverte : « Répondre » y mène. */
+  ask?: Doubt;
 }
 
 const colLabel = (c: { de: string; fr: string }, lang: Lang): [string, string] => [c.de, lang === 'fr' && c.fr !== c.de ? c.fr : ''];
@@ -417,13 +554,15 @@ const PASTE_BLOCKS: Partial<Record<DossierSheetKey, readonly [string, string][]>
 function guideLine(item: GuideItem): Line {
   const [term, translation] = splitTerm(item.label);
   const from = item.from === 'calc' ? 'plan' : item.from;
+  // Valeur fixée par l'outil (n50 de l'option choisie) : « outil », jamais « lu ».
+  const trust: Trust = !(item.copy || item.from) ? 'missing' : item.tool ? 'tool' : trustOfProvenance(from, null);
   return {
     id: `g:${item.key}`,
     term,
     translation,
     value: item.value,
     copy: item.copy,
-    trust: { trust: item.copy || item.from ? trustOfProvenance(from, null) : 'missing', assumed: 0 },
+    trust: { trust, assumed: 0 },
     note: item.note ?? '',
     stamp: [item.copy || item.value],
     check: true,
@@ -433,7 +572,7 @@ function guideLine(item: GuideItem): Line {
 function fieldLines(section: DossierSection, lang: Lang): Line[] {
   return section.fields.map((f) => {
     const [term, translation] = colLabel(f, lang);
-    return { id: `f:${f.key}`, term, translation, value: f.value.text, copy: f.value.text, trust: lineTrust([f.value]), note: f.value.doubt ?? f.value.source ?? '', stamp: [f.value.text] };
+    return { id: `f:${f.key}`, term, translation, value: f.value.text, copy: copyOfValue(f.value.text), trust: lineTrust([f.value]), note: f.value.doubt ?? f.value.source ?? '', stamp: [stampOfValue(f.value)] };
   });
 }
 
@@ -458,14 +597,23 @@ function LineRow({ sheet, line }: { sheet: DossierSheetKey; line: Line }) {
         {line.translation ? <span className="dline__translation">{line.translation}</span> : null}
       </span>
       <span className="dline__value">{line.value ? line.value : <span className="dline__none">{tr('ui.dossier.line.empty')}</span>}</span>
-      <span className="dline__trust">{line.check && !line.copy ? null : <LineTrustBadge trust={line.trust.trust} assumed={line.trust.assumed} />}</span>
-      <span className="dline__copy">{line.copy ? <CopyButton text={line.copy} ariaLabel={tr('ui.dossier.line.copyAria', { name })} testId="copy-item" /> : null}</span>
+      <span className="dline__trust">{line.check && !line.copy ? null : <LineTrustBadge {...line.trust} />}</span>
+      <span className="dline__copy">
+        {line.copy ? (
+          <CopyButton text={line.copy} ariaLabel={tr('ui.dossier.line.copyAria', { name })} testId="copy-item" />
+        ) : line.ask ? (
+          <button type="button" className="link-btn" onClick={() => store.getState().showDoubt(line.ask!.id)} aria-label={tr('shell.overview.answer.named', { what: name })} data-testid="line-question">
+            <Icon name="help" size={15} />
+            {tr('shell.ov.question')}
+          </button>
+        ) : null}
+      </span>
       {line.note ? <span className="dline__note">{line.note}</span> : null}
     </li>
   );
 }
 
-function SheetTable({ sheet, table }: { sheet: DossierSheetKey; table: DossierSection['tables'][number] }) {
+function SheetTable({ sheet, table, dossier }: { sheet: DossierSheetKey; table: DossierSection['tables'][number]; dossier: Pick<Dossier, 'sections'> }) {
   const tr = useT();
   const store = useShellStore();
   const lang = useShell((s) => s.lang);
@@ -496,9 +644,13 @@ function SheetTable({ sheet, table }: { sheet: DossierSheetKey; table: DossierSe
           </thead>
           <tbody>
             {table.rows.map((row, n) => {
-              const key = dossierLineKey(sheet, `r:${table.key}:${row.id}`, row.cells.map((c) => c.text));
+              const key = dossierLineKey(sheet, `r:${table.key}:${row.id}`, row.cells.map(stampOfValue));
               const done = entered[key] === true;
-              const trust = lineTrust(row.cells);
+              // Plausibilitätscheck : un contrôle calculé prend la base de ses entrées (jamais « lu » d'office) ; non
+              // calculé, il n'a pas d'étiquette.
+              const check = table.key === 'plausibility';
+              const valueAt = table.columns.findIndex((c) => c.key === 'value');
+              const trust = check ? plausibilityRowTrust(dossier, row.id, row.cells[valueAt]) : rowTrust(table, row.cells);
               return (
                 <tr key={row.id} className={done ? 'is-entered' : ''} data-testid="dossier-row" data-row={row.id}>
                   <td className="dtable__tick">
@@ -508,11 +660,11 @@ function SheetTable({ sheet, table }: { sheet: DossierSheetKey; table: DossierSe
                   </td>
                   {row.cells.map((cell, i) => {
                     const [term] = heads[i] ?? ['', ''];
-                    const assumed = cell.text !== '' && trustOfValue(cell) === 'assumption';
+                    const assumed = cell.text !== '' && (check ? i === valueAt && trust?.trust === 'assumption' : trustOfValue(cell) === 'assumption');
                     return (
                       <td key={i} className={assumed ? 'is-assumed' : ''} data-label={term} title={cell.source ?? cell.doubt ?? undefined}>
                         {cell.text ? (
-                          <CopyButton text={cell.text} variant="cell" ariaLabel={tr('shell.copy.cell', { value: cell.text, column: term })}>
+                          <CopyButton text={copyOfValue(cell.text)} variant="cell" ariaLabel={tr('shell.copy.cell', { value: cell.text, column: term })}>
                             {cell.text}
                           </CopyButton>
                         ) : (
@@ -524,7 +676,7 @@ function SheetTable({ sheet, table }: { sheet: DossierSheetKey; table: DossierSe
                     );
                   })}
                   <td className="dtable__trust" data-label={tr('ui.dossier.line.trust')}>
-                    <LineTrustBadge trust={trust.trust} assumed={trust.assumed} />
+                    {trust ? <LineTrustBadge {...trust} /> : null}
                   </td>
                 </tr>
               );
@@ -540,9 +692,22 @@ function hasContent(section: DossierSection): boolean {
   return section.fields.length > 0 || section.tables.some((t) => t.rows.length > 0) || section.notes.length > 0;
 }
 
+/**
+ * Valeur d'un champ dans le résumé d'une feuille, avec son unité quand la ligne de l'outil la porte dans son libellé
+ * (débit « 105 m³/h », puissance « 0,24 W/(m³/h) ») ; le rendement est déjà « 90 % ».
+ */
+function summaryValue(section: DossierSection, f: DossierSection['fields'][number]): string {
+  const n = f.value.number;
+  if (section.key === 'ventilation' && n !== undefined && f.value.text !== '') {
+    if (f.key === 'flow') return flowText(n);
+    if (f.key === 'power') return fanPowerText(n);
+  }
+  return f.value.text;
+}
+
 /** Résumé d'une feuille en une ligne : ses premières valeurs, ou ses tableaux, ou sa remarque. */
 function summaryOf(section: DossierSection, tr: ReturnType<typeof useT>): string {
-  const values = section.fields.map((f) => f.value.text).filter((v) => v !== '');
+  const values = section.fields.filter((f) => f.value.text !== '').map((f) => summaryValue(section, f));
   if (values.length > 0) return values.slice(0, 3).join(' · ');
   const tables = section.tables.filter((t) => t.rows.length > 0);
   if (tables.length > 0)
@@ -550,11 +715,34 @@ function summaryOf(section: DossierSection, tr: ReturnType<typeof useT>): string
   return section.notes[0] ?? tr('ui.dossier.sheet.nothing');
 }
 
-function SheetPanel({ section, index, guide, assumed }: { section: DossierSection; index: number; guide: readonly GuideSection[]; assumed: number }) {
+/** Champs des feuilles (export/dossier, DossierField.key) que tranche chaque question. */
+const DOUBT_FIELDS: Partial<Record<DoubtId, readonly string[]>> = {
+  occasion: ['occasion'],
+  attached: ['attachment'],
+  'building-type': ['buildingType', 'dwellings'],
+  year: ['yearBuilt'],
+  identity: ['designation', 'street', 'postcodeLocality'],
+  ventilation: ['kind', 'unit', 'flow', 'hours', 'recovery', 'power', 'airtightness', 'n50'],
+  heating: ['generator', 'emission', 'temps', 'hotWater', 'storageInside'],
+  'thermal-bridges': ['thermalBridges'],
+  renewables: ['pv', 'solarThermal'],
+};
+
+function SheetPanel({ section, index, guide, assumed, dossier }: { section: DossierSection; index: number; guide: readonly GuideSection[]; assumed: number; dossier: Pick<Dossier, 'sections'> }) {
   const tr = useT();
   const lang = useShell((s) => s.lang);
   const entered = useShell((s) => selectMarks(s).entered);
+  const open = useShell(selectOpenDoubts);
+  const asks = open.filter((d) => d.sheet === section.key && d.proposal === null);
   const fields = fieldLines(section, lang);
+  // Une valeur à saisir mène à la question encore ouverte qui LA tranche (générateur quand la planche en écrit deux) :
+  // « à saisir », avec son lien. Une valeur qu'aucune question ouverte ne tranche n'a pas de lien.
+  for (const l of fields) {
+    if (l.value) continue;
+    const key = l.id.replace(/^f:/, '');
+    const ask = asks.find((d) => DOUBT_FIELDS[d.id]?.includes(key));
+    if (ask) l.ask = ask;
+  }
   const items = (GUIDE_ITEMS[section.key] ?? []).flatMap((k) => guide.find((g) => g.key === k)?.items ?? []).map(guideLine);
   const blocks = (PASTE_BLOCKS[section.key] ?? []).flatMap(([s, t]) => {
     const table = guide.find((g) => g.key === s)?.tables.find((x) => x.key === t);
@@ -563,7 +751,7 @@ function SheetPanel({ section, index, guide, assumed }: { section: DossierSectio
   const tables = section.tables.filter((t) => t.rows.length > 0);
   const keys = [
     ...fields.map((l) => dossierLineKey(section.key, l.id, l.stamp)),
-    ...tables.flatMap((t) => t.rows.map((r) => dossierLineKey(section.key, `r:${t.key}:${r.id}`, r.cells.map((c) => c.text)))),
+    ...tables.flatMap((t) => t.rows.map((r) => dossierLineKey(section.key, `r:${t.key}:${r.id}`, r.cells.map(stampOfValue)))),
   ];
   const done = keys.filter((k) => entered[k]).length;
   const toFill = fields.filter((l) => !l.value).length;
@@ -599,7 +787,7 @@ function SheetPanel({ section, index, guide, assumed }: { section: DossierSectio
           </ul>
         ) : null}
         {tables.map((t) => (
-          <SheetTable key={t.key} sheet={section.key} table={t} />
+          <SheetTable key={t.key} sheet={section.key} table={t} dossier={dossier} />
         ))}
         {blocks.map((b) => (
           <div className="dpaste" key={b.key} data-testid="paste-block" data-table={b.key}>
@@ -652,7 +840,7 @@ export function DossierSheets({ guide }: { guide: readonly GuideSection[] }) {
       <p className="dsheets__lead">{tr('shell.dossier.sheets.lead', { version: dossier.tool.version })}</p>
       <div className="dsheets__list" role="group" aria-label={tr('shell.dossier.sheets.title')}>
         {sections.map((s, i) => (
-          <SheetPanel key={s.key} section={s} index={i} guide={guide} assumed={dossier.assumptions.filter((a) => a.sheet === s.key).length} />
+          <SheetPanel key={s.key} section={s} index={i} guide={guide} assumed={dossier.assumptions.filter((a) => a.sheet === s.key).length} dossier={dossier} />
         ))}
       </div>
     </section>

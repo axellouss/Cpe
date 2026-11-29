@@ -107,10 +107,22 @@ relevé guidé sur le plan, étape par étape, et dit pourquoi.
 2. **« Voici ce que j'ai lu »** — les données lues, rangées en six groupes (projet, surfaces chauffées An, enveloppe,
    parois et couches, fenêtres et portes, installations), chacune avec son niveau de confiance. La miniature de la
    planche reste visible pendant qu'on fait défiler la liste : les vues reconnues y sont encadrées et « Voir sur la
-   planche » entoure l'endroit d'où vient une donnée. En construction neuve, menuiseries, chauffage, eau chaude et
-   ventilation y sont des lignes « hypothèse · construction neuve » avec leur valeur en clair (« Double flux — Zehnder
-   ComfoAir Q350, 104 m³/h »), la règle est dite une fois, et « Modifier » ouvre la carte de l'hypothèse par-dessus
-   l'écran : ce qu'on enregistre devient « vous » (un pas d'annulation), et reste modifiable ensuite.
+   planche » entoure l'endroit d'où vient une donnée. En construction neuve, menuiseries, portes, chauffage, eau
+   chaude et ventilation y sont des lignes « hypothèse · construction neuve » avec leur valeur en clair (« Double flux
+   — Zehnder ComfoAir Q350 · 96 m³/h · 90 % · 0,24 W/(m³/h) »), la règle est dite une fois, près des installations,
+   et CHAQUE ligne supposée a son « Modifier » (l'eau chaude ouvre la carte du chauffage, les portes celle des
+   menuiseries) : la carte de l'hypothèse s'ouvre par-dessus l'écran, ce qu'on enregistre devient « vous » (un pas
+   d'annulation), et reste modifiable ensuite. Un débit hors de la plage certifiée de l'appareil est signalé sous la
+   ligne. La ligne « Type de preuve » a son « Modifier » (« Bâtiment neuf » ou « existant ») : toute la règle en
+   dépend (voir plus bas).
+   **Étiquettes.** « lu » = écrit ou dessiné sur la planche ; « vous » = saisi ou choisi par vous ; « hypothèse » =
+   supposé par l'outil (un « Non » au photovoltaïque déduit de l'absence de panneaux en est une) ; « outil » = fixé
+   par LuxEeB-Tool lui-même (n50 = 0,6 de l'option « classe A » choisie, Fx vers l'extérieur, version du règlement).
+   Une ligne du dossier qui mêle des valeurs lues et saisies le dit (« lu + vous ») ; les colonnes qui ne font que
+   nommer une ligne (numéro, nom) ne comptent pas : une porte dont le U est supposé est une « hypothèse ». Les
+   contrôles du « Plausibilitätscheck » sont calculés : chacun prend l'étiquette des valeurs dont il vient (n50 de
+   l'option supposée ou rendement de l'appareil supposé = « hypothèse », rapports de surfaces lues = « lu ») ; un
+   contrôle que LuxEeB-Tool calcule lui-même (vide ici) n'a pas d'étiquette.
 3. **Les questions de doute** — une carte par question, de la plus importante à la moins importante. Chaque carte
    donne la réponse proposée, la raison de la question (« je ne l'ai lu qu'à un seul endroit », « deux endroits de la
    planche ne disent pas la même chose », « le plan ne porte pas ces valeurs »…), l'extrait de la planche concerné et
@@ -120,9 +132,12 @@ relevé guidé sur le plan, étape par étape, et dit pourquoi.
    question posée parce que la planche contredit une hypothèse de construction neuve commence par le dire (« La
    planche écrit « VMC simple flux » … Je ne suppose donc pas une ventilation double flux. »).
 4. **Le dossier** — un seul parcours : d'abord les chiffres clés, les questions encore ouvertes et les hypothèses à
-   confirmer (dont le groupe « Hypothèses de construction neuve », un « Modifier » par hypothèse) ; puis les feuilles
-   de LuxEeB-Tool dans l'ordre de l'outil, chacune repliable, avec ses lignes à copier
-   et à cocher « saisie » ; enfin « Ce qui reste à faire dans LuxEeB-Tool » (coller et relire, choisir les appareils
+   confirmer (dont le groupe « Hypothèses de construction neuve », un « Modifier » par hypothèse ; quand la question
+   posée sur une hypothèse est déjà répondue, « Modifier » rouvre cette question) ; puis les feuilles
+   de LuxEeB-Tool dans l'ordre de l'outil, chacune repliable avec un résumé aux unités de l'outil (« Zehnder ComfoAir
+   Q350 · 105 m³/h »), avec ses lignes à copier (un pourcentage se copie « 90% », comme dans le guide de saisie) et à
+   cocher « saisie » (la coche tient à la valeur, pas à la forme de son texte ; une valeur à saisir sur laquelle une
+   question reste ouverte mène à la question qui la tranche, et à aucune autre) ; enfin « Ce qui reste à faire dans LuxEeB-Tool » (coller et relire, choisir les appareils
    réels, lancer le calcul, contrôler la plausibilité, signer). Les tableaux se copient aussi en bloc ; un relevé CSV,
    un dossier imprimable et le projet (`.json`) s'enregistrent.
 
@@ -225,8 +240,12 @@ sous « Hypothèses de construction neuve », chacune une fois, comptées dans l
 modifiable, aussi après un rechargement ou la réouverture du fichier de projet. Une question posée parce que la
 planche contredisait l'hypothèse n'est jamais rangée parmi les hypothèses, même une fois répondue : c'est ce que dit
 la planche, pas une supposition. « Je ne sais pas » ne vaut jamais confirmation : sur une hypothèse, elle reste une
-hypothèse, modifiable. Si le bâtiment s'avère existant, les hypothèses s'en vont et ce que la planche écrivait
-(« PAC », ballon) revient comme proposition.
+hypothèse, modifiable. Si le bâtiment s'avère existant (« Modifier » sur la ligne « Type de preuve » de l'écran
+« lu »), les hypothèses s'en vont, ce que la planche écrivait (« PAC », ballon) revient comme proposition, et les
+questions sur le vitrage, le chauffage et la ventilation reviennent ; « Annuler » revient au neuf. Dans l'autre sens,
+« Bâtiment neuf » applique les hypothèses avec l'analyse de la planche (une contradiction reste une question).
+Deux générateurs écrits : le générateur reste « à saisir », avec le lien vers sa question, sur l'écran « lu » comme
+dans le dossier.
 
 **Ce qui reste demandé sur une planche neuve sans contradiction** : surfaces sans étiquette (s'il y en a), matériaux,
 ponts thermiques, convention des hauteurs de baies (si plan et façade diffèrent), et les énergies renouvelables quand
@@ -241,9 +260,17 @@ la planche n'a pas de plan de toiture.
 3. **Plan** — sept gestes par étage : échelle, contour chauffé, hauteur d'étage, ce qu'il y a derrière chaque
    façade, fenêtres et portes, nord, pièces comptées dans An. Deux jauges disent ce qui est complet et ce qui est
    confirmé.
-4. **Questions** — la toiture et le plancher bas, que le plan ne montre pas, puis des notes de visite facultatives.
-5. **Résultat** — le guide de saisie section par section, avec les mêmes tableaux à copier et les mêmes
-   téléchargements.
+4. **Questions** — la toiture et le plancher bas, que le plan ne montre pas, et, sur le même écran, « bâtiment neuf
+   ou existant ? » (repris du cartouche quand la planche le dit) ; puis des notes de visite facultatives. Une réponse
+   donnée ici est la vôtre (« vous ») : elle remplace ce que la lecture ou l'outil proposait.
+   **Bâtiment neuf : la même règle que dans le parcours automatique.** Triple vitrage, pompe à chaleur air/eau qui fait
+   l'eau chaude, ballon dans le volume chauffé, double flux Zehnder dimensionnée d'après An sont supposés (avec
+   l'analyse de la planche quand c'est un PDF) ; les notes de visite fenêtres, chauffage, eau chaude et ventilation
+   les montrent « hypothèse · construction neuve » avec « Modifier » (la même carte), et choisir une autre réponse
+   la remplace. Bâtiment existant : rien n'est supposé, comme avant.
+5. **Résultat** — en construction neuve, le groupe « Hypothèses de construction neuve » (une ligne par donnée
+   supposée, avec « Modifier ») ; puis le guide de saisie section par section, avec les mêmes tableaux à copier et les
+   mêmes téléchargements (les hypothèses y sont marquées comme telles).
 
 Dans les deux parcours, le projet s'enregistre tout seul dans le navigateur (jamais les fichiers de plans) :
 « Reprendre » ramène là où l'on s'était arrêté. Pour revoir les vues et les endroits lus, il faut redéposer la
