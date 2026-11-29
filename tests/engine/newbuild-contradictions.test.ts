@@ -113,7 +113,6 @@ describe('chauffage : la planche nomme un autre générateur', () => {
     [A2, 'LWWP'],
     [A2, 'WP'],
     [A1, 'Poêle à granulés'],
-    [A1, 'Chauffage au sol'],
   ])('%s + « %s » : pas une contradiction, pompe à chaleur air/eau supposée, rien de « lu : chaudière »', (name, text) => {
     const c = written(name, [text]);
     expect(c.q('heating'), text).toBeUndefined();
@@ -123,6 +122,21 @@ describe('chauffage : la planche nomme un autre générateur', () => {
     // Rien d'autre n'est « lu » ; le générateur ne l'est que si la planche écrit le type air/eau (« PAC air/eau »,
     // « LWWP ») — et jamais comme une chaudière.
     const { heatGenerator: gen, ...others } = c.p.answers.proposed ?? {};
+    expect(JSON.stringify(others)).not.toMatch(/Lu sur la planche|Im Plan gelesen/);
+    expect(gen?.source ?? '').not.toMatch(/chaudière|Kessel/i);
+  });
+
+  it('A1 + « Chauffage au sol » : pas une contradiction ; l’émission écrite est lue, le générateur reste supposé, rien de « lu : chaudière »', () => {
+    const c = written(A1, ['Chauffage au sol']);
+    expect(c.q('heating')).toBeUndefined();
+    expect(c.card('heating')).toBeDefined();
+    expect(c.p.answers.heatGenerator).toBe('heat-pump-air');
+    expect(assumed(c.p, 'heatGenerator')).toBe(true);
+    expect(c.p.answers.heatEmission).toBe('floor-heating');
+    const { heatGenerator: gen, heatEmission: emission, ...others } = c.p.answers.proposed ?? {};
+    // L'émission est écrite sur la planche : elle est lue ; rien d'autre ne l'est.
+    expect(emission?.read).toBe(true);
+    expect(emission?.source ?? '').toContain('Chauffage au sol');
     expect(JSON.stringify(others)).not.toMatch(/Lu sur la planche|Im Plan gelesen/);
     expect(gen?.source ?? '').not.toMatch(/chaudière|Kessel/i);
   });

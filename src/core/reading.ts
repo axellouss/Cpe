@@ -276,10 +276,10 @@ export interface ReadEquipment {
  * Ce que la planche ÉCRIT des menuiseries, de la ventilation, du générateur et de l'eau chaude, au-delà des
  * équipements : sert à confirmer ou à contredire les hypothèses de construction neuve (engine/newbuild).
  *  - glazing : 'triple' (« triple vitrage », « Dreifachverglasung »), 'double' (« double vitrage », « Zweifach… »),
- *    'ug' / 'uw' (valeur écrite, dans `number`) ;
- *  - ventilation : 'balanced-hr' (« double flux », « KWL »), 'exhaust' (« simple flux », « Abluftanlage »),
+ *    'single' (« simple vitrage », « Einfachverglasung »), 'ug' / 'uw' (valeur écrite, dans `number`) ;
+ *  - ventilation : 'balanced-hr' (« double flux », « WRG » ; « KWL » seul ne le dit pas), 'exhaust' (« simple flux », « Abluftanlage »),
  *    'windows' (« ventilation naturelle », « Fensterlüftung »), 'unit' (appareil nommé : fabricant et modèle) ;
- *  - heating : 'heat-pump-ground' (sondes géothermiques), 'stove' (poêle écrit) ;
+ *  - heating : 'heat-pump-ground' (sondes géothermiques), 'radiators', 'floor-heating' (émission écrite), 'stove' (poêle écrit) ;
  *  - hot-water : 'electric' (chauffe-eau électrique), 'heat-pump-water-heater' (chauffe-eau thermodynamique).
  */
 export interface ReadSystemMention {

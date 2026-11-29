@@ -8,6 +8,7 @@
  *  - jamais de promesse de saisie automatique dans LuxEeB-Tool, jamais de classe énergétique ;
  *  - pas de forme plurielle calculée : les phrases sont tournées pour s'en passer (« Pièces : 6 »).
  */
+import { generatorKeys } from '../../engine/messages';
 import { registerMessages } from '../../i18n';
 import type { Dictionary } from '../../i18n';
 
@@ -618,19 +619,7 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.q.heating.year': 'Année de l’installation',
     'shell.q.heating.year.hint': 'Facultatif — la plaque de la chaudière la donne.',
     'shell.q.heating.emission': 'Émission de la chaleur (Wärmeübergabe)',
-    'shell.q.generator.gas-condensing': 'Gaz à condensation',
-    'shell.q.generator.gas-low-temp': 'Gaz basse température',
-    'shell.q.generator.oil-condensing': 'Mazout à condensation',
-    'shell.q.generator.oil-low-temp': 'Mazout basse température',
-    'shell.q.generator.old-boiler': 'Ancienne chaudière',
     'shell.q.generator.old-boiler.sub': 'Standard, température constante',
-    'shell.q.generator.heat-pump-air': 'Pompe à chaleur air/eau',
-    'shell.q.generator.heat-pump-ground': 'Pompe à chaleur géothermique',
-    'shell.q.generator.pellets': 'Pellets',
-    'shell.q.generator.wood-logs': 'Bûches',
-    'shell.q.generator.district-heating': 'Chauffage urbain',
-    'shell.q.generator.electric-direct': 'Électrique direct',
-    'shell.q.generator.other': 'Autre système',
     'shell.q.emission.radiators': 'Radiateurs',
     'shell.q.emission.floor-heating': 'Chauffage au sol',
     'shell.q.emission.mixed': 'Les deux',
@@ -1001,6 +990,8 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.doubt.why.windows': 'la planche ne dit pas quel vitrage ni quel cadre sont prévus. Les valeurs proposées sont celles d’un triple vitrage courant ; la fiche du fabricant fait foi.',
     'shell.doubt.why.ventilation': 'le plan montre au mieux un appareil, jamais son rendement ni l’étanchéité visée. Ces deux choix pèsent lourd sur le besoin de chaleur.',
     'shell.doubt.why.heating': 'le plan n’écrit qu’un mot (« PAC », « Boiler ») : l’émission, les températures et l’eau chaude se choisissent ici.',
+    'shell.doubt.why.heatingGenerator': 'la planche écrit un autre générateur que la pompe à chaleur air/eau supposée, ou deux générateurs : dites lequel chauffe le logement.',
+    'shell.doubt.why.heatingPart': 'la planche contredit une partie seulement de l’hypothèse (citée ci-dessus) : le reste reste supposé.',
     'shell.doubt.why.bridges': 'aucun plan d’autorisation ne justifie les ponts thermiques. Le forfait 0,10 est le plus prudent ; un forfait plus bas demande une justification.',
     'shell.doubt.why.renewables': 'j’ai lu des panneaux ou une mention sur la planche, sans savoir s’ils produisent de l’électricité ou de la chaleur.',
     'shell.doubt.why.heightConvention': 'le plan et la façade ne donnent pas la même hauteur pour certaines baies. Une seule convention pour tout le projet.',
@@ -1125,6 +1116,13 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.assume.what.windows': 'un triple vitrage',
     'shell.assume.what.heating': 'une pompe à chaleur air/eau avec ballon dans le volume chauffé',
     'shell.assume.what.ventilation': 'une ventilation double flux',
+    'shell.assume.what.heating.generator': 'une pompe à chaleur air/eau',
+    'shell.assume.what.heating.emission': 'un plancher chauffant 35/28',
+    'shell.assume.what.heating.hot-water': 'l’eau chaude par la pompe à chaleur',
+    'shell.assume.what.heating.tank': 'un ballon dans le volume chauffé',
+    'shell.assume.what.ventilation.flow': 'le débit du dimensionnement',
+    'shell.assume.what.ventilation.unit': 'l’appareil de la gamme proposée',
+    'shell.assume.what.nor': ' ni ',
     'shell.assume.what.other': 'l’hypothèse de construction neuve',
     'shell.assume.tankInside': 'ballon dans le volume chauffé',
     'shell.assume.dossier.lead': 'Valeurs supposées pour un bâtiment neuf, sans question. Remplacez-les par celles du projet dès que vous les connaissez.',
@@ -1755,19 +1753,7 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.q.heating.year': 'Jahr der Installation',
     'shell.q.heating.year.hint': 'Optional — das Typenschild des Kessels nennt es.',
     'shell.q.heating.emission': 'Wärmeübergabe',
-    'shell.q.generator.gas-condensing': 'Gas-Brennwert',
-    'shell.q.generator.gas-low-temp': 'Gas-Niedertemperatur',
-    'shell.q.generator.oil-condensing': 'Öl-Brennwert',
-    'shell.q.generator.oil-low-temp': 'Öl-Niedertemperatur',
-    'shell.q.generator.old-boiler': 'Alter Kessel',
     'shell.q.generator.old-boiler.sub': 'Standardkessel, Konstanttemperatur',
-    'shell.q.generator.heat-pump-air': 'Luft/Wasser-Wärmepumpe',
-    'shell.q.generator.heat-pump-ground': 'Erdwärmepumpe',
-    'shell.q.generator.pellets': 'Pellets',
-    'shell.q.generator.wood-logs': 'Scheitholz',
-    'shell.q.generator.district-heating': 'Fernwärme',
-    'shell.q.generator.electric-direct': 'Elektro direkt',
-    'shell.q.generator.other': 'Anderes System',
     'shell.q.emission.radiators': 'Heizkörper',
     'shell.q.emission.floor-heating': 'Fußbodenheizung',
     'shell.q.emission.mixed': 'Beides',
@@ -2138,6 +2124,8 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.doubt.why.windows': 'Das Planblatt sagt nicht, welche Verglasung und welcher Rahmen geplant sind. Die Vorschläge sind die einer üblichen Dreifachverglasung; das Datenblatt des Herstellers gilt.',
     'shell.doubt.why.ventilation': 'Der Plan zeigt höchstens ein Gerät, nie dessen Wirkungsgrad oder die angestrebte Luftdichtheit. Beides wiegt schwer beim Heizwärmebedarf.',
     'shell.doubt.why.heating': 'Der Plan nennt nur ein Wort („WP“, „Boiler“): Übergabe, Temperaturen und Warmwasser wählen Sie hier.',
+    'shell.doubt.why.heatingGenerator': 'Der Plan nennt einen anderen Wärmeerzeuger als die angenommene Luft-Wasser-Wärmepumpe oder zwei Erzeuger: Welcher beheizt die Wohnung?',
+    'shell.doubt.why.heatingPart': 'Der Plan widerspricht nur einem Teil der Annahme (oben genannt): Der Rest bleibt angenommen.',
     'shell.doubt.why.bridges': 'Kein Bauantragsplan weist die Wärmebrücken nach. Der Pauschalwert 0,10 ist der vorsichtigste; ein niedrigerer verlangt einen Nachweis.',
     'shell.doubt.why.renewables': 'Ich habe Module oder einen Hinweis gelesen, weiß aber nicht, ob sie Strom oder Wärme erzeugen.',
     'shell.doubt.why.heightConvention': 'Plan und Ansicht geben für einige Öffnungen nicht dieselbe Höhe. Eine Regel für das ganze Projekt.',
@@ -2262,6 +2250,13 @@ export const SHELL_MESSAGES: Dictionary = {
     'shell.assume.what.windows': 'einer Dreifachverglasung',
     'shell.assume.what.heating': 'einer Luft/Wasser-Wärmepumpe mit Speicher im beheizten Volumen',
     'shell.assume.what.ventilation': 'einer Lüftung mit Wärmerückgewinnung',
+    'shell.assume.what.heating.generator': 'einer Luft/Wasser-Wärmepumpe',
+    'shell.assume.what.heating.emission': 'einer Fußbodenheizung 35/28',
+    'shell.assume.what.heating.hot-water': 'Warmwasser über die Wärmepumpe',
+    'shell.assume.what.heating.tank': 'einem Speicher im beheizten Volumen',
+    'shell.assume.what.ventilation.flow': 'dem Volumenstrom der Auslegung',
+    'shell.assume.what.ventilation.unit': 'dem Gerät der vorgeschlagenen Reihe',
+    'shell.assume.what.nor': ' und ',
     'shell.assume.what.other': 'der Neubau-Annahme',
     'shell.assume.tankInside': 'Speicher im beheizten Volumen',
     'shell.assume.dossier.lead': 'Für einen Neubau ohne Rückfrage angenommene Werte. Ersetzen Sie sie durch die Werte des Projekts, sobald Sie sie kennen.',
@@ -2287,4 +2282,6 @@ export const SHELL_MESSAGES: Dictionary = {
   },
 };
 
+// Un seul libellé par générateur, partout (engine/messages GENERATOR_LABELS).
+for (const lang of ['fr', 'de'] as const) Object.assign(SHELL_MESSAGES[lang], generatorKeys(lang, 'shell.q.generator.'));
 registerMessages(SHELL_MESSAGES);

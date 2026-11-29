@@ -74,7 +74,9 @@ describe('carte du chauffage, champ par champ', () => {
     const next = applyDoubtAnswer(newBuildHeating(), card('heating', 'heat-pump-air'), 'heat-pump-air', 'fr', { heating: { heatEmission: 'radiators' } });
     expect(next.answers.heatEmission).toBe('radiators');
     expect(next.answers.proposed?.['heatEmission']).toBeUndefined();
-    for (const k of ['emissionTemps', 'hotWater', 'hotWaterStorageInside']) expect(next.answers.proposed?.[k]?.assumption).toBe('new-build');
+    for (const k of ['hotWater', 'hotWaterStorageInside']) expect(next.answers.proposed?.[k]?.assumption).toBe('new-build');
+    // Le régime 35/28 supposé est celui d'un plancher chauffant : avec des radiateurs, il est à saisir.
+    expect(next.answers.emissionTemps ?? null).toBeNull();
   });
 
   it('l’eau chaude vidée reste vide, même quand le moteur repasse (hypothèse ou proposition d’usage)', () => {

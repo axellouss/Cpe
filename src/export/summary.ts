@@ -31,6 +31,16 @@ export function anProvenance(sheets: Pick<LuxeebSheets, 'totals'>, project: Pick
   return doubtDecision(project, 'an-unlabelled') === 'user' ? 'user' : from;
 }
 
+/**
+ * Provenance de Vn (An × hauteur conventionnelle) : celle des zones, et « vous » dès qu'une surface d'An a été comptée
+ * par l'utilisateur (Vn en découle), comme pour An.
+ */
+export function vnProvenance(sheets: Pick<LuxeebSheets, 'totals' | 'zones'>, project: Pick<Project, 'answers'>): Provenance {
+  const zones = weakestProvenance(sheets.zones.map((z) => z.from));
+  if (zones === 'default' || zones === 'estimate') return zones;
+  return anProvenance(sheets, project) === 'user' ? 'user' : zones;
+}
+
 /** Les totaux du moteur, chacun avec la provenance la plus faible des données dont il dépend. */
 export function totalsFacts(sheets: LuxeebSheets, project: Project, lang: Lang): TotalFact[] {
   const T = sheets.totals;
@@ -42,7 +52,7 @@ export function totalsFacts(sheets: LuxeebSheets, project: Project, lang: Lang):
     lossRows.filter((r) => r.boundary === 'outside' && (r.kind === 'wall' || r.kind === 'window' || r.kind === 'door')).map((r) => r.from),
   );
   const windowFrom = weakestProvenance(lossRows.filter((r) => r.kind === 'window').map((r) => r.from));
-  const vnFrom = weakestProvenance(sheets.zones.map((z) => z.from));
+  const vnFrom = vnProvenance(sheets, project);
   // Surface brute de plancher : calculée à partir des contours ; elle ne vaut pas mieux que l'échelle des étages.
   const scaleFrom = weakestProvenance(['calc', ...project.model.storeys.map((s) => s.metresPerUnit.from)]);
 

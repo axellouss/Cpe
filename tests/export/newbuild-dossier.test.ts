@@ -62,7 +62,9 @@ describe('dossier d’une construction neuve', () => {
     const { doc, project } = setup('fr');
     const v = field(dossierOf(doc, project), 'heating', 'generator');
     expect(v.from).toBe('default');
-    expect(v.source).toMatch(/confirmée par la planche : « PAC »/);
+    // « PAC » ne dit pas le type (règle P10) : jamais « confirmée par la planche ».
+    expect(v.source).toMatch(/la planche écrit « PAC ».*, sans dire le type de pompe à chaleur/);
+    expect(v.source).not.toMatch(/confirmée/);
   });
 
   it('cartes confirmées : plus d’hypothèse de construction neuve, valeurs « vous »', () => {

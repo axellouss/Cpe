@@ -20,6 +20,7 @@ import type { BBox, Lang, LuxeebSheets, PlanSheet, Project, ProjectAnswers, Prov
 import { sectorOfAzimuth } from '../../core/geometry';
 import { DOUBT_CONFIRM, doubtDecision, evaluate, ventilationRangeWarning, ventilationUnitByName, ventilationUnitName } from '../../engine';
 import { answerProvenance } from '../../export';
+import { inferredAbsence } from '../../export/answers';
 import { fanPowerText, flowText, recoveryText } from '../../export/presented';
 import type { Doubt, DoubtId, VentilationUnit } from '../../engine';
 import { formatNumber, t } from '../../i18n';
@@ -427,10 +428,37 @@ export function bulkAcceptable(list: readonly Doubt[]): Doubt[] {
 }
 
 /** « Pourquoi je demande », d'après les signaux du moteur. */
+/**
+ * Phrase d'une question posée parce que la planche contredit une hypothèse de construction neuve : « {ce que dit la
+ * planche} Je ne suppose donc pas {ce qu'elle contredit} ». Chauffage : seulement ce que la planche contredit
+ * réellement (l'eau chaude seule laisse la pompe à chaleur supposée). '' sans contradiction.
+ */
+export function contradictionText(d: Pick<Doubt, 'id' | 'contradiction' | 'contradicted'>, lang: Lang): string {
+  if (!d.contradiction) return '';
+  // Ce que la planche contredit seulement en partie (l'eau chaude, le débit) : la phrase ne nie que cela ; le reste de
+  // l'hypothèse (le générateur, la double flux) tient.
+  const whole = d.id === 'heating' ? 'generator' : d.id === 'ventilation' ? 'system' : null;
+  // Chauffage dont le GÉNÉRATEUR est contredit : la phrase nie le générateur (et ce qui est contredit avec lui), pas
+  // le ballon dans le volume chauffé, que l'outil peut encore proposer.
+  const parts =
+    whole && d.contradicted && d.contradicted.length > 0 && (d.id === 'heating' || !d.contradicted.includes(whole))
+      ? [...d.contradicted].sort((x, y) => Number(y === whole) - Number(x === whole))
+      : null;
+  const what = parts
+    ? parts.map((p) => t(lang, `shell.assume.what.${d.id}.${p}`)).join(t(lang, 'shell.assume.what.nor'))
+    : d.id === 'windows' || d.id === 'heating' || d.id === 'ventilation'
+      ? t(lang, `shell.assume.what.${d.id}`)
+      : t(lang, 'shell.assume.what.other');
+  return t(lang, 'shell.assume.contradiction', { reason: d.contradiction, what });
+}
+
 export function whyOf(d: Doubt): string {
   // Menuiseries dont la planche contredit le triple vitrage : rien n'est supposé pour le vitrage, le texte ne parle
   // donc pas des valeurs d'un triple vitrage (partout où le « pourquoi » est montré).
   if (d.id === 'windows' && d.contradiction) return 'cards.why.windows.contradicted';
+  // Chauffage contredit : le « pourquoi » dit ce que la planche écrit (un autre générateur, deux générateurs, ou
+  // seulement l'eau chaude, le ballon, l'émission), jamais le texte générique d'un mot seul.
+  if (d.id === 'heating' && d.contradiction) return (d.contradicted ?? ['generator']).includes('generator') ? 'shell.doubt.why.heatingGenerator' : 'shell.doubt.why.heatingPart';
   // Un « pourquoi » propre à chaque question hors plan : ce que la planche ne dit pas, et ce que la réponse change.
   if (d.grouped || d.id === 'renewables') {
     const own: Partial<Record<DoubtId, string>> = {
@@ -617,7 +645,8 @@ export interface OverviewInput {
  */
 const ASSUMED_ROW_ANSWERS: Readonly<Record<string, readonly (keyof ProjectAnswers)[]>> = {
   glazing: ['windowGeneration'],
-  heating: ['heatGenerator'],
+  // L'émission et son régime sont sur la ligne Chauffage : une émission saisie seule y compte « vous ».
+  heating: ['heatGenerator', 'heatEmission', 'emissionTemps'],
   hotWater: ['hotWater', 'hotWaterStorageInside'],
   ventilation: ['ventilation', 'ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower'],
 };
@@ -653,6 +682,18 @@ function assumedRowTrust(row: string, sourced: readonly Trust[], a: ProjectAnswe
   // pas saisis, lues quand la planche les écrit).
   if (row === 'glazing') bases.push(...sourced);
   return lineBases(bases.filter((b) => b !== 'missing'));
+}
+
+/**
+ * Bases de la ligne « Vitrage et cadre » (la règle unique de l'écran « lu », des notes du parcours guidé et du dialogue) :
+ * Ug, Uf, g (Uw sans Ug) et largeur de cadre de chaque type de fenêtre vitré, et « vous » pour une valeur que
+ * l'utilisateur a vidée lui-même (décision à lui, notée `window.<champ>` dans `answers.clearedByUser`).
+ */
+export function glazingRowBases(project: Pick<Project, 'model' | 'answers'>): Trust[] {
+  const glazed = project.model.windowTypes.filter((w) => w.ug || w.uw || w.g || w.uf);
+  const values = glazed.flatMap((w) => [w.ug, w.uf, w.ug ? null : w.uw, w.g, w.geometry?.frameWidth ?? null]).filter((x): x is Sourced<number> => !!x);
+  const cleared = (project.answers.clearedByUser ?? []).filter((k) => k.startsWith('window.'));
+  return [...values.map(trustOfSourced), ...cleared.map((): Trust => 'user')];
 }
 
 /** Vrai si la ligne porte encore une valeur supposée (seule, ou à côté d'une base sûre : « vous + hypothèse »). */
@@ -880,10 +921,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   const glazing = model.windowTypes.find((w) => w.ug || w.uw || w.g);
   if (glazing || openIds.has('windows') || assumedIds.has('windows')) {
     const parts = glazing ? [glazing.ug ? `Ug ${formatNumber(glazing.ug.value, 2)}` : null, glazing.uf ? `Uf ${formatNumber(glazing.uf.value, 2)}` : null, glazing.uw && !glazing.ug ? `Uw ${formatNumber(glazing.uw.value, 2)}` : null, glazing.g ? `g ${formatNumber(glazing.g.value, 2)}` : null].filter(Boolean) : [];
-    const glazed = model.windowTypes.filter((w) => w.ug || w.uw || w.g);
-    const values = glazed.flatMap((w) => [w.ug, w.uf, w.ug ? null : w.uw, w.g]).filter((x): x is Sourced<number> => !!x);
-    rowSources.set('glazing', values.map(trustOfSourced));
-    const trust = values.length > 0 ? weakestTrust(values.map(trustOfSourced)) : 'missing';
+    const values = glazingRowBases(project);
+    rowSources.set('glazing', values);
+    const trust = values.length > 0 ? weakestTrust(values) : 'missing';
     push({ id: 'glazing', group: 'windows', label: tr('shell.ov.f.glazing'), term: 'Ug · Uf · g', value: parts.join(' · '), trust: parts.length > 0 ? trust : 'missing', doubt: 'windows', anchor: null });
   }
   const doors = model.constructions.filter((c) => c.category === 'door' && usedConstructions.some((u) => u.constructionId === c.id));
@@ -901,9 +941,18 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
   const waterAnchor = tank ? pointAnchor(r, tank.page, tank.at, tank.viewId) : heatAnchor;
   answer('hotWater', 'systems', 'shell.ov.f.hotWater', 'Warmwasser', a.hotWater ? tr(`shell.q.hotWaterKind.${a.hotWater}`) : null, sys?.hotWater, 'heating', waterAnchor);
   answer('ventilation', 'systems', 'shell.ov.f.ventilation', 'Lüftung', a.ventilation ? ventilationText(a, lang) : null, sys?.ventilation, 'ventilation', doubtAnchor('ventilation', r, sheets));
+  // La ligne montre aussi l'appareil, le débit, le rendement : son étiquette dit TOUTES leurs bases (« lu + hypothèse »
+  // quand le système est écrit et l'appareil supposé), question ouverte comprise.
+  const ventRow = out.find((f) => f.id === 'ventilation');
+  if (ventRow && a.ventilation && ventRow.trust !== 'missing') {
+    const bases = assumedRowTrust('ventilation', [], a);
+    if (bases.also && bases.also.includes('assumption') && ventRow.trust !== 'assumption') ventRow.also = bases.also.filter((b) => b !== ventRow.trust && !(b === 'read' && ventRow.trust === 'crossChecked'));
+  }
   answer('bridges', 'systems', 'shell.ov.f.bridges', 'Wärmebrücken', a.thermalBridges ? tr(`shell.ov.bridges.${a.thermalBridges.replace('.', '')}`) : null, null, 'thermal-bridges', null, ['thermalBridges']);
   const renew = a.photovoltaic === null && a.solarThermal === null ? null : a.photovoltaic || a.solarThermal ? [a.photovoltaic ? tr('shell.ov.v.pv') : null, a.solarThermal ? tr('shell.ov.v.solar') : null].filter(Boolean).join(' · ') : tr('shell.ov.v.none');
-  answer('renewables', 'systems', 'shell.ov.f.renewables', 'Photovoltaik', renew, sys?.photovoltaic, 'renewables', doubtAnchor('renewables', r, sheets), ['photovoltaic', 'solarThermal']);
+  // Absence supposée faute d'en voir (« aucun panneau écrit ») : rien à montrer sur la planche, pas de « Voir sur la planche ».
+  const absenceOnly = ['photovoltaic', 'solarThermal'].every((k) => inferredAbsence(a, k) || (a as unknown as Record<string, unknown>)[k] === null);
+  answer('renewables', 'systems', 'shell.ov.f.renewables', 'Photovoltaik', renew, sys?.photovoltaic, 'renewables', absenceOnly ? null : doubtAnchor('renewables', r, sheets), ['photovoltaic', 'solarThermal']);
 
   // ── Hypothèses de construction neuve : valeur en clair, « hypothèse · construction neuve » tant que l'expert ne
   // les a pas enregistrées (alors « vous »), jamais « lu » ni « à vérifier ». ──
@@ -922,6 +971,11 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
       if (f.id === 'glazing') {
         const gen = a.windowGeneration ?? 'triple';
         f.value = [tr(`shell.q.windowGeneration.${gen}`), f.value].filter(Boolean).join(' · ');
+      } else if (f.id === 'heating' && f.value && a.heatEmission && answerProvenance(a, 'heatEmission').from !== 'default') {
+        // Émission saisie par vous, ou écrite sur la planche : elle se montre à côté du générateur (l'émission supposée,
+        // elle, est dite dans la carte).
+        const temps = a.emissionTemps && answerProvenance(a, 'emissionTemps').from !== 'default' ? ` ${a.emissionTemps}` : '';
+        f.value = `${f.value} · ${tr(`shell.q.emission.${a.heatEmission}`)}${temps}`;
       } else if (f.id === 'hotWater' && f.value && a.hotWaterStorageInside === true) {
         f.value = `${f.value} · ${tr('shell.assume.tankInside')}`;
       } else if (f.id === 'ventilation') {

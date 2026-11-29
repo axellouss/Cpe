@@ -23,7 +23,7 @@ import type {
 import { ORIENTATIONS } from '../../../core/types';
 import { NEW_BUILD_FIELDS, isNewBuildAssumed, roofRidgeChoices } from '../../../engine';
 import type { NewBuildId } from '../../../engine';
-import { hasAssumedBase, overviewFields } from '../auto';
+import { hasAssumedBase, lineBases, overviewFields } from '../auto';
 import { colon } from '../../../export/presented';
 import { prefersReducedMotion } from '../browser';
 import { derive } from '../compute';
@@ -194,10 +194,12 @@ export function AssumedNote({ question }: { question: QuestionId }) {
   const fields = NEW_BUILD_FIELDS[spec.id] as readonly string[];
   const supposed = fields.some((k) => isNewBuildAssumed(project.answers, k));
   if (!supposed || rows.length === 0) return null;
+  const bases = lineBases(rows.flatMap((f) => [f.trust, ...(f.also ?? [])]));
   return (
     <div className="q-assumed" data-testid="q-assumed" data-assumption={spec.id}>
       <p className="q-assumed__head">
-        <TrustBadge trust="assumption" assumed />
+        {/* Les bases réelles de la note (« vous + hypothèse » après une saisie), par la règle unique des lignes. */}
+        <TrustBadge trust={bases.trust} assumed {...(bases.also ? { also: bases.also } : {})} />
         <span>{tr('shell.assume.guided.lead')}</span>
       </p>
       {rows.map((f) => (

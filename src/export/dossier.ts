@@ -39,6 +39,7 @@ import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project,
 import { collectDoubts, deriveSheets, VENTILATION_HOURS_PER_DAY } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
+import { NEW_BUILD_IDS, newBuildReview, newBuildReviewText, type NewBuildId } from '../engine/newbuild';
 import { computeU, isPrecalculatedUw, meanU } from '../engine/uvalue';
 import { t } from '../i18n';
 import { answerProvenance, enumText, inferredAbsence, integerText, isToolGuess, toolGuessText, yesNoText } from './answers';
@@ -163,6 +164,8 @@ const ENUM_GROUP: Readonly<Record<string, string>> = {
   windowGeneration: 'windowGeneration',
 };
 const MASS_KEY = { heavy: 'export.dossier.thermalMass.heavy', other: 'export.dossier.thermalMass.other' } as const;
+
+const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ───────────────────────────── Dossier ─────────────────────────────
 
@@ -343,9 +346,16 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
       // Hauteur libre : sa propre provenance et sa source (lue, lue pour le niveau voisin, valeur d'usage).
       const clear = model.storeys.find((st) => st.id === z.storeyId)?.clearHeight;
       const clearCell = clear
-        ? num(z.clearHeight, weakestOf([z.from, clear.from]) ?? z.from, 2, { ...(clear.confidence !== undefined ? { confidence: clear.confidence } : {}), ...(clear.note ? { source: clear.note } : {}) })
+        ? num(z.clearHeight, clear.from, 2, { ...(clear.confidence !== undefined ? { confidence: clear.confidence } : {}), ...(clear.note ? { source: clear.note } : {}) })
         : num(z.clearHeight, z.from);
-      return { id: z.id, cells: [text(z.label, 'plan'), ONE_PER_STOREY, EMPTY, num(z.area, z.from), clearCell, answerText(a.ventilationUnit ?? null, 'ventilationUnit')] };
+      // Surface nette : SA base, pas celle de la hauteur ; une surface que vous avez comptée (escalier sans étiquette)
+      // fait de la somme la vôtre, et la source dit quelle part vient de vous.
+      const storey = model.storeys.find((st) => st.id === z.storeyId);
+      const mine = !storey?.netAreaOverride ? (storey?.rooms ?? []).filter((r) => r.heated && r.area.from === 'user' && r.area.value > 0) : [];
+      const areaCell = mine.length > 0
+        ? num(z.area, 'user', 2, { source: t(lang, 'export.dossier.zoneUser', { area: luxeebNumber(mine.reduce((s, r) => s + r.area.value, 0), 2) }) })
+        : num(z.area, z.areaFrom ?? z.from);
+      return { id: z.id, cells: [text(z.label, 'plan'), ONE_PER_STOREY, EMPTY, areaCell, clearCell, answerText(a.ventilationUnit ?? null, 'ventilationUnit')] };
     }),
   });
   const V = LUXEEB_COLUMNS.volumes;
@@ -386,10 +396,13 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   // Générateur choisi sans proposition d'émission ni de températures (autre qu'une pompe à chaleur) : rien à
   // inventer, mais jamais une case vide sans explication — à choisir dans l'outil, étiqueté « à saisir ».
   const toChoose = (v: DossierValue): DossierValue => (v.text === '' && a.heatGenerator ? val('', null, { doubt: t(lang, 'export.dossier.toChoose') }) : v);
+  // Températures vides avec une émission connue (des radiateurs choisis) : c'est l'émission qui n'a pas de régime proposé.
+  const tempsToChoose = (v: DossierValue): DossierValue =>
+    v.text === '' && a.heatEmission ? val('', null, { doubt: t(lang, 'export.dossier.toChooseTemps', { emission: enumText(lang, 'emission', a.heatEmission) ?? '' }) }) : toChoose(v);
   S('heating').fields.push(
     field('generator', L('Wärmeerzeuger', 'Générateur'), answerText(enumText(lang, 'generator', a.heatGenerator), 'heatGenerator')),
     field('emission', L('Wärmeübergabe', 'Émission'), toChoose(answerText(enumText(lang, 'emission', a.heatEmission), 'heatEmission'))),
-    field('temps', L('Auslegungstemperaturen', 'Températures'), toChoose(answerText(a.emissionTemps ?? null, 'emissionTemps'))),
+    field('temps', L('Auslegungstemperaturen', 'Températures'), tempsToChoose(answerText(a.emissionTemps ?? null, 'emissionTemps'))),
   );
   S('hotWater').fields.push(
     field('hotWater', L('Warmwassererzeugung', 'Production d’eau chaude'), answerText(enumText(lang, 'hotWater', a.hotWater), 'hotWater')),
@@ -500,7 +513,10 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
   // ── Questions déjà tranchées (réponse ou « je ne sais pas ») ──
   const answeredDoubts = Object.entries(a.resolvedDoubts ?? {}).map(([id, how]) => {
     const datum = t(lang, `doubt.${id}.datum`);
-    return { id, label: datum.startsWith('doubt.') ? id : datum, how, status: t(lang, how === 'unknown' ? 'export.dossier.doubt.unknown' : 'export.dossier.doubt.user') };
+    // Hypothèse de construction neuve tranchée : ce qui est vrai (valeurs saisies, valeurs encore supposées), jamais
+    // « confirmé par vous » quand des hypothèses restent.
+    const nb = how !== 'unknown' && a.occasion === 'new' && (NEW_BUILD_IDS as readonly string[]).includes(id) ? capitalize(newBuildReviewText(newBuildReview(project, id as NewBuildId), lang)) : null;
+    return { id, label: datum.startsWith('doubt.') ? id : datum, how, status: nb ?? t(lang, how === 'unknown' ? 'export.dossier.doubt.unknown' : 'export.dossier.doubt.user') };
   });
 
   // ── Questions encore ouvertes ──

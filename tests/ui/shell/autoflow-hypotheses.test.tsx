@@ -494,9 +494,9 @@ describe('la planche contredit une hypothèse (vrai moteur)', () => {
     const cardEl = q('doubt-card');
     const first = cardEl.querySelector('.dcard__kicker')!.nextElementSibling as HTMLElement;
     expect(first.getAttribute('data-testid')).toBe('doubt-contradiction');
-    expect(txt(first)).toMatch(/^La planche écrit « Sonde géothermique » .*Je ne suppose donc pas une pompe à chaleur air\/eau avec ballon dans le volume chauffé\.$/);
+    expect(txt(first)).toMatch(/^La planche écrit « Sonde géothermique » .*Je ne suppose donc pas une pompe à chaleur air\/eau\.$/);
     act(() => m.store.getState().setLang('de'));
-    expect(txt(q('doubt-contradiction'))).toMatch(/^Der Plan nennt „Sonde géothermique“.*Deshalb gehe ich nicht von einer Luft\/Wasser-Wärmepumpe mit Speicher im beheizten Volumen aus\.$/);
+    expect(txt(q('doubt-contradiction'))).toMatch(/^Der Plan nennt „Sonde géothermique“.*Deshalb gehe ich nicht von einer Luft\/Wasser-Wärmepumpe aus\.$/);
   });
 
   it('« neuf » tranché par une réponse : l’analyse de la planche s’applique aussi', async () => {

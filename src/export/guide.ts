@@ -49,7 +49,7 @@ import {
   proposeSituation,
 } from './luxeeb-terms';
 import './messages';
-import { anProvenance } from './summary';
+import { anProvenance, vnProvenance } from './summary';
 import { envelopeDeductLines, envelopePasteBlock, luxeebEnvelopeRows, volumesPasteBlock, zonesPasteBlock } from './paste';
 import { answerOrigin, currentUw, fanPowerText, flowDigits, flowOutOfRange, flowText, presentedProject, recoveryText } from './presented';
 
@@ -619,7 +619,7 @@ function checkSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], pr
   const V = LUXEEB_OVERVIEW;
   const totals = enteredTotals(sheets, envelope);
   const { envelope: envelopeFrom, windows: windowFrom, aOverVe: ratioFrom } = envelopeProvenance(sheets, envelope);
-  const vnFrom = weakestProvenance(sheets.zones.map((z) => z.from));
+  const vnFrom = vnProvenance(sheets, project);
   const ratio = totals.ve > 0 ? totals.gross / totals.ve : Number.NaN;
 
   return {
@@ -892,7 +892,8 @@ export function buildGuide(sheets: LuxeebSheets, input: Project, lang: Lang): Gu
   for (const s of sections) {
     for (const it of s.items) {
       if (it.tool || it.from === 'user' || it.from === null) continue;
-      if ((GUIDE_ANSWERS[it.key] ?? []).some((k) => isNewBuildAssumed(a, k))) it.assumption = 'new-build';
+      // Une valeur que la planche ÉCRIT (`read`) est lue, ici comme au dossier (export/answers).
+      if ((GUIDE_ANSWERS[it.key] ?? []).some((k) => isNewBuildAssumed(a, k) && a.proposed?.[k]?.read !== true)) it.assumption = 'new-build';
     }
   }
   return sections;

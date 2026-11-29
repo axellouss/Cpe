@@ -257,7 +257,8 @@ describe('dossier — confiance cohérente avec l’écran « lu »', () => {
     const badge = row.querySelector<HTMLElement>('[data-testid="trust"]')!;
     expect(badge.getAttribute('data-trust')).not.toBe('assumption');
     expect(Number(badge.getAttribute('data-assumed'))).toBeGreaterThan(0);
-    expect(badge.textContent).toMatch(/· dont \d+ valeurs? supposées?$/);
+    // Espaces insécables autour du point : il ne commence ni ne finit une ligne.
+    expect(badge.textContent).toMatch(/\u00a0·\u00a0dont \d+ valeurs? supposées?$/);
     expect(badge.textContent).not.toContain('(s)');
   });
 });

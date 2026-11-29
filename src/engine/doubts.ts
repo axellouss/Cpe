@@ -29,7 +29,7 @@ import { countedText } from './messages';
 import { partyEvidence, readsDetached } from './party';
 import { heightFromOf, type OpeningHeights } from './provenance';
 import { computeU, isConfirmedValue } from './uvalue';
-import { analyzeNewBuild, isNewBuildAssumed, newBuildApplied, NEW_BUILD_IDS, unitSourceText, ventilationRangeWarning, ventilationUnitByName, type NewBuildFinding, type NewBuildFindings, type NewBuildId } from './newbuild';
+import { analyzeNewBuild, isNewBuildAssumed, newBuildApplied, newBuildReview, newBuildReviewText, NEW_BUILD_IDS, partialConfirmationText, type NewBuildReview, type ContradictedPart, unitSourceText, ventilationRangeWarning, ventilationUnitByName, type NewBuildFinding, type NewBuildFindings, type NewBuildId } from './newbuild';
 import { designAirFlow, VENTILATION_HOURS_PER_DAY, VENTILATION_UNITS } from './ventilation';
 
 // ───────────────────────────── Signaux et confiance ─────────────────────────────
@@ -200,8 +200,12 @@ export interface Doubt {
    * modifiable ; ce n'est plus une hypothèse (ni question ni valeur supposée), elle ne compte nulle part.
    */
   confirmed?: boolean;
+  /** Carte tranchée (`confirmed`) : valeurs saisies par l'utilisateur et valeurs encore supposées. */
+  review?: NewBuildReview;
   /** Raison lue sur la planche qui contredit une hypothèse de construction neuve (la question est alors posée). */
   contradiction?: string | null;
+  /** Ce que la planche contredit réellement (chauffage : générateur, émission, eau chaude, ballon ; ventilation : système, appareil, débit). */
+  contradicted?: readonly ContradictedPart[];
   /** Endroit de la planche qui appuie la question (page à partir de 1, boîte en uf), quand il est connu. */
   where?: { page: number; box: BBox; sheetId?: string | null };
   /**
@@ -406,13 +410,15 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
       if (mode === 'assumed') continue;
     }
     const proposal = d.proposal === undefined ? e.value : d.proposal;
+    const review = nb?.confirmed && isNewBuildId(spec.id) ? newBuildReview(project, spec.id) : null;
     out.push({
       id: spec.id,
       sheet: spec.sheet,
       impact: spec.impact,
       grouped: spec.grouped,
       datum: t(lang, `doubt.${spec.id}.datum`),
-      question: countedText(lang, d.questionKey ?? `doubt.${spec.id}.question`, d.params ?? {}),
+      // Hypothèse tranchée : la question dit ce qui est vrai (ce que l'utilisateur a saisi, ce qui reste supposé).
+      question: countedText(lang, d.questionKey ?? `doubt.${spec.id}.question`, { ...(d.params ?? {}), ...(review ? { review: newBuildReviewText(review, lang) } : {}) }),
       proposal: proposal ? { value: proposal, label: choiceLabel(spec.id, proposal, lang) } : null,
       options: (d.options ?? spec.options).map((v) => ({ value: v, label: d.optionLabels?.[v] ?? choiceLabel(spec.id, v, lang) })),
       details: d.details ?? [],
@@ -426,7 +432,8 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
       // Une carte confirmée n'est plus une hypothèse (« appliquée sans question ») : `confirmed`, jamais `assumed`.
       ...(card && !nb?.confirmed ? { assumed: true } : {}),
       ...(nb?.confirmed ? { confirmed: true } : {}),
-      ...(nb?.finding.contradiction && !nb.confirmed ? { contradiction: nb.finding.contradiction } : {}),
+      ...(review ? { review } : {}),
+      ...(nb?.finding.contradiction && !nb.confirmed ? { contradiction: nb.finding.contradiction, ...(nb.finding.contradicted ? { contradicted: nb.finding.contradicted } : {}) } : {}),
       ...placeOf(spec.id, ctx, d.place ?? null),
     });
   }
@@ -686,9 +693,15 @@ const norm = (s: string): string => s.toLowerCase().normalize('NFD').replace(/[�
 
 type Collector = (ctx: Ctx, lang: Lang) => Draft;
 
-/** Ligne « confirmé par la planche » d'une carte d'hypothèse, quand une mention la confirme. */
-const confirmedLine = (nb: NewBuildCtx, lang: Lang): string[] =>
-  nb.finding.confirmation ? [t(lang, 'doubt.newbuild.confirmed', { what: nb.finding.confirmation.what })] : [t(lang, 'doubt.newbuild.notWritten')];
+/**
+ * Ligne « confirmé par la planche » d'une carte d'hypothèse, quand la planche ÉCRIT la valeur supposée ; une mention qui
+ * ne la dit qu'en partie (« VMC », « PAC ») est citée avec ce qu'elle ne dit pas (règle P10).
+ */
+const confirmedLine = (nb: NewBuildCtx, lang: Lang): string[] => {
+  const c = nb.finding.confirmation;
+  if (!c) return [t(lang, 'doubt.newbuild.notWritten')];
+  return [c.written ? t(lang, 'doubt.newbuild.confirmed', { what: c.what }) : partialConfirmationText('doubt.newbuild.partial', c, lang)];
+};
 
 const COLLECTORS: Record<DoubtId, Collector> = {
   occasion: (ctx) => {

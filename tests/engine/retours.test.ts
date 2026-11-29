@@ -61,10 +61,11 @@ describe('neuf → existant → neuf après une saisie dans une carte', () => {
     // Champs non touchés : leurs hypothèses reviennent.
     expect(a.ventilation).toBe('balanced-hr');
     expect(a.ventilationUnit).toBe('Zehnder ComfoAir Q350');
-    for (const k of ['ventilationUnit', 'heatRecovery', 'fanPower', 'airtightness', 'emissionTemps', 'hotWaterStorageInside', 'heatGenerator'] as const) {
+    for (const k of ['ventilationUnit', 'heatRecovery', 'fanPower', 'airtightness', 'hotWaterStorageInside', 'heatGenerator'] as const) {
       expect(isNewBuildAssumed(a, k), k).toBe(true);
     }
-    expect(a.emissionTemps).toBe('35/28');
+    // Radiateurs saisis : le régime 35/28 d'un plancher chauffant ne revient pas (à saisir).
+    expect(a.emissionTemps ?? null).toBeNull();
     expect(a.hotWaterStorageInside).toBe(true);
     // Le même compte d'hypothèses qu'avant l'aller-retour ; les cartes restent modifiables.
     expect(count(back)).toBe(count(p2));

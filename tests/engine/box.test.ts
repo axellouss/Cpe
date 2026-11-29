@@ -97,7 +97,8 @@ describe('boîte 10 × 8 m, un niveau, 4 fenêtres et 1 porte', () => {
   it('calcule les zones (An, Vn) et le volume (Ve)', () => {
     // An = 64 m² saisi ; Vn = 64 × 2,50 = 160 m³
     expect(sheets.zones).toEqual([
-      { id: 'zone:rdc', label: 'Rez-de-chaussée', area: 64, clearHeight: 2.5, airVolume: 160, from: 'user', storeyId: 'rdc' },
+      // `areaFrom` : la base de la surface seule (celle que somme An).
+      { id: 'zone:rdc', label: 'Rez-de-chaussée', area: 64, clearHeight: 2.5, airVolume: 160, from: 'user', areaFrom: 'user', storeyId: 'rdc' },
     ]);
     // Ve = 10 × 8 × 3,00 = 240 m³ (dimensions extérieures)
     expect(sheets.volumes).toEqual([

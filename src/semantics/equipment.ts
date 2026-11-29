@@ -15,7 +15,30 @@ import type { EquipmentKind, Read, ReadEquipment, ReadSystemMention, ReadSystems
 import type { HeatGenerator, HotWater, Lang, Ventilation } from '../core/types';
 import { registerMessages, t, type Dictionary } from '../i18n';
 import { isCompositionHeader, parseLayer } from './compositions';
-import { fold, inBox, lineCenter, NOT_FLOW_AFTER, viewAt, type SheetLine } from './labels';
+import { fold as foldText, inBox, lineCenter, NOT_FLOW_AFTER, viewAt, type SheetLine } from './labels';
+
+/**
+ * Umlaut écrit en deux lettres (« Waermepumpe », « Heizkoerper », « Lueftungsgeraet », « Oelkessel ») : ramené à la
+ * forme repliée, celle du vocabulaire. Seulement sur des radicaux allemands connus : « aération », « aérothermie »
+ * gardent leur « ae ».
+ */
+const SPELLED_UMLAUT: readonly (readonly [RegExp, string])[] = [
+  [/waerme/g, 'warme'],
+  [/koerper/g, 'korper'],
+  [/lueft/g, 'luft'],
+  [/rueck/g, 'ruck'],
+  [/geraet/g, 'gerat'],
+  [/flaeche/g, 'flache'],
+  [/heizoel/g, 'heizol'],
+  [/\boel(?=[a-z-])/g, 'ol'],
+  [/zaehler/g, 'zahler'],
+  [/roehren/g, 'rohren'],
+];
+function fold(text: string): string {
+  let f = foldText(text);
+  if (/[aou]e/.test(f)) for (const [re, to] of SPELLED_UMLAUT) f = f.replace(re, to);
+  return f;
+}
 
 const MESSAGES: Dictionary = {
   fr: {
@@ -69,9 +92,33 @@ registerMessages(MESSAGES);
 // Tout est testé sur le texte REPLIÉ (minuscules, sans accents : « Ölheizung » → « olheizung »).
 
 /** Pompe à chaleur, quel qu'en soit le type (le chauffe-eau thermodynamique est écarté plus loin). */
-const HEAT_PUMP = /\bpac\b|glycol\w*[/ -]eau|pompe a chaleur|warmepumpe|\bwp\b|\blwwp\b|\bswwp\b|\bwwwp\b|aerotherm|luft[/ -]?wasser|\bair[/ -]eau\b|sole[/ -]?(?:eau|wasser)|\bsol[/ -]eau\b|geotherm/;
-/** Pompe à chaleur sol/eau ou eau/eau (sondes, capteurs enterrés, nappe), écrite explicitement. */
-const GROUND = /\bsol[/ -]eau\b|glycol|\bsole[/ -]?(?:eau|wasser)|\beau[/ -]eau\b|wasser[/ -]wasser|grundwasser|geotherm|erdwarme|erdsonde|erdkollektor|tiefenbohrung|\bswwp\b|\bwwwp\b/;
+const HEAT_PUMP = /\bpac\b|pompe a chaleur|warmepumpe|\bwp\b|\blwwp\b|\bswwp\b|\bwwwp\b|aerotherm|luft[/ -]?wasser|\bair[/ -]eau\b|\bsol[/ -]eau\b|geotherm/;
+/** Source enterrée ou nappe, écrite explicitement (sondes, capteurs enterrés, eau/eau). */
+const GROUND_SOURCE = /\bsol[/ -]eau\b|\beau[/ -]eau\b|wasser[/ -]wasser|grundwasser|geotherm|erdwarme(?!-?tauscher|-?ubertrager)|erdsonde|erdkollektor|tiefenbohrung|\bswwp\b|\bwwwp\b/;
+/**
+ * Fluide d'un captage (« eau glycolée », « Sole ») : il ne dit une pompe à chaleur sol/eau QUE si la ligne parle d'une
+ * pompe à chaleur ou d'un captage (règle de prudence P7) ; un puits canadien hydraulique, un circuit solaire, un
+ * échangeur de ventilation ne sont pas un générateur. Mot composé allemand : c'est le DERNIER élément qui dit la chose
+ * (« Solewasserwärmepumpe » est une pompe à chaleur, règle P1 bis).
+ */
+const BRINE = /glycol|\bsole(?:\b|wasser|warme)/;
+/** Une « sonde de température », une « sonde extérieure » mesurent ; elles ne captent rien (règle P7 bis). */
+const GROUND_CONTEXT =
+  /\bpac\b|pompe a chaleur|warmepumpe|\bwp\b|\bsondes?\b(?!\s*(?:de temperature|d'ambiance|d'humidite|exterieure?s?|ext\b|interieure?s?|co2))|erdsonde|captage|forage|geotherm|tiefenbohrung|erdkollektor/;
+/** Circuit ou capteurs solaires sur la ligne : le fluide (« glycol », « Sole ») est celui du solaire (règle P7 bis). */
+const SOLAR_CIRCUIT = /solaire|\bsolar|sonnenkollektor/;
+/**
+ * Pompe à chaleur sol/eau ou eau/eau, écrite explicitement. Le fluide compte dans un morceau de la ligne qui ne parle
+ * pas de solaire (« Sonde extérieure PAC, glycol circuit solaire » : le glycol est celui du solaire ; « Sole/Wasser-
+ * Wärmepumpe + Solarthermie » : la Sole est celle de la pompe à chaleur).
+ */
+function isGround(f: string): boolean {
+  if (GROUND_SOURCE.test(f)) return true;
+  // Le type ÉCRIT l'emporte sur le fluide : « PAC air/eau, eau glycolée » (antigel d'un monobloc) reste air/eau.
+  if (AIR.test(f)) return false;
+  if (!GROUND_CONTEXT.test(f)) return false;
+  return f.split(CLAUSE_SPLIT).some((c) => c !== undefined && BRINE.test(c) && !SOLAR_CIRCUIT.test(c));
+}
 /** Pompe à chaleur air/eau écrite explicitement. */
 const AIR = /\bair[/ -]eau\b|aerotherm|luft[/ -]?wasser|\blwwp\b|luft-?wp\b|luftwarmepumpe/;
 /** Chauffe-eau thermodynamique : un ballon, pas un générateur de chauffage. */
@@ -84,7 +131,7 @@ const GENERATOR_ROOM = /chaufferie|local (?:de la |du |de )?(?:chaudiere|chauffa
 const SUPPLY_WORD = /compteur|raccordement|branchement|arrivee|conduite|coffret|vanne|zahler|anschluss|leitung|absperr/;
 const GAS_COMPOUND = /\bgas-?(?:heizung|heizkessel|kessel|therme|wandtherme|brennwert\w*|brenner|zentralheizung)|\berdgas-?heizung/;
 const GAS_WORD = /\bgaz\b|\bgas\b|\berdgas\b/;
-const OIL = /mazout|fioul|chaudiere (?:au )?fuel|heizol|heizoel|\boe?l[- ]?(?:heizung|kessel|heizkessel|brennwert\w*|tank|feuerung)/;
+const OIL = /mazout|fioul|chaudiere (?:au )?fuel|heizol|heizoel|\boe?l[- ]?(?:heizung|kessel|heizkessel|brennwert\w*|feuerung)/;
 const PELLET_STOVE = /poele a (?:granules|pellets)|pellet-?ofen|pelletkaminofen/;
 const MAIN_HEATING = /chauffage principal|generateur principal|hauptheizung|haupterzeuger/;
 const PELLETS = /pellet|granules|plaquettes (?:forestieres|de bois)|hackschnitzel/;
@@ -96,36 +143,52 @@ const DISTRICT = /reseau de chaleur|chauffage urbain|fernwarme|nahwarme|warmenet
  * un chauffe-eau.
  */
 const ELECTRIC_HEATING =
-  /chauffage (?:direct )?electrique|(?:radiateurs?|convecteurs?|panneaux? rayonnants?) (?:electriques?|elec\b)|chauffage par (?:convecteurs|panneaux rayonnants)|elektro-?(?:direkt)?heizung|elektrische (?:direkt)?heizung|infrarot-?heiz\w*|nachtspeicher\w*|direktheizung|stromdirektheizung/;
-const TOWEL_HEATER = /seche-?serviettes?|handtuch/;
+  /chauffage\s*:?\s*(?:direct |au sol )?electrique|(?:plancher (?:chauffant|rayonnant)|chauffage au sol|fussbodenheizung|flachenheizung)[\s(,:-]*(?:electrique|elektrisch\w*)|elektro-?fussbodenheizung|elektro-?heizk(?:o|oe)rpern?\b|elektrische[rnsm]? heizk(?:o|oe)rpern?\b|\be-heizk(?:o|oe)rpern?\b|elektrische fussbodenheizung|(?:radiateurs?|convecteurs?|panneaux? rayonnants?) (?:electriques?|elec\b)|chauffage par (?:convecteurs|panneaux rayonnants)|elektro-?(?:direkt)?heizung|elektrische (?:direkt)?heizung|infrarot-?heiz\w*|nachtspeicher\w*|direktheizung|stromdirektheizung/;
 const BOILER = /chaudiere|heizkessel|kessel\b|brennwert|\btherme\b|kombitherme|wandtherme/;
 /**
  * Équipement qui part (« Chaudière existante à démonter », « Dépose chaudière », « Kessel Abbruch », « Kessel
  * rückbauen ») : pas celui du projet, quel que soit le bâtiment.
  */
 const REMOVED =
-  /a (?:demonter|deposer|demolir|supprimer|enlever|retirer|remplacer)|demontee?s?\b|deposee?s?\b|\bdepose\b|\bdemontage\b|\bdemolition\b|\babbruch|abzubrechen|\babbau(?:en)?\b|ruckbau|ruckzubauen|zuruckgebaut|entfernen|wird entfernt|entfallt|demontiert/;
+  /a (?:demonter|deposer|demolir|supprimer|enlever|retirer|remplacer)|demontee?s?\b|deposee?s?\b|\bdepose\b|\bdemontage\b|\bdemolition\b|\bdemolie?s?\b|\bsupprimee?s?\b|\babbruch|abzubrechen|\babbau(?:en)?\b|ruckbau|ruckzubauen|zuruckgebaut|entfernen|(?:wird|werden|wurde|wurden) (?:entfernt|ersetzt|abgebaut|abgebrochen|entsorgt)|entfallt|demontier(?:t|en)\b|\babgebaut\b|zu ersetzen|\bersetzen\b|\bentsorg(?:en|t)\b|zu entsorgen|ausser betrieb|\bhors service\b|\benlevee?s?\b|\bretiree?s?\b|stillgelegt|stillzulegen|stilllegen|stilllegung|(?<![a-z0-9]-)\bausbau(?:en)?\b|(?:kessel|heizung|therme|heizkorper|brenner|speicher|boiler|gerat|anlage)-ausbau\b|ausgebaut|auszubauen|\bersetzt\s*$|\bremplacee?s?\s*$/;
 /**
  * Équipement EXISTANT (« Chaudière existante », « Kessel Bestand », « bestehende Gasheizung ») : celui du bâtiment
  * existant. Il compte pour un bâtiment existant ; pour un projet NEUF, ce n'est pas son générateur (engine/newbuild).
  */
+/**
+ * Ce qui n'est PAS dans le projet sans en partir (règle P8) : nié après le nom (« non prévu », « nicht vorgesehen ») ou
+ * seulement en option (« en option », « optional », « evtl. »). Rien n'est lu d'un tel équipement ; l'hypothèse reste.
+ */
+const ABSENT =
+  /\bnon prevue?s?\b|\bpas prevue?s?\b|\bnicht (?:vorgesehen|geplant|vorhanden)\b|\ben option\b|\boption(?:nel(?:le)?s?)?\b|\boptional(?:e[nrsm]?)?\b|\bevtl\b|\beventuell\b|\beventuel(?:le)?s?\b|\bggf\b/;
+/** Négation qui précède le nom (« Pas de radiateurs », « Keine Fußbodenheizung », « Sans VMC », « Ohne WRG »). */
+const NEGATED_START = /^(?:pas (?:de |d')|sans |ohne |kein(?:e[nrsm]?)? |aucune?s? |ni )/;
+/** « sans », « ohne » : ce qui suit n'est pas dans le projet (« KWL ohne WRG », « PAC sans appoint »). */
+const NEGATION_LINK = /^(?:sans|ohne)$/;
 const EXISTING = /\bexistante?s?\b|\bbestand\b|\bbestehende?[nrsm]?\b|\bvorhandene?[nrsm]?\b/;
 /** Équipement existant qu'on GARDE (« Chaudière existante conservée », « Kessel bleibt ») : il fait partie du projet. */
 const KEPT = /\bconservee?s?\b|\bmaintenue?s?\b|\bgardee?s?\b|\bbleibt\b|\bbleiben\b|\bbeibehalten\b|\bweiter genutzt\b/;
 /**
- * Remplacement : « Menuiseries à remplacer par double vitrage », « Kessel ersetzen durch Wärmepumpe » : ce qui suit
- * « par » / « durch » est le NOUVEL élément, celui du projet.
+ * Remplacement : « Menuiseries à remplacer par double vitrage », « Kessel ersetzen durch Wärmepumpe », « Remplacement
+ * chaudière fioul par PAC sol/eau », « Ersatz Ölkessel durch Wärmepumpe » : ce qui suit « par » / « durch » est le
+ * NOUVEL élément, celui du projet.
  */
-const REPLACED_BY = /(?:a remplacer|remplacee?s?|a changer|zu ersetzen|ersetzen|ersetzt)\s+(?:par|durch)\s+/;
+const REPLACED_BY = /(?:a remplacer|remplacee?s?|a changer|zu ersetzen|ersetzen|ersetzt|\b(?:remplacement|ersatz|austausch)\b.*?)\s+(?:par|durch|gegen)\s+/;
 /** « Kessel durch Wärmepumpe ersetzen » : le nouvel élément est entre « durch » et « ersetzen ». */
 const REPLACED_BY_DE = /\bdurch\s+(.+?)\s+(?:zu\s+)?ersetz\w*/;
+/**
+ * Forme ACTIVE (règle P2 bis) : « Neuer Gaskessel ersetzt alten Ölkessel », « PAC air/eau remplace la chaudière
+ * fioul », « Chaudière gaz neuve remplaçant chaudière fioul » : le SUJET est le nouvel élément ; le complément part.
+ * Jamais au passif (« wird ersetzt », « remplacée par ») : c'est alors le nom qui précède qui part.
+ */
+const REPLACES = /(?<!\b(?:wird|werden|ist|sind|zu)\s)\b(?:ersetzt|remplace|remplacent|remplacant|en remplacement|au lieu|a la place|anstelle|anstatt|statt)\b(?!\s+(?:par|durch)\b)(?=\s+\S)/;
 /** Mots outils (articles, prépositions, auxiliaires, « ancien ») : ni un nom d'équipement ni un autre nom. */
 const FUNCTION_WORD =
-  /^(?:a|au|aux|de|du|des|d|la|le|les|l|un|une|en|sur|dans|contre|sous|vers|pres|par|pour|zu|der|die|das|den|dem|des|ein|eine|einen|einem|einer|an|am|ans|auf|zum|zur|im|in|vom|von|uber|unter|bei|beim|fur|wird|werden|ist|sind|alte?[nrsm]?|ancien(?:ne)?s?|actuel(?:le)?s?|nouvea(?:u|ux)|nouvelle?s?|neue?[nrsm]?)$/;
+  /^(?:a|au|aux|de|du|des|d|la|le|les|l|un|une|en|sur|dans|contre|sous|vers|pres|par|pour|zu|der|die|das|den|dem|des|ein|eine|einen|einem|einer|an|am|ans|auf|zum|zur|im|in|vom|von|uber|unter|bei|beim|fur|als|wird|werden|ist|sind|alte?[nrsm]?|ancien(?:ne)?s?|actuel(?:le)?s?|nouvea(?:u|ux)|nouvelle?s?|neue?[nrsm]?)$/;
 /** Mots qui lient deux équipements dans un même morceau (« PAC air/eau avec chaudière à démonter ») : chacun garde ses qualificatifs. */
 const LINK_WORD = /^(?:avec|plus|mit|nebst|ou|oder)$/;
 /** Ce qui précise un équipement sans le nommer (combustible, type) : fait partie de son nom. */
-const EQUIP_ATTRIBUTE = /^(?:gaz|gas|erdgas|fioul|mazout|fuel|granules|pellets?|bois|holz|buches|condensation|basse|temperature|murale?|sol|air|eau|luft|wasser|sole|air\/eau|sol\/eau|luft\/wasser|sole\/wasser|electrique|elektro|elektrisch|thermodynamique|ecs|sanitaire|double|triple|simple|flux|vitrage|vitrages|verglasung|isolierverglasung|fenster|fenetres?|menuiseries?|chassis)$/;
+const EQUIP_ATTRIBUTE = /^(?:chauffante?s?|rayonnante?s?|gaz|gas|erdgas|fioul|mazout|fuel|granules|pellets?|bois|holz|buches|condensation|basse|temperature|murale?|sol|air|eau|luft|wasser|sole|air\/eau|sol\/eau|luft\/wasser|sole\/wasser|electriques?|elektro|elektrische?[nrsm]?|thermodynamique|ecs|sanitaire|double|triple|simple|flux|[a-z0-9-]*vitrages?|[a-z0-9-]*verglasung(?:en)?|fenster|fenetres?|menuiseries?|chassis)$/;
 
 type Found = { kind: EquipmentKind; generator?: HeatGenerator };
 
@@ -134,19 +197,20 @@ function otherGenerator(f: string): Found | null {
   if (GENERATOR_ROOM.test(f)) return null;
   if (PELLET_STOVE.test(f) && !MAIN_HEATING.test(f)) return null;
   if (DISTRICT.test(f)) return { kind: 'district-heating', generator: 'district-heating' };
-  if (ELECTRIC_HEATING.test(f) && !TOWEL_HEATER.test(f)) return { kind: 'electric-heating', generator: 'electric-direct' };
+  // Un chauffage électrique de salle de bains (« Elektroheizkörper Bad », sèche-serviettes) est un appoint, pas le générateur.
+  if (ELECTRIC_HEATING.test(withoutBath(f))) return { kind: 'electric-heating', generator: 'electric-direct' };
   if (WOOD.test(f)) return { kind: 'boiler', generator: 'wood-logs' };
   if (PELLETS.test(f)) return { kind: 'pellets', generator: 'pellets' };
   if (OIL.test(f)) return { kind: 'oil', generator: 'oil-condensing' };
   if (GAS_COMPOUND.test(f) || (GAS_WORD.test(f) && GENERATOR_WORD.test(f) && !SUPPLY_WORD.test(f))) return { kind: 'gas', generator: 'gas-condensing' };
-  if (SUPPLY_WORD.test(f) || /chauffe[- ]eau|chauffage au sol|durchlauf/.test(f)) return null;
+  if (SUPPLY_WORD.test(f) || /chauffe[- ]eau|chauffage (?:au|par le) sol|durchlauf/.test(f)) return null;
   return BOILER.test(f) ? { kind: 'boiler' } : null;
 }
 
 /** Pompe à chaleur nommée par une ligne repliée, avec son type quand il est écrit. */
 function heatPumpOf(f: string): Found | null {
   if (!HEAT_PUMP.test(f)) return null;
-  if (GROUND.test(f)) return { kind: 'heat-pump', generator: 'heat-pump-ground' };
+  if (isGround(f)) return { kind: 'heat-pump', generator: 'heat-pump-ground' };
   if (AIR.test(f)) return { kind: 'heat-pump', generator: 'heat-pump-air' };
   return { kind: 'heat-pump' };
 }
@@ -158,19 +222,22 @@ function heatPumpOf(f: string): Found | null {
  */
 export function writtenHeatPumpType(text: string): HeatGenerator | null {
   const f = fold(text);
-  if (GROUND.test(f)) return 'heat-pump-ground';
+  if (isGround(f)) return 'heat-pump-ground';
   if (AIR.test(f)) return 'heat-pump-air';
   return null;
 }
+
+/** Installation solaire thermique écrite. */
+const SOLAR_THERMAL = /solaire thermique|capteurs? solaires?|circuits? solaires?|panneaux? solaires? thermiques?|chauffe[- ]eau solaire|solarthermie|sonnenkollektor|solarkollektor|\b(?:flach|rohren|vakuum\w*)-?kollektor|\bkollektor(?:en|feld|flache)?\b(?![ -]?(?:fbh|fussboden|heizkreis|verteiler))/;
 
 /** Autres équipements, vocabulaire replié, mots entiers ; le premier reconnu l'emporte. */
 const EQUIP: { kind: EquipmentKind; re: RegExp }[] = [
   { kind: 'ventilation-unit', re: /\bvmc\b|double[- ]flux|simple[- ]flux|(?<!hinter)luftungsgerat|\bkwl\b|wohnraumluftung|komfortluftung|(?<!hinter)luftungsanlage|groupe de ventilation|centrale de ventilation|recuperateur de chaleur/ },
   // Avant le ballon : un chauffe-eau solaire est d'abord une installation solaire thermique.
-  { kind: 'solar-thermal', re: /solaire thermique|capteurs? solaires?|panneaux? solaires? thermiques?|chauffe[- ]eau solaire|solarthermie|sonnenkollektor|\bkollektor/ },
+  { kind: 'solar-thermal', re: SOLAR_THERMAL },
   { kind: 'hot-water-tank', re: /\bboiler\b|ballon|\becs\b|chauffe[- ]eau|warmwasserspeicher|\bww-?speicher|trinkwasserspeicher|pufferspeicher|\bpuffer\b/ },
   { kind: 'photovoltaic', re: /photovolta|\bpv\b|panneaux? pv|solarmodul|pv-anlage|solaranlage/ },
-  { kind: 'stove', re: /\bpoele\b|cheminee|kaminofen|\bofen\b|pellet-?ofen|insert/ },
+  { kind: 'stove', re: /\bpoele\b|cheminee|(?:kamin|holz|schweden|kachel|speicher|grund)ofen|\bofen\b|pellet-?ofen|insert/ },
   { kind: 'cistern', re: /citerne|cuve|\btank\b|regenwasser|zisterne|eau de pluie/ },
 ];
 
@@ -184,15 +251,63 @@ function equipmentOf(f: string): Found[] {
   if (HPWH.test(f)) return [{ kind: 'hot-water-tank' }];
   const hp = heatPumpOf(f);
   const other = otherGenerator(f);
-  if (hp) return other ? [hp, other] : [hp];
-  if (other) return [other];
-  const rule = EQUIP.find((e) => e.re.test(f));
+  // Des capteurs solaires écrits sur la ligne d'un générateur (« PAC, circuit solaire ») comptent aussi.
+  const solar: Found[] = (hp || other) && SOLAR_THERMAL.test(f) ? [{ kind: 'solar-thermal' }] : [];
+  if (hp) return other ? [hp, other, ...solar] : [hp, ...solar];
+  if (other) return [other, ...solar];
+  const rule = EQUIP.find((e) => e.re.test(f) && !(e.kind === 'ventilation-unit' && WATER_RECOVERY.test(f) && !/\bvmc\b|[- ]flux|luftung|\bkwl\b|ventilation/.test(f)));
   return rule ? [{ kind: rule.kind }] : [];
 }
 
+/**
+ * Émission écrite : des radiateurs à eau (règle de prudence P1, P1 bis). En allemand, c'est le DERNIER élément du mot
+ * composé qui dit la chose : « Plattenheizkörper », « Flach-, Kompakt-, Glieder-, Stahl-, Röhren-,
+ * Konvektorheizkörper » sont des radiateurs ; « Heizkörpernische » (une niche), « Heizkörperventil » (une vanne),
+ * « Heizkörperthermostat », « Heizkörper-Anschluss » n'en sont pas. « Heizkoerper » : l'umlaut écrit « oe ».
+ */
+const RADIATOR = /\bradiateurs?\b|heizk(?:o|oe)rpern?\b(?!-[a-z])|heizk(?:o|oe)rperheizung\b|[a-z]*radiator(?:en)?(?:heizung)?\b/;
+/**
+ * Ce qui accompagne un radiateur sans en être un (« Niche radiateur », « Cache-radiateur », « Robinet thermostatique
+ * radiateur », « Tête thermostatique de radiateur »).
+ */
+const RADIATOR_PART =
+  /\b(?:niches?|caches?|robinets?|vannes?|tetes?|supports?|consoles?|thermostats?)[- ](?:thermostatiques? )?(?:(?:de|du|des|pour) )?radiateurs?\b/;
+/**
+ * Radiateur de salle de bains : un accessoire, pas l'émission du logement (P1 bis), avec ou sans trait d'union
+ * (« Badheizkörper », « Bad-Heizkörper », « Handtuchheizkörper », « Radiateur sèche serviette », « Radiateur de salle
+ * de bains », « Designheizkörper Bad »).
+ */
+const WET_ROOM = String.raw`(?:bad|badezimmer|bader|dusche|duschbad|wc|salles? de bains?|salles? d'eau|sdb|sde)`;
+/**
+ * L'accessoire de salle de bains, et lui SEUL (règle P1 bis) : un radiateur nommé d'après elle (« Badheizkörper »,
+ * « Handtuchheizkörper », « sèche-serviettes »), ou un émetteur suivi de la pièce où il est (« Heizkörper im Bad »,
+ * « Radiateur de salle de bains », « Plancher chauffant électrique SdB », « Elektroheizkörper Bad »). Le reste de la
+ * ligne garde son sens : « Heizkörper (außer Bad) », « Radiateurs dans toutes les pièces sauf SdB », « Plancher
+ * chauffant dans la salle de bains et radiateurs », « Elektro-Direktheizung (Bad + Wohnräume) » nomment l'équipement
+ * du logement.
+ */
+const BATH_ACCESSORY = new RegExp(
+  String.raw`\b(?:bad|badezimmer)-?(?:design-?)?heizk(?:o|oe)rpern?\b|\b(?:elektro-?|elektrische[rnsm]?\s+)?handtuch-?[a-z]*|(?:radiateurs?\s+(?:electriques?\s+)?)?seche[- ]?serviettes?(?:\s+electriques?)?` +
+    String.raw`|(?:[a-z-]*heizk(?:o|oe)rpern?|[a-z]*radiator(?:en)?|radiateurs?|convecteurs?|plancher (?:chauffant|rayonnant)|chauffage (?:au|par le) sol|chauffage electrique|[a-z-]*fussbodenheizung|flachenheizung|elektro-?(?:direkt)?heizung|infrarot-?heiz[a-z]*)(?:\s+(?:electriques?|elektrisch\w*|design|decoratifs?))?` +
+    String.raw`(?!\s*\(\s*${WET_ROOM}\s*:)[\s(:-]*(?:(?:im|in|furs?|de la|de|du|des|dans la|dans les|pour la|pour)\s+)?${WET_ROOM}\b(?:\s*(?:\+|und|et|u\.|,|&|\/)\s*${WET_ROOM}\b)*(?!\s*(?:\+|und|et|u\.|,|&|\/)\s*(?!(?:[a-z-]*heizk|radiat|convecteur|plancher|chauffage|[a-z-]*fussboden|flachenheiz|pac\b|[a-z/-]*warmepumpe|wp\b))[a-z])\)?`,
+  'g',
+);
+/** Ligne repliée sans ses accessoires de salle de bains. */
+function withoutBath(f: string): string {
+  return f.replace(BATH_ACCESSORY, ' ');
+}
+/** Radiateurs à eau écrits sur une ligne repliée (accessoires de salle de bains déjà ôtés). */
+function radiatorsWritten(f: string): boolean {
+  // Le radiateur électrique est un générateur : on l'ôte, et ce qui reste dit s'il y a AUSSI des radiateurs à eau.
+  const rest = f.replace(new RegExp(ELECTRIC_HEATING.source, 'g'), ' ').replace(new RegExp(RADIATOR_PART.source, 'g'), ' ');
+  return RADIATOR.test(rest);
+}
+/** Mots d'émission : un nom d'équipement pour les qualificatifs (« Radiateurs existants à déposer »). */
+const EMISSION_WORD = /^(?:radiateurs?|[a-z-]*heizk(?:o|oe)rpern?|[a-z]*radiator(?:en)?|convecteurs?|plancher|fussbodenheizung)$/;
+
 /** Mot (replié) qui nomme un équipement ou un générateur. */
 function isEquipmentWord(w: string): boolean {
-  return GENERATOR_WORD.test(w) || HEAT_PUMP.test(w) || equipmentOf(w).length > 0;
+  return GENERATOR_WORD.test(w) || HEAT_PUMP.test(w) || EMISSION_WORD.test(w) || equipmentOf(w).length > 0;
 }
 
 /** Mot (replié) qui fait partie du nom d'un équipement : le nom lui-même, ou ce qui le précise (combustible, type). */
@@ -206,7 +321,12 @@ interface Qualified {
   removed: boolean;
   existing: boolean;
   kept: boolean;
+  /** Un appoint (« d'appoint », « Zusatz- », « Heizstab ») : pas le générateur du logement (règle P3). */
+  backup: boolean;
 }
+
+/** Appoint (règle de prudence P3) : « appoint », « d'appoint », « Zusatzheizung », « Notheizung », « Heizstab ». */
+const BACKUP = /\bd'appoint\b|\bappoint\b|\bzusatz-?\w*|\bnot-?heiz\w*|\be?-?heizstab\b|\bresistance (?:du |d'un |electrique du )?ballon\b/;
 
 /**
  * Qualificatifs d'un morceau sans lien (« Chaudière gaz existante », « bestehender Gaskessel bleibt », « Chaudière
@@ -216,10 +336,10 @@ interface Qualified {
  * (« Bestand ») : il vaut pour tout le morceau.
  */
 function qualifiersOf(f: string): Qualified {
-  const out: Qualified = { removed: false, existing: false, kept: false };
+  const out: Qualified = { removed: false, existing: false, kept: false, backup: false };
   const tokens = [...f.matchAll(/\S+/g)].map((m) => ({ text: m[0], start: m.index!, end: m.index! + m[0].length }));
   const spans: { start: number; end: number; kind: keyof Qualified }[] = [];
-  for (const [kind, re] of [['removed', REMOVED], ['existing', EXISTING], ['kept', KEPT]] as const) {
+  for (const [kind, re] of [['removed', REMOVED], ['removed', ABSENT], ['existing', EXISTING], ['kept', KEPT], ['backup', BACKUP]] as const) {
     for (const m of f.matchAll(new RegExp(re.source, 'g'))) spans.push({ start: m.index!, end: m.index! + m[0].length, kind });
   }
   if (spans.length === 0) return out;
@@ -256,13 +376,18 @@ const CLAUSE_SPLIT = /(?<!\d),|,(?!\d)|[;()[\]+]|\s[/–-]\s|\s(?:et|und|puis|so
 const WORDS_OF = (re: RegExp): RegExp => new RegExp(re.source, 'g');
 /** L'ancien élément, sous-entendu (« ancienne », « l'ancien », « alter », « die alte ») : un autre que le précédent. */
 const OLD_ONE = /(?:^|\s)(?:l'|die |der |das |den )?(?:ancien(?:ne)?s?|alte[nrsm]?)(?:\s|$)/;
+/** Nom dit NOUVEAU (« Nouvelle chaudière », « chaudière neuve », « neuer Gaskessel »). */
+const NEW_ONE = /\b(?:nouve(?:au|aux|l|lle|lles)|neu(?:f|ve|fs|ves)|neue?[nrsm]?)\b/;
 /** Vrai si un morceau n'est qu'une qualification (« Bestand », « démontage », « conservée ») : il vaut pour le précédent. */
 function qualifierOnly(f: string): boolean {
   const rest = f
     .replace(WORDS_OF(REMOVED), ' ')
+    .replace(WORDS_OF(ABSENT), ' ')
     .replace(WORDS_OF(EXISTING), ' ')
     .replace(WORDS_OF(KEPT), ' ')
-    .replace(/\b(?:a|au|de|la|le|les|du|zu|wird|werden|ist|sind|alte?[nrsm]?|ancien(?:ne)?s?|actuel(?:le)?s?)\b/g, ' ');
+    .replace(WORDS_OF(BACKUP), ' ')
+    .replace(/(?:^|\s)l'/g, ' ')
+    .replace(/\b(?:a|au|de|la|le|les|du|zu|der|die|das|den|dem|wird|werden|ist|sind|alte?[nrsm]?|ancien(?:ne)?s?|actuel(?:le)?s?)\b/g, ' ');
   return !/[a-z]{3,}/.test(rest);
 }
 
@@ -283,30 +408,48 @@ interface ProjectPart {
  * mention de vitrage ou un générateur neuf écrit sur la même ligne reste lu.
  */
 function projectPart(text: string): ProjectPart {
-  type Seg = { raw: string; f: string; removed: boolean; existing: boolean; kept: boolean };
+  type Seg = { raw: string; f: string; removed: boolean; existing: boolean; kept: boolean; backup: boolean };
   const segs: Seg[] = [];
   let replaced = false;
   let dropped = false;
-  const pieces: string[] = [];
-  for (const piece of text.split(CLAUSE_SPLIT)) {
+  // Chaque morceau garde ce qui le sépare du précédent (« ( », « , », « + », « avec », « mit »…).
+  const pieces: { text: string; sep: string }[] = [];
+  const split = text.split(new RegExp(`(${CLAUSE_SPLIT.source})`, 'i'));
+  for (let i = 0; i < split.length; i += 2) {
     // Deux équipements liés (« PAC air/eau avec chaudière à démonter ») : un morceau chacun, chacun ses qualificatifs.
-    const words = (piece ?? '').trim().split(/\s+/);
+    const words = (split[i] ?? '').trim().split(/\s+/);
+    let sep = i === 0 ? '' : (split[i - 1] ?? '').trim();
     let cur: string[] = [];
     for (const w of words) {
-      if (LINK_WORD.test(fold(w)) && cur.length > 0) {
-        pieces.push(cur.join(' '));
+      if ((LINK_WORD.test(fold(w)) || NEGATION_LINK.test(fold(w))) && cur.length > 0) {
+        pieces.push({ text: cur.join(' '), sep });
         cur = [];
+        sep = fold(w);
       } else cur.push(w);
     }
-    if (cur.length > 0) pieces.push(cur.join(' '));
+    if (cur.length > 0) pieces.push({ text: cur.join(' '), sep });
   }
   for (const piece of pieces) {
-    let raw = (piece ?? '').trim();
+    let raw = piece.text.trim();
     if (!raw) continue;
     let f = fold(raw);
     const by = REPLACED_BY.exec(f);
     const de = by ? null : REPLACED_BY_DE.exec(f);
+    const active = by || de ? null : REPLACES.exec(f);
+    if (active) {
+      // Le nouvel élément : le sujet, avant le verbe ; sans sujet dans ce morceau (« (neu, ersetzt Ölkessel) »), il
+      // est dans le morceau précédent, et celui-ci ne nomme que ce qui part.
+      const n = f.slice(0, active.index).split(/\s+/).filter(Boolean).length;
+      f = f.slice(0, active.index).trim();
+      raw = raw.split(/\s+/).slice(0, n).join(' ');
+      replaced = true;
+      if (!f) continue;
+    }
     if (by) {
+      // « Ölkessel, ersetzt durch Wärmepumpe », « Chaudière fioul (remplacée par PAC) » : le morceau commence par le
+      // remplacement ; ce qui part est le nom du morceau PRÉCÉDENT.
+      const before = segs[segs.length - 1];
+      if (before && by.index === 0) before.removed = true;
       // Le nouvel élément : la fin du morceau (même nombre de mots sur le texte brut).
       f = f.slice(by.index + by[0].length).trim();
       raw = raw.split(/\s+/).slice(-f.split(/\s+/).length).join(' ');
@@ -319,24 +462,36 @@ function projectPart(text: string): ProjectPart {
     }
     const q = qualifiersOf(f);
     const kept = q.kept;
-    const seg: Seg = { raw, f, removed: q.removed, existing: q.existing && !kept, kept };
+    // Nié (« Pas de radiateurs », « KWL ohne WRG ») : ce morceau ne nomme rien du projet.
+    const negated = NEGATION_LINK.test(piece.sep) || NEGATED_START.test(f);
+    const seg: Seg = { raw, f, removed: q.removed || negated, existing: q.existing && !kept, kept, backup: q.backup };
     const prev = segs[segs.length - 1];
-    // « Nouvelle chaudière gaz, ancienne à déposer », « Neuer Gaskessel, alter wird entfernt » : le morceau nomme
-    // l'ANCIEN élément, sous-entendu ; il part, sans rien ôter au morceau précédent (le nouveau).
-    if (prev && qualifierOnly(f) && OLD_ONE.test(f)) {
+    // « Nouvelle chaudière gaz, ancienne à déposer », « Neuer Gaskessel, alter wird entfernt » : après un nom dit
+    // NOUVEAU, le morceau nomme l'ANCIEN élément, sous-entendu ; il part, sans rien ôter au nouveau. Sinon
+    // (« Chaudière fioul (ancienne à démonter) », « Ölkessel (alter wird entfernt) ») il qualifie le nom qui précède.
+    if (prev && qualifierOnly(f) && OLD_ONE.test(f) && NEW_ONE.test(prev.f)) {
       dropped = true;
       continue;
     }
+    // Un appoint seul après « avec », « mit », « + » ou une virgule (« PAC sol/eau avec appoint », « Sole/Wasser-
+    // Wärmepumpe, Heizstab », « … – Heizstab ») : c'est un AUTRE élément, l'appoint ; il n'ôte rien au générateur écrit
+    // avant (règle P3 bis). Entre parenthèses (« chaudière gaz (appoint) »), en adjectif (« chaudière gaz, d'appoint »)
+    // ou après un tiret quand il n'est qu'un qualificatif (« Chaudière gaz - appoint »), il qualifie le nom qui précède.
+    if (prev && qualifierOnly(f) && q.backup && !q.removed && !/^[([]$/.test(piece.sep) && !(/^[–-]$/.test(piece.sep) && /^(?:en |d')?appoint\b/.test(f)) && !/^d'appoint\b/.test(f)) continue;
+    // Un appoint nié (« PAC sans appoint », « ohne Heizstab ») : rien ne part, rien n'est ajouté.
+    if (prev && negated && qualifierOnly(f.replace(NEGATED_START, ''))) continue;
     if (prev && qualifierOnly(f)) {
       // « Gaskessel (Bestand) », « Chaudière fioul - démontage », « Chaudière existante (conservée) ».
       prev.removed ||= seg.removed;
+      prev.backup ||= seg.backup;
       prev.kept ||= kept;
       prev.existing = (prev.existing || EXISTING.test(f)) && !prev.kept;
       continue;
     }
     segs.push(seg);
   }
-  const left = segs.filter((s) => !s.removed);
+  // Ce qui part, et un appoint, ne sont pas des équipements du projet.
+  const left = segs.filter((s) => !s.removed && !s.backup);
   const existing = left.some((s) => s.existing && !s.kept && equipmentOf(s.f).length > 0);
   if (!replaced && !dropped && left.length === segs.length) return { f: fold(text), raw: text, existing };
   return { f: left.map((s) => s.f).join(', '), raw: left.map((s) => s.raw).join(', '), existing };
@@ -349,7 +504,7 @@ const NOT_DRAWING: readonly string[] = ['title-block', 'table', 'legend', 'photo
 export function equipmentMentions(lines: readonly SheetLine[], views: readonly ReadView[]): ReadEquipment[] {
   const out: ReadEquipment[] = [];
   for (const l of lines) {
-    if (fold(l.text).length > 60) continue; // une phrase de mentions générales n'est pas un équipement
+    if (fold(l.text).length > 80) continue; // une phrase de mentions générales n'est pas un équipement
     // Une couche de paroi (« Hinterlüftung », « Isolation ») ou un titre de composition n'est pas un équipement.
     if (parseLayer(l.text) || isCompositionHeader(l.text)) continue;
     // Ce qui part (« chaudière existante à démonter ») est écarté ; le reste de la ligne compte.
@@ -467,8 +622,9 @@ export function proposeSystems(eq: readonly ReadEquipment[], views: readonly Rea
   const vent = of('ventilation-unit');
   let ventilation: Read<Ventilation> | null = null;
   if (vent.length > 0) {
-    const f = fold(vent.map((v) => v.raw).join(' '));
-    if (vent.some((v) => isExhaust(fold(v.raw))) || /abluft|extraction/.test(f)) ventilation = read<Ventilation>('exhaust', 0.6, ['equipment-text'], t(lang, 'read.equip.ventExhaust'));
+    const f = vent.map((v) => projectPart(v.raw).f).join(' ');
+    // Simple flux ÉCRITE seulement : une bouche d'extraction ou l'extraction d'une pièce existent aussi en double flux.
+    if (vent.some((v) => exhaustWritten(v.raw))) ventilation = read<Ventilation>('exhaust', 0.6, ['equipment-text'], t(lang, 'read.equip.ventExhaust'));
     else {
       const explicit = BALANCED.test(f);
       ventilation = read<Ventilation>('balanced-hr', explicit ? 0.7 : 0.55, ['equipment-text', ...(explicit ? ['balanced-written'] : [])], t(lang, 'read.equip.ventBalanced'));
@@ -497,13 +653,39 @@ export function differentGenerator(e: Pick<ReadEquipment, 'kind' | 'generator'>,
 
 // ───────────────────────────── Mentions : vitrage, ventilation, générateur, eau chaude ─────────────────────────────
 
-/** Ventilation double flux écrite (« VMC DF », « double-flux », « KWL mit WRG », « Komfortlüftung »). */
-const BALANCED = /double[- ]flux|\bvmc[ -]?df\b|\bkwl\b|kontrollierte wohnraumluftung|komfortluftung|warmeruckgewinnung|\bwrg\b|recuperat(?:eur|ion) de chaleur/;
+/**
+ * Ventilation double flux ÉCRITE (« VMC DF », « double-flux », « KWL mit WRG », « Komfortlüftung », « récupération de
+ * chaleur »). Règle de prudence P6 : « VMC », « KWL », « Lüftung », « ventilation mécanique » seuls ne disent pas le
+ * système (une VMC peut être simple flux) ; il reste une hypothèse.
+ */
+const BALANCED_WORD = /double[- ]flux|\bvmc[ -]?df\b|komfortluftung|warmeruckgewinnung|\bwrg\b|recuperat(?:eur|ion) d(?:e chaleur|'energie)/;
+/** Récupération de chaleur sur les EAUX usées (douche, eaux grises) : rien à voir avec la ventilation. */
+const WATER_RECOVERY = /eaux? (?:grises?|usees?|de douches?)|\bdouches?\b|duschwasser|\bdusch|abwasser|grauwasser/;
+const BALANCED = { test: (f: string): boolean => BALANCED_WORD.test(f) && !WATER_RECOVERY.test(f) };
+/** Récupération de chaleur NIÉE (« KWL ohne WRG », « VMC sans récupération de chaleur ») : une extraction. */
+const NO_HEAT_RECOVERY = /(?:\bsans|\bohne|\bpas de|\bkeine?) (?:recuperat(?:eur|ion) d(?:e chaleur|'energie)|wrg\b|warmeruckgewinnung)/;
 
-/** Ventilation simple flux écrite (« Simple-flux », « VMC SF », « VMC hygroréglable »), jamais si « double flux » est écrit. */
+/** Soufflage ET extraction (« Zu- und Abluftanlage », « Zu-/Abluftanlage ») : pas une simple flux (règle P6 bis). */
+const SUPPLY_AND_EXHAUST = /\bzu(?:luft)?\s*-?\s*(?:\/|und|u\.)\s*-?\s*abluft/;
+/** Pièce ou terminal sur la ligne : un ventilateur de pièce (« Abluftventilator Bad »), pas le système du logement. */
+const ROOM_FAN = /\b(?:bad|wc|du|dusche|kuche|sdb|toilettes?|cuisine)\b|salle (?:de bains?|d'eau)/;
+
+/**
+ * Ventilation simple flux écrite (« Simple-flux », « VMC SF », « VMC hygroréglable », « Abluftanlage »), jamais si
+ * « double flux » est écrit, ni pour une « Zu- und Abluftanlage », ni pour le ventilateur d'une pièce (P6 bis).
+ */
 function isExhaust(f: string): boolean {
-  if (/simple[- ]flux|\bvmc[ -]?sf\b|vmc simple|ventilation (?:mecanique )?par extraction|extraction d'air|abluftanlage|abluftventilator/.test(f)) return true;
+  if (SUPPLY_AND_EXHAUST.test(f)) return false;
+  if (/simple[- ]flux|\bvmc[ -]?sf\b|vmc simple|ventilation (?:mecanique )?par extraction|extraction d'air|abluftanlage/.test(f)) return true;
+  if (/abluftventilator/.test(f)) return !ROOM_FAN.test(f);
   return /vmc hygro/.test(f) && !BALANCED.test(f);
+}
+
+/** Simple flux écrite sur une ligne (texte brut) : dans ce qui est du projet, ou par une récupération de chaleur niée. */
+function exhaustWritten(text: string): boolean {
+  const f = fold(text);
+  if (NO_HEAT_RECOVERY.test(f) && !SUPPLY_AND_EXHAUST.test(f)) return true;
+  return isExhaust(projectPart(text).f);
 }
 
 /**
@@ -546,7 +728,7 @@ function namesVentilationUnit(f: string): boolean {
   if (HEAT_PUMP_MODEL.test(f) && !ventWord) return false;
   if (ADDRESS.test(f) && !ventWord) return false;
   if (VENT_ONLY_MAKERS.test(f)) return modelAfter(f, VENT_ONLY_MAKERS);
-  if (NAME_MAKERS.test(f)) return (ventWord || NAME_MAKER_RANGES.test(f)) && modelAfter(f, NAME_MAKERS);
+  if (NAME_MAKERS.test(f)) return (ventWord || NAME_MAKER_RANGES.test(f)) && (modelAfter(f, NAME_MAKERS) || (ventWord && MODEL_CODE.test(f)));
   // « VMC Q350 », « Ventilation Q450 », « KWL Q600 » : un mot de ventilation et le code d'un modèle.
   if (VENT_WORD.test(f) && MODEL_CODE.test(f)) return true;
   // « Zehnder Q350 » : ComfoAir nommé par son seul code.
@@ -569,32 +751,64 @@ export function namesUnitByCode(text: string): boolean {
 }
 
 /** Mot de débit sur une ligne (« Q 450 m3/h », « débit », « Luftmenge », « Volumenstrom »). */
-const FLOW_WORD = /\bq ?v?\b|\bdebit\b|luftmenge|volumenstrom|luftleistung|luftvolumen/;
+const FLOW_WORD = /\bq ?v?\b|\bdebit\b|luftmenge|volumenstrom|luftleistung|luftvolumen|\b(?:zu|ab)luft\w*\s+(?:gesamt|insgesamt)\b/;
+/** Débit dit de l'installation entière (« débit nominal », « Nennvolumenstrom », « Luftmenge gesamt »). */
+const WHOLE_FLOW = /\b(?:nominal|dimensionnement|total|totale|global|globale|gesamt\w*|insgesamt)\b|nenn\w*|auslegung\w*|\bdebit\b|luftmenge|volumenstrom/;
+/**
+ * Débit d'un terminal ou d'une pièce, pas de l'installation (règle P4) : une bouche, l'extraction ou le soufflage
+ * d'une pièce, Zuluft/Abluft, une vanne, ou un nom de pièce.
+ */
+const TERMINAL_FLOW =
+  /\bbouches?\b|soufflage|insufflation|extraction|\breprise\b|\bzuluft|\babluft|ventil\b|tellerventil|auslass|durchlass|\bgrilles?\b|\bcuisine\b|\bsdb\b|salle (?:de bains?|d'eau)|\bwc\b|toilettes?|sejour|\bchambres?\b|buanderie|cellier|\bbureau\b|\bwohnen\b|wohnzimmer|\bkuche\b|\bbad\b|\bschlafen\b|schlafzimmer|kinderzimmer|\bburo\b|\bflur\b/;
+/** Une hotte n'est jamais la ventilation du logement. */
+const HOOD = /\bhottes?\b|dunstabzug\w*|abzugshaube|recyclage|umluft|\bcuisson\b/;
+/** Un débit de fuite (étanchéité à l'air, n50) n'est pas un débit de ventilation. */
+const LEAK_FLOW = /\bfuites?\b|infiltration|leckage|undicht\w*|\b[nqv] ?50\b|blower/;
+/** Capacité d'un appareil, pas le débit retenu (« max », « jusqu'à », « bis »). */
+const CAPACITY = /\bmax\b|\bmaxi(?:mum|mal)?\b|\bjusqu'a\b|\bbis\b|\bup to\b|≤/;
 
 /**
- * Débit d'air écrit sur une ligne (« VMC double flux, Q 450 m3/h », « Débit 150 m³/h », « Luftmenge 120 m³/h »), en
- * m³/h ; null sans unité de débit, sans mot de ventilation ni de débit, ou hors de 20 à 3000 m³/h.
+ * Débit de l'INSTALLATION écrit sur une ligne (« VMC double flux, Q 450 m3/h », « Débit VMC 140 m³/h », « Luftmenge
+ * gesamt 120 m³/h »), en m³/h. Règle de prudence P4 : null pour le débit d'une bouche ou d'une pièce, d'une hotte,
+ * pour la capacité d'un appareil (« max », « jusqu'à », nombre écrit avec le modèle d'un appareil nommé :
+ * « ComfoAir Q350 (350 m³/h) »), sans mot de ventilation ni de débit, ou hors de 20 à 3000 m³/h. « 1 200 m³/h » est
+ * UN nombre. Dans le doute, rien n'est lu.
  */
 export function writtenAirFlow(text: string): number | null {
   const f = fold(text);
-  const m = /(\d{2,4}(?:[.,]\d+)?)\s*(?:m\s*[3³]|m\^3|cbm)\s*\/\s*h\b/.exec(f);
-  if (!m) return null;
+  // Règle P4 bis : un débit décimal est lu EXACTEMENT (« 139,5 ») ; un nombre collé à une lettre est un code
+  // (« Q350 m3/h ») ; une fourchette (« 120-150 m³/h »), un multiplicateur (« 2 x 150 m³/h ») ou plusieurs débits sur
+  // la ligne : rien n'est lu.
+  const all = [...f.matchAll(/(?<![\d.,a-z])(\d{1,3}(?:[ \u00a0\u202f.']\d{3})+|\d{2,4})(,\d+)?\s*(?:m\s*[3³]|m\^3|cbm)\s*\/\s*h\b/g)];
+  const m = all[0];
+  if (!m || all.length > 1) return null;
+  if (/\d\s*(?:-|–|a|bis|~|x|×|\*)\s*$/.test(f.slice(0, m.index))) return null;
   if (!(VENT_WORD.test(f) || FLOW_WORD.test(f))) return null;
-  const value = Number(m[1]!.replace(',', '.'));
+  if (HOOD.test(f) || CAPACITY.test(f) || LEAK_FLOW.test(f)) return null;
+  const whole = WHOLE_FLOW.test(f);
+  if (TERMINAL_FLOW.test(f) && !/\b(?:total|totale|global|globale|gesamt\w*|insgesamt)\b/.test(f)) return null;
+  // Un appareil nommé sur la ligne : le nombre écrit avec lui est sa capacité, sauf s'il est dit débit.
+  if (namesVentilationUnit(f) && !whole) return null;
+  const value = Number(m[1]!.replace(/[ \u00a0\u202f.']/g, '') + (m[2] ? `.${m[2].slice(1)}` : ''));
   return Number.isFinite(value) && value >= 20 && value <= 3000 ? value : null;
 }
 
 /** Vocabulaire replié, mots entiers ; une ligne peut porter plusieurs mentions (vitrage ET ventilation). */
 const MENTIONS: { topic: ReadSystemMention['topic']; value: string; test: (f: string) => boolean }[] = [
-  { topic: 'glazing', value: 'triple', test: (f) => /triple[- ]vitrage|vitrage triple|\btpl\.?[- ]?vitrage|dreifach|\b3-?fach\b|3-scheiben|dreischeiben/.test(f) },
-  { topic: 'glazing', value: 'double', test: (f) => /double[- ]vitrage|vitrage double|\bdbl\.?[- ]?vitrage|vitrage dbl\b|zweifach|\b2-?fach\b|2-scheiben|zweischeiben|doppelverglasung/.test(f) },
+  { topic: 'glazing', value: 'triple', test: (f) => /triple[- ]vitrage|vitrage (?:isolant )?triple|\btpl\.?[- ]?vitrage|dreifach|\b3-?fach\b|3-scheiben|dreischeiben/.test(f) },
+  { topic: 'glazing', value: 'double', test: (f) => /double[- ]vitrage|vitrage (?:isolant )?double|\bdbl\.?[- ]?vitrage|vitrage dbl\b|zweifach|\b2-?fach\b|2-scheiben|zweischeiben|doppelverglasung/.test(f) },
+  { topic: 'glazing', value: 'single', test: (f) => /simple[- ]vitrage|vitrage simple|einfachverglasung|einscheibenverglasung|\b1-?fach-?verglasung/.test(f) },
   { topic: 'ventilation', value: 'exhaust', test: isExhaust },
   { topic: 'ventilation', value: 'windows', test: (f) => /ventilation naturelle|aeration naturelle|fensterluftung|freie luftung|naturliche luftung|manuelle luftung/.test(f) },
   { topic: 'ventilation', value: 'balanced-hr', test: (f) => BALANCED.test(f) && !isExhaust(f) },
-  { topic: 'heating', value: 'heat-pump-ground', test: (f) => GROUND.test(f) || /sondes? geotherm/.test(f) },
+  { topic: 'heating', value: 'heat-pump-ground', test: (f) => isGround(f) || /sondes? geotherm/.test(f) },
+  // Émission écrite : un plancher chauffant à eau (un plancher chauffant électrique est un générateur ; celui d'une salle
+  // de bains, un appoint).
+  { topic: 'heating', value: 'floor-heating', test: (f) => /plancher chauffant|chauffage (?:au|par le) sol|fussbodenheizung|flachenheizung|\bfbh\b/.test(withoutBath(f)) && !ELECTRIC_HEATING.test(withoutBath(f)) },
   // Émission écrite : des radiateurs (à eau ; un radiateur électrique est un générateur, un sèche-serviettes rien).
-  { topic: 'heating', value: 'radiators', test: (f) => /\bradiateurs?\b|heizkorper|\bradiatoren\b/.test(f) && !ELECTRIC_HEATING.test(f) && !TOWEL_HEATER.test(f) && !/radiateurs? (?:electriques?|elec\b)/.test(f) },
-  { topic: 'heating', value: 'stove', test: (f) => /\bpoele\b|kaminofen|schwedenofen|kachelofen|holzofen|pellet-?ofen/.test(f) && !MAIN_HEATING.test(f) },
+  { topic: 'heating', value: 'radiators', test: (f) => radiatorsWritten(withoutBath(f)) },
+  // Un poêle dit chauffage principal : à granulés, c'est le générateur (otherGenerator) ; sinon la question est posée.
+  { topic: 'heating', value: 'stove', test: (f) => /\bpoele\b|kaminofen|schwedenofen|kachelofen|holzofen|pellet-?ofen/.test(f) && !(MAIN_HEATING.test(f) && PELLET_STOVE.test(f)) },
   { topic: 'hot-water', value: 'heat-pump-water-heater', test: (f) => HPWH.test(f) },
   { topic: 'hot-water', value: 'electric', test: (f) => ELECTRIC_WATER.test(f) && !GAS_WORD.test(f) },
 ];
@@ -648,7 +862,13 @@ export function systemMentions(lines: readonly SheetLine[], views: readonly Read
     const p = part.f;
     if (p.length < 2) continue;
     const base = { raw: l.text.trim(), viewId: view?.id ?? null, page: l.page, at };
-    for (const m of MENTIONS) if (m.test(p)) out.push({ topic: m.topic, value: m.value, ...base });
+    // « KWL ohne WRG », « VMC sans récupération de chaleur » : la récupération est niée ; c'est une extraction.
+    const noRecovery = NO_HEAT_RECOVERY.test(f) && !SUPPLY_AND_EXHAUST.test(f);
+    for (const m of MENTIONS) {
+      const exhaust = m.topic === 'ventilation' && m.value === 'exhaust';
+      if (noRecovery && m.topic === 'ventilation' && m.value === 'balanced-hr') continue;
+      if (m.test(p) || (exhaust && noRecovery)) out.push({ topic: m.topic, value: m.value, ...base });
+    }
     const written = writtenGlazingValue(part.raw);
     if (written) out.push({ topic: 'glazing', value: written.kind, number: written.value, ...base });
     if (namesVentilationUnit(p)) out.push({ topic: 'ventilation', value: 'unit', ...base });

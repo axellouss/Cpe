@@ -170,6 +170,73 @@ Une réponse déjà confirmée par l'utilisateur, ou une question déjà tranch�
 courtes (au plus 120 caractères) hors cartouche, photo et couches de paroi, en français et en allemand ; puis
 `analyzeNewBuild` décide :
 
+**Règle de prudence** (ce que l'outil lit d'une mention écrite, et pourquoi). Une valeur « lu » doit être écrite ou
+dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse reste, étiquetée « hypothèse ».
+
+- *Mot entier.* L'équipement doit être écrit lui-même : « Heizkörpernische » est une niche, « Badheizkörper » ou
+  « sèche-serviettes » un appoint de salle de bains, « Gaszähler » un compteur. Dans un mot composé allemand, c'est le
+  DERNIER élément qui dit la chose : « Plattenheizkörper », « Kompaktheizkörper » sont des radiateurs,
+  « Solewasserwärmepumpe » une pompe à chaleur sol/eau ; « Heizkörperventil », « Heizkörper-Anschluss » n'en sont pas.
+  « Heizkörperheizung », « Röhrenradiator », « Radiatorenheizung » sont des radiateurs. Un umlaut écrit en deux
+  lettres est le même mot (« Waermepumpe », « Heizkoerper », « Lueftungsgeraet »).
+  Un radiateur ou un chauffage électrique de salle de bains (« Radiateur de salle de bains », « Elektroheizkörper
+  Bad », « Heizkörper im Bad », « Infrarotheizung Bad ») est un appoint. Mais seul l'accessoire est écarté, pas la
+  ligne : « Heizkörper (außer Bad) », « Radiateurs dans toutes les pièces sauf SdB », « Radiateurs (SdB :
+  sèche-serviettes) », « Plancher chauffant dans la salle de bains et radiateurs », « Elektro-Direktheizung (Bad +
+  Wohnräume) » nomment l'équipement du logement. Un « Öltank » est un réservoir, pas une chaudière ; un « Kollektor
+  FBH » est la nourrice d'un plancher chauffant, pas un capteur solaire.
+- *Ce qui est nié ou en option n'est pas du projet* : « Pas de radiateurs », « Keine Fußbodenheizung », « Plancher
+  chauffant en option », « Fußbodenheizung optional », « non prévu », « nicht vorgesehen » : rien n'est lu, l'hypothèse
+  reste. « sans », « ohne » nient ce qui suit (« PAC sans appoint »). Une récupération de chaleur niée (« KWL ohne
+  WRG », « VMC sans récupération de chaleur ») dit une extraction : la question de la ventilation est posée.
+- *Ce qui part n'est pas du projet* : à déposer, à démonter, à remplacer, supprimé, démoli, entfernen, wird entfernt,
+  Abbruch, stillgelegt, ausbauen, wird abgebaut, demontieren, entsorgen, außer Betrieb, hors service… avant ou après
+  le nom (un vitrage compris : « Einfachverglasung wird entfernt »), entre parenthèses (« Chaudière fioul (ancienne à démonter) »),
+  même avec un adjectif entre les deux (« Convecteurs électriques existants à déposer »). Après un nom dit nouveau
+  (« Nouvelle chaudière gaz, ancienne à déposer »), « ancienne » désigne l'autre élément, qui part ; le nouveau reste
+  lu. Remplacement : « X remplacé par Y », « Remplacement X par Y », « Ersatz X durch Y » : Y est lu ; à la forme active
+  (« Neuer Gaskessel ersetzt alten Ölkessel », « PAC air/eau remplace la chaudière fioul », « PAC air/eau en
+  remplacement de la chaudière gaz », « … au lieu de … », « … anstelle … »), c'est le sujet qui est lu. « Ölkessel,
+  ersetzt durch Wärmepumpe » : ce qui précède part. « Ausbau » ne dit un démontage que pour un équipement (« Ausbau
+  Ölkessel ») : « DG-Ausbau », « Dachausbau », « Innenausbau » sont un aménagement.
+- *Un appoint n'est pas le générateur* (« d'appoint », « Zusatz- », « Heizstab ») : pas de question « deux
+  générateurs ». Mais il ne retire que lui-même : dans « Sole/Wasser-Wärmepumpe mit Heizstab » ou « PAC air/eau +
+  appoint électrique », la pompe à chaleur est lue. « Chaudière gaz - appoint » : après un tiret, « appoint » qualifie
+  le nom qui précède.
+- *Débit* : un nombre en m³/h n'est le débit de l'installation que si la ligne le dit (« Débit VMC 140 m³/h »,
+  « Nennvolumenstrom »). Bouche, pièce, Zuluft/Abluft, hotte, capacité d'un appareil (« max », « bis », « ComfoAir
+  Q350 (350 m³/h) ») : rien n'est lu. « 1 200 m³/h » est un seul nombre ; « 139,5 m³/h » est lu exactement. Une
+  fourchette (« 120-150 m³/h »), un multiplicateur (« 2 x 150 m³/h »), plusieurs débits sur la ligne, un code
+  d'appareil (« VMC Q350 m3/h ») ou un débit de fuite : rien n'est lu. Un débit écrit entre le débit de
+  dimensionnement et deux fois ce débit est pris, lu, sans question ; hors de cette plage, la question est posée, et la
+  carte ne nie que le débit (la double flux écrite reste lue).
+- *Système* : la double flux n'est lue que si elle est écrite (double flux, WRG, récupération de chaleur) ou si un
+  appareil double flux de la gamme est nommé ; « VMC », « KWL », « Lüftung » seuls la laissent en hypothèse. Une
+  « Zu- und Abluftanlage », « Zuluft- und Abluftanlage » n'est pas une simple flux (avec « mit WRG », c'est la double
+  flux) ; un ventilateur de pièce (« Abluftventilator Bad ») n'est pas le système du logement. Une récupération de
+  chaleur sur les eaux usées (« Duschwasser-WRG », « récupérateur de chaleur sur eaux grises ») n'est pas de la
+  ventilation. Une simple flux qui part (« VMC simple flux remplacée par VMC double flux ») n'est pas lue.
+- *Eau glycolée, Sole* : une pompe à chaleur sol/eau seulement avec une pompe à chaleur ou un captage sur la ligne
+  (pas un puits canadien ni un Erdwärmetauscher, pas un circuit solaire ; une « sonde de température » ne capte rien).
+  Le type ÉCRIT l'emporte sur le fluide : « PAC air/eau monobloc, eau glycolée » reste air/eau.
+- *Émission* : « Radiateurs », « Heizkörper » contredisent le plancher chauffant supposé (question) ; « Plancher
+  chauffant », « Fußbodenheizung », « FBH », « Chauffage par le sol » écrits sont lus (le régime 35/28, non écrit,
+  reste une hypothèse) ; électrique (« Fußbodenheizung elektrisch », « Plancher chauffant (électrique) »), c'est un
+  chauffage électrique direct.
+- *Un texte de source ne dit jamais plus que la planche* : « VMC » seul donne « la planche écrit « VMC », sans dire le
+  système de ventilation » ; « PAC » seule, « sans dire le type de pompe à chaleur ».
+- *Doute sur le générateur, le vitrage ou le système de ventilation* : la question est posée en citant la mention,
+  sans rien préremplir comme « lu ».
+
+Une ligne d'équipement est lue jusqu'à 80 caractères (« Nouvelle chaudière à pellets, ancienne chaudière fioul à
+démonter ») ; au-delà, c'est une phrase de notes générales.
+
+Le vocabulaire est fini : une mention qu'il ne sait pas lire laisse l'hypothèse (étiquetée telle), c'est une limite
+annoncée. Toutes les mentions essayées (1157, dont 6 limites connues, visibles comme tests attendus en échec) sont
+gardées dans un corpus figé (`tests/semantics/corpus/mentions.ts`), jugé
+par `tests/engine/corpus-mentions.test.ts` d'après cette règle : une correction de vocabulaire qui casse un cas voisin
+y échoue.
+
 Tout est comparé sur le texte replié (minuscules, sans accents, « ß » → « ss »), mots entiers ; traits d'union, barres
 et espaces sont équivalents là où l'usage hésite (« air/eau », « air-eau », « Luft/Wasser », « Luft-Wasser »).
 

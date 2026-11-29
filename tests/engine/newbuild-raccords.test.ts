@@ -62,7 +62,8 @@ describe('hypothèse tranchée : sa carte reste disponible, marquée confirmée'
     expect(c.assumed ?? false).toBe(false);
     expect(done.answers.settledAssumptions).toEqual(['ventilation']);
     expect(c.contradiction ?? null).toBeNull();
-    expect(c.question).toBe('Ventilation : confirmée par vous. À modifier ?');
+    // La question dit ce qui est vrai : ici toutes les valeurs ont été confirmées depuis la carte.
+    expect(c.question).toBe('Ventilation — toutes les valeurs confirmées par vous. À modifier ?');
     expect(c.proposal?.value).toBe('balanced-hr');
     expect(c.details.join(' ')).toContain(done.answers.ventilationUnit!);
     expect(asked(doc, done, 'fr').map((d) => d.id)).not.toContain('ventilation');

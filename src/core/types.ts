@@ -658,6 +658,8 @@ export interface ZoneRow {
   /** area × clearHeight (m³). */
   airVolume: number;
   from: Provenance;
+  /** Provenance de la surface nette seule (celle que somme An) ; absente : `from`. */
+  areaFrom?: Provenance;
   storeyId: string | null;
 }
 

@@ -32,7 +32,9 @@ describe('systemMentions', () => {
     expect(found(['VMC double flux'])).toEqual(['ventilation:balanced-hr']);
     expect(found(['VMC simple flux'])).toEqual(['ventilation:exhaust']);
     expect(found(['Ventilation naturelle'])).toEqual(['ventilation:windows']);
-    expect(found(['Lüftungsgerät KWL'])).toEqual(['ventilation:balanced-hr']);
+    // Règle de prudence P6 : « KWL » seul ne dit pas la double flux (elle reste une hypothèse) ; « mit WRG », si.
+    expect(found(['Lüftungsgerät KWL'])).toEqual([]);
+    expect(found(['KWL mit WRG'])).toEqual(['ventilation:balanced-hr']);
     expect(found(['Abluftanlage Bad/WC'])).toEqual(['ventilation:exhaust']);
     expect(found(['Fensterlüftung'])).toEqual(['ventilation:windows']);
   });
@@ -40,7 +42,8 @@ describe('systemMentions', () => {
   it('appareil nommé : fabricant et chiffre sur la ligne ; un nom seul ne suffit pas', () => {
     expect(found(['Zehnder ComfoAir Q450'])).toEqual(['ventilation:unit']);
     expect(found(['Vallox MV 350'])).toEqual(['ventilation:unit']);
-    expect(found(['Helios KWL EC 370'])).toEqual(['ventilation:balanced-hr', 'ventilation:unit']);
+    // L'appareil est nommé ; « KWL » seul ne dit pas la double flux (P6).
+    expect(found(['Helios KWL EC 370'])).toEqual(['ventilation:unit']);
     expect(found(['Zehnder'])).toEqual([]);
   });
 

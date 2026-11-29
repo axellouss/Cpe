@@ -9,6 +9,7 @@
  *  - Une clé « export.tr.* » est la TRADUCTION affichée après un terme allemand (« Anzahl — nombre »).
  *    En allemand elle est vide quand le terme se suffit, ou donne une précision utile.
  */
+import { generatorKeys } from '../engine/messages';
 import { registerMessages, type Dictionary } from '../i18n';
 
 export const EXPORT_MESSAGES: Dictionary = {
@@ -55,18 +56,6 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.enum.buildingType.MFH': 'Immeuble collectif (MFH)',
     'export.enum.occasion.new': 'Bâtiment neuf',
     'export.enum.occasion.existing': 'Bâtiment existant',
-    'export.enum.generator.gas-condensing': 'Chaudière gaz à condensation',
-    'export.enum.generator.gas-low-temp': 'Chaudière gaz basse température',
-    'export.enum.generator.oil-condensing': 'Chaudière fioul (mazout) à condensation',
-    'export.enum.generator.oil-low-temp': 'Chaudière fioul (mazout) basse température',
-    'export.enum.generator.old-boiler': 'Ancienne chaudière standard (température constante)',
-    'export.enum.generator.heat-pump-air': 'Pompe à chaleur air/eau',
-    'export.enum.generator.heat-pump-ground': 'Pompe à chaleur géothermique (sol/eau)',
-    'export.enum.generator.pellets': 'Chaudière à pellets',
-    'export.enum.generator.wood-logs': 'Chaudière à bûches',
-    'export.enum.generator.district-heating': 'Chauffage urbain (réseau de chaleur)',
-    'export.enum.generator.electric-direct': 'Chauffage électrique direct',
-    'export.enum.generator.other': 'Autre système',
     'export.enum.emission.radiators': 'Radiateurs',
     'export.enum.emission.floor-heating': 'Plancher chauffant',
     'export.enum.emission.mixed': 'Radiateurs et plancher chauffant',
@@ -342,7 +331,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.report.sources': 'Plans utilisés',
     'export.report.responsibility.title': "Responsabilité de l'expert",
     'export.report.responsibility.text':
-      "Ce dossier a été préparé avec Plan2CPE, un assistant de relevé. Ce n'est pas un certificat de performance énergétique et il ne remplace pas le calcul de LuxEeB-Tool. Les valeurs lues sur les plans, calculées, proposées par défaut ou estimées sont des propositions : l'expert agréé les vérifie, les corrige au besoin et reste seul responsable des données saisies dans LuxEeB-Tool et du certificat établi.",
+      "Ce dossier a été préparé avec Plan2CPE, un assistant de relevé. Ce n'est pas un certificat de performance énergétique et il ne remplace pas le calcul de LuxEeB-Tool. Les valeurs lues sur les plans, calculées, supposées par l'outil (hypothèses) ou estimées sont des propositions : l'expert agréé les vérifie, les corrige au besoin et reste seul responsable des données saisies dans LuxEeB-Tool et du certificat établi.",
     'export.report.section.project': 'Données du projet',
     'export.report.section.totals': 'Grandeurs principales',
     'export.report.section.assumptions': 'Hypothèses',
@@ -357,7 +346,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.report.section.legend': 'Légende des provenances',
     'export.report.section.signature': "Visa de l'expert",
     'export.report.legend.intro': 'Chaque valeur porte une étiquette qui dit d’où elle vient.',
-    'export.report.legend.attention': 'Les valeurs « défaut » et « estimé » doivent être confirmées ou remplacées avant la saisie.',
+    'export.report.legend.attention': 'Les valeurs « hypothèse » et « estimé » doivent être confirmées ou remplacées avant la saisie.',
     'export.report.empty': 'Aucune ligne.',
     'export.report.noFindings': 'Aucune remarque.',
     'export.report.finding.fallback': 'Contrôle « {code} »',
@@ -443,7 +432,9 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.dossier.fxTool': 'Fx = 1,00 contre l’air extérieur : valeur fixée par LuxEeB-Tool',
     'export.dossier.hoursTool': 'Fixé par l’outil : une ventilation de logement fonctionne 24 h sur 24',
     'export.dossier.n50Tool': 'n50 = 0,6 : valeur que l’outil associe à l’option « classe A+ ou A avec ventilation »',
+    'export.dossier.zoneUser': 'Somme des pièces : {area} m² comptés par vous, le reste lu sur la planche',
     'export.dossier.toChoose': 'À choisir dans LuxEeB-Tool : aucune valeur proposée pour ce générateur',
+    'export.dossier.toChooseTemps': 'À choisir dans LuxEeB-Tool : aucun régime proposé pour cette émission ({emission})',
     'export.dossier.lambdaMissing': 'λ à choisir dans la base de matériaux de LuxEeB-Tool',
     'export.dossier.uwMissing': 'Uw à saisir : une valeur du calcul manque (Ug, Uf ou Ψg)',
     'export.dossier.fensterTypGuess': 'Supposé d’après la largeur : un seul champ vitré (einfach) ou plusieurs (mehrfach) — à vérifier',
@@ -551,18 +542,6 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.enum.buildingType.MFH': 'Mehrfamilienhaus (MFH)',
     'export.enum.occasion.new': 'Neubau',
     'export.enum.occasion.existing': 'Bestandsgebäude',
-    'export.enum.generator.gas-condensing': 'Gas-Brennwertkessel',
-    'export.enum.generator.gas-low-temp': 'Gas-Niedertemperaturkessel',
-    'export.enum.generator.oil-condensing': 'Öl-Brennwertkessel',
-    'export.enum.generator.oil-low-temp': 'Öl-Niedertemperaturkessel',
-    'export.enum.generator.old-boiler': 'Alter Standardkessel (Konstanttemperatur)',
-    'export.enum.generator.heat-pump-air': 'Luft-Wasser-Wärmepumpe',
-    'export.enum.generator.heat-pump-ground': 'Erdwärmepumpe (Sole/Wasser)',
-    'export.enum.generator.pellets': 'Pelletkessel',
-    'export.enum.generator.wood-logs': 'Stückholzkessel',
-    'export.enum.generator.district-heating': 'Fern- oder Nahwärme',
-    'export.enum.generator.electric-direct': 'Elektro-Direktheizung',
-    'export.enum.generator.other': 'Anderes System',
     'export.enum.emission.radiators': 'Heizkörper',
     'export.enum.emission.floor-heating': 'Fußbodenheizung',
     'export.enum.emission.mixed': 'Heizkörper und Fußbodenheizung',
@@ -836,7 +815,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.report.sources': 'Verwendete Pläne',
     'export.report.responsibility.title': 'Verantwortung des Experten',
     'export.report.responsibility.text':
-      'Dieses Dossier wurde mit Plan2CPE erstellt, einer Hilfe für das Aufmaß. Es ist kein Energiepass und ersetzt nicht die Berechnung des LuxEeB-Tools. Aus Plänen gelesene, berechnete, als Standard vorgeschlagene oder geschätzte Werte sind Vorschläge: Der zugelassene Experte prüft sie, korrigiert sie bei Bedarf und bleibt allein verantwortlich für die im LuxEeB-Tool eingegebenen Daten und den ausgestellten Energiepass.',
+      'Dieses Dossier wurde mit Plan2CPE erstellt, einer Hilfe für das Aufmaß. Es ist kein Energiepass und ersetzt nicht die Berechnung des LuxEeB-Tools. Aus Plänen gelesene, berechnete, vom Tool angenommene (Annahmen) oder geschätzte Werte sind Vorschläge: Der zugelassene Experte prüft sie, korrigiert sie bei Bedarf und bleibt allein verantwortlich für die im LuxEeB-Tool eingegebenen Daten und den ausgestellten Energiepass.',
     'export.report.section.project': 'Projektdaten',
     'export.report.section.totals': 'Hauptkennwerte',
     'export.report.section.assumptions': 'Annahmen',
@@ -851,7 +830,7 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.report.section.legend': 'Legende der Herkunftsangaben',
     'export.report.section.signature': 'Sichtvermerk des Experten',
     'export.report.legend.intro': 'Jeder Wert trägt ein Etikett, das seine Herkunft nennt.',
-    'export.report.legend.attention': 'Werte mit „Standard“ und „geschätzt“ sind vor der Eingabe zu bestätigen oder zu ersetzen.',
+    'export.report.legend.attention': 'Werte mit „Annahme“ und „geschätzt“ sind vor der Eingabe zu bestätigen oder zu ersetzen.',
     'export.report.empty': 'Keine Zeilen.',
     'export.report.noFindings': 'Keine Hinweise.',
     'export.report.finding.fallback': 'Prüfung „{code}“',
@@ -937,7 +916,9 @@ export const EXPORT_MESSAGES: Dictionary = {
     'export.dossier.fxTool': 'Fx = 1,00 gegen Außenluft: von LuxEeB-Tool festgelegt',
     'export.dossier.hoursTool': 'Vom Tool festgelegt: eine Wohnungslüftung läuft 24 Stunden am Tag',
     'export.dossier.n50Tool': 'n50 = 0,6: Wert, den das Werkzeug der Option „Klasse A+ oder A mit Lüftung“ zuordnet',
+    'export.dossier.zoneUser': 'Summe der Räume: {area} m² von Ihnen gezählt, der Rest aus dem Plan gelesen',
     'export.dossier.toChoose': 'Im LuxEeB-Tool wählen: für diesen Wärmeerzeuger kein Wert vorgeschlagen',
+    'export.dossier.toChooseTemps': 'Im LuxEeB-Tool wählen: für diese Wärmeübergabe ({emission}) keine Temperaturen vorgeschlagen',
     'export.dossier.lambdaMissing': 'λ in der Materialdatenbank von LuxEeB-Tool wählen',
     'export.dossier.uwMissing': 'Uw einzutragen: ein Wert für die Berechnung fehlt (Ug, Uf oder Ψg)',
     'export.dossier.fensterTypGuess': 'Nach der Breite angenommen: ein Glasfeld (einfach) oder mehrere (mehrfach) — prüfen',
@@ -1004,4 +985,6 @@ export const EXPORT_MESSAGES: Dictionary = {
   },
 };
 
+// Un seul libellé par générateur, partout (engine/messages GENERATOR_LABELS).
+for (const lang of ['fr', 'de'] as const) Object.assign(EXPORT_MESSAGES[lang], generatorKeys(lang, 'export.enum.generator.'));
 registerMessages(EXPORT_MESSAGES);

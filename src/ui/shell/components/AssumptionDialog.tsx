@@ -56,7 +56,8 @@ function AssumptionCard({ card }: { card: NonNullable<ReturnType<typeof selectAs
     >
       <article className="dcard dcard--assumed" data-testid="assumption-card" data-doubt={card.id}>
         <p className="dcard__assumed-lead" data-testid="assumption-lead">
-          <TrustBadge trust={card.confirmed ? 'user' : 'assumption'} assumed />
+          {/* « vous » seulement si plus rien n'est supposé (la question dit ce qui a été saisi, ce qui reste supposé). */}
+          <TrustBadge trust={card.confirmed && (card.review?.assumed ?? 0) === 0 ? 'user' : 'assumption'} assumed />
           <span>{tr(card.confirmed ? 'shell.assume.leadConfirmed' : 'shell.assume.lead')}</span>
         </p>
         <h3 className="dcard__question dcard__question--small">{card.question}</h3>

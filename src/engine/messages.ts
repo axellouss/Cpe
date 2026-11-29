@@ -8,6 +8,48 @@
 import type { Finding, Lang } from '../core/types';
 import { registerMessages, t, type Dictionary } from '../i18n';
 
+/**
+ * LE libellé de chaque générateur de chaleur (FR / DE), le même partout : écran « lu », cartes et questions, dossier,
+ * CSV, rapport, guide. Les dictionnaires du moteur, des exports et de l'interface en sont tirés (aucune copie à part).
+ */
+export const GENERATOR_LABELS: Readonly<Record<Lang, Readonly<Record<string, string>>>> = {
+  fr: {
+    'gas-condensing': 'Chaudière gaz à condensation',
+    'gas-low-temp': 'Chaudière gaz basse température',
+    'oil-condensing': 'Chaudière fioul (mazout) à condensation',
+    'oil-low-temp': 'Chaudière fioul (mazout) basse température',
+    'old-boiler': 'Ancienne chaudière standard (température constante)',
+    'heat-pump-air': 'Pompe à chaleur air/eau',
+    'heat-pump-ground': 'Pompe à chaleur géothermique (sol/eau)',
+    'pellets': 'Chaudière à pellets',
+    'wood-logs': 'Chaudière à bûches',
+    'district-heating': 'Chauffage urbain (réseau de chaleur)',
+    'electric-direct': 'Chauffage électrique direct',
+    'other': 'Autre système',
+  },
+  de: {
+    'gas-condensing': 'Gas-Brennwertkessel',
+    'gas-low-temp': 'Gas-Niedertemperaturkessel',
+    'oil-condensing': 'Öl-Brennwertkessel',
+    'oil-low-temp': 'Öl-Niedertemperaturkessel',
+    'old-boiler': 'Alter Standardkessel (Konstanttemperatur)',
+    'heat-pump-air': 'Luft-Wasser-Wärmepumpe',
+    'heat-pump-ground': 'Erdwärmepumpe (Sole/Wasser)',
+    'pellets': 'Pelletkessel',
+    'wood-logs': 'Stückholzkessel',
+    'district-heating': 'Fern- oder Nahwärme',
+    'electric-direct': 'Elektro-Direktheizung',
+    'other': 'Anderes System',
+  },
+};
+
+/** Clés `<prefix><générateur>` tirées de GENERATOR_LABELS ; `lower` : en tête minuscule (dans une phrase, en français). */
+export function generatorKeys(lang: Lang, prefix: string, lower = false): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [g, label] of Object.entries(GENERATOR_LABELS[lang])) out[`${prefix}${g}`] = lower && lang === 'fr' ? label.charAt(0).toLowerCase() + label.slice(1) : label;
+  return out;
+}
+
 /** Tous les codes de contrôle que le moteur peut émettre. */
 export const FINDING_CODES = [
   'model.noStorey',
@@ -456,7 +498,6 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.new': 'Construction neuve',
     'doubt.option.existing': 'Bâtiment existant',
     'doubt.option.one-side': 'Accolé d’un côté (einseitig angebaut)',
-    'doubt.option.other': 'Autre : à choisir dans LuxEeB-Tool',
     'doubt.option.flat': 'Toiture plate',
     'doubt.option.pitched': 'Toiture inclinée, combles chauffés',
     'doubt.option.attic': 'Comble non chauffé',
@@ -464,6 +505,7 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.basement-unheated': 'Sous-sol non chauffé',
     'doubt.option.basement-heated': 'Sous-sol chauffé',
     'doubt.option.unheated': 'Non chauffé',
+    'doubt.option.other': 'Autre : à choisir dans LuxEeB-Tool',
     'doubt.option.heated': 'Chauffé',
     'doubt.option.windows': 'Par les fenêtres',
     'doubt.option.exhaust': 'Simple flux',
@@ -477,18 +519,6 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.none': 'Aucun',
     'doubt.option.pv': 'Photovoltaïque',
     'doubt.option.solar-thermal': 'Solaire thermique',
-    'doubt.generator.heat-pump-air': 'pompe à chaleur air/eau',
-    'doubt.generator.heat-pump-ground': 'pompe à chaleur sol/eau',
-    'doubt.generator.gas-condensing': 'chaudière gaz à condensation',
-    'doubt.generator.oil-condensing': 'chaudière fioul à condensation',
-    'doubt.generator.pellets': 'chaudière à granulés',
-    'doubt.generator.district-heating': 'réseau de chaleur',
-    'doubt.generator.other': 'autre générateur',
-    'doubt.option.heat-pump-air': 'Pompe à chaleur air/eau',
-    'doubt.option.heat-pump-ground': 'Pompe à chaleur sol/eau',
-    'doubt.option.gas-condensing': 'Chaudière gaz à condensation',
-    'doubt.option.pellets': 'Chaudière à granulés',
-    'doubt.option.district-heating': 'Réseau de chaleur',
   },
   de: {
     'doubt.unknown.source': 'Annahme des Werkzeugs: Antwort „weiß nicht“, vor der Unterschrift bestätigen',
@@ -583,7 +613,6 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.new': 'Neubau',
     'doubt.option.existing': 'Bestandsgebäude',
     'doubt.option.one-side': 'Einseitig angebaut',
-    'doubt.option.other': 'Andere: in LuxEeB-Tool wählen',
     'doubt.option.flat': 'Flachdach',
     'doubt.option.pitched': 'Steildach, Dachgeschoss beheizt',
     'doubt.option.attic': 'Unbeheizter Dachraum',
@@ -591,6 +620,7 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.basement-unheated': 'Unbeheizter Keller',
     'doubt.option.basement-heated': 'Beheizter Keller',
     'doubt.option.unheated': 'Unbeheizt',
+    'doubt.option.other': 'Andere: in LuxEeB-Tool wählen',
     'doubt.option.heated': 'Beheizt',
     'doubt.option.windows': 'Fensterlüftung',
     'doubt.option.exhaust': 'Abluftanlage',
@@ -604,21 +634,14 @@ export const DOUBT_MESSAGES: Dictionary = {
     'doubt.option.none': 'Keine',
     'doubt.option.pv': 'Photovoltaik',
     'doubt.option.solar-thermal': 'Solarthermie',
-    'doubt.generator.heat-pump-air': 'Luft-Wasser-Wärmepumpe',
-    'doubt.generator.heat-pump-ground': 'Sole-Wasser-Wärmepumpe',
-    'doubt.generator.gas-condensing': 'Gas-Brennwertkessel',
-    'doubt.generator.oil-condensing': 'Öl-Brennwertkessel',
-    'doubt.generator.pellets': 'Pelletkessel',
-    'doubt.generator.district-heating': 'Fernwärme',
-    'doubt.generator.other': 'anderer Erzeuger',
-    'doubt.option.heat-pump-air': 'Luft-Wasser-Wärmepumpe',
-    'doubt.option.heat-pump-ground': 'Sole-Wasser-Wärmepumpe',
-    'doubt.option.gas-condensing': 'Gas-Brennwertkessel',
-    'doubt.option.pellets': 'Pelletkessel',
-    'doubt.option.district-heating': 'Fernwärme',
   },
 };
 
+// Un seul libellé par générateur, partout ; « Autre » reste le choix générique des questions (« à choisir dans LuxEeB-Tool »).
+for (const lang of ['fr', 'de'] as const) {
+  const { 'doubt.option.other': _other, ...options } = generatorKeys(lang, 'doubt.option.');
+  Object.assign(DOUBT_MESSAGES[lang], options, generatorKeys(lang, 'doubt.generator.', true));
+}
 registerMessages(DOUBT_MESSAGES);
 
 /** Projet construit automatiquement à partir d'une planche (engine/auto) : sources citées et remarques. */

@@ -64,7 +64,9 @@ describe('générateur nommé : lequel', () => {
   });
 
   it('une ligne qui nomme une pompe à chaleur ET une chaudière donne les deux', () => {
-    expect(kinds('PAC + chaudière gaz (appoint)')).toEqual(['heat-pump', 'gas/gas-condensing']);
+    expect(kinds('PAC + chaudière gaz')).toEqual(['heat-pump', 'gas/gas-condensing']);
+    // Règle de prudence P3 : une chaudière dite d'appoint n'est pas un générateur du logement.
+    expect(kinds('PAC + chaudière gaz (appoint)')).toEqual(['heat-pump']);
     expect(kinds('Wärmepumpe mit Gaskessel')).toEqual(['heat-pump', 'gas/gas-condensing']);
   });
 

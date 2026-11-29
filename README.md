@@ -294,6 +294,18 @@ autre générateur, un autre vitrage ou une autre ventilation).
 Deux générateurs écrits : le générateur reste « à saisir », avec le lien vers sa question, sur l'écran « lu » comme
 dans le dossier.
 
+**Règle de prudence.** « lu » veut dire écrit ou dessiné sur la planche, jamais deviné. Le mot doit être écrit
+lui-même ; dans un mot composé allemand, c'est le dernier élément qui compte (« Plattenheizkörper » est un radiateur,
+« Heizkörpernische » une niche) ; ce qui part (« à déposer », « wird entfernt ») et un appoint ne sont pas du projet,
+mais un appoint n'efface pas le générateur écrit à côté (« Wärmepumpe mit Heizstab ») ; ce qui est nié ou en option
+(« Pas de radiateurs », « Fußbodenheizung optional ») n'est pas lu ; un accessoire de salle de bains (« Heizkörper im
+Bad ») n'est pas l'émission du logement, mais n'efface pas le reste de la ligne (« Heizkörper (außer Bad) ») ; un débit en m³/h n'est celui
+de l'installation que si la ligne le dit (pas une bouche, une pièce, une hotte, une fourchette ni la capacité d'un
+appareil), il est lu exactement, et pris sans question s'il est plausible (du débit de dimensionnement au double) ;
+« VMC » seul ne dit pas la double flux, et la source le dit (« sans dire le système de ventilation »). Dans le doute, rien n'est lu : l'hypothèse reste, étiquetée
+« hypothèse », ou la question est posée en citant la mention. Détail : docs/lecture-automatique.md (étape 9 bis) ; les
+mentions essayées sont gardées dans un corpus de tests figé.
+
 **Ce qui reste demandé sur une planche neuve sans contradiction** : surfaces sans étiquette (s'il y en a), matériaux,
 ponts thermiques, convention des hauteurs de baies (si plan et façade diffèrent), et les énergies renouvelables quand
 la planche n'a pas de plan de toiture.

@@ -367,7 +367,7 @@ describe.each(['A1', 'A2', 'P2'] as const)('planche %s lue : hypothèses de cons
     const vent = d.sections.find((s) => s.key === 'ventilation')!;
     expect(vent.fields.find((f) => f.key === 'unit')!.value).toMatchObject({ text: p.answers.ventilationUnit, from: 'default' });
     // Planche A1 : « PAC » dessinée dehors et « Boiler » dans le local technique confirment l'hypothèse du chauffage.
-    if (key === 'A1') expect(p.answers.proposed!['heatGenerator']!.source).toMatch(/confirmée par la planche : « PAC »/);
+    if (key === 'A1') expect(p.answers.proposed!['heatGenerator']!.source).toMatch(/la planche écrit « PAC ».*, sans dire le type de pompe à chaleur/);
   });
 
   it('le même document, pour un bâtiment existant : les questions restent', async () => {

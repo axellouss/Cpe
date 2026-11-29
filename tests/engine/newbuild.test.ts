@@ -101,7 +101,8 @@ describe('construction neuve : hypothèses appliquées sans question', () => {
     const p = build(doc, 'fr');
     const a = p.answers.proposed!;
     expect(a['heatGenerator']!.confidence).toBeGreaterThan(0);
-    expect(a['heatGenerator']!.source).toMatch(/confirmée par la planche : « PAC »/);
+    // « PAC » ne dit pas le type (règle P10) : la source cite la mention et ce qu'elle ne dit pas.
+    expect(a['heatGenerator']!.source).toMatch(/^Hypothèse de construction neuve : la planche écrit « PAC ».*, sans dire le type de pompe à chaleur$/);
     // « Triple vitrage » écrit tel quel : la génération des fenêtres est lue, et sa source le dit.
     expect(a['windowGeneration']!.source).toMatch(/^Lu sur la planche : « Triple vitrage »/);
     expect(a['windowGeneration']!.read).toBe(true);
@@ -234,7 +235,8 @@ describe('contradictions lues sur la planche : la question est posée, avec ce q
     const doc = docOf('planche_A1_archicad', (x) => writeOnPlan(x, { topic: 'glazing', value: 'ug', number: 0.5, raw: 'Ug = 0,5' }));
     const p = build(doc, 'fr');
     expect(cards(doc, p, 'fr').map((x) => x.id)).toContain('windows');
-    expect(p.answers.proposed!['windowGeneration']!.source).toMatch(/confirmée par la planche/);
+    // Un Ug ne dit pas le vitrage (règle P10) : la source cite « Ug = 0,5 » et dit que le vitrage reste supposé.
+    expect(p.answers.proposed!['windowGeneration']!.source).toMatch(/la planche écrit « Ug = 0,5 ».*, sans dire le vitrage$/);
   });
 
   it.each([
@@ -272,8 +274,9 @@ describe('contradictions lues sur la planche : la question est posée, avec ce q
   });
 
   it.each([
-    ['planche_A1_archicad', 'Sondes géothermiques', /pompe à chaleur sol\/eau/],
-    ['planche_A2_de_titres_dessus', 'Erdwärmesonde', /Sole-Wasser-Wärmepumpe/],
+    // Un seul libellé par générateur, partout (le même qu'au dossier).
+    ['planche_A1_archicad', 'Sondes géothermiques', /pompe à chaleur géothermique \(sol\/eau\)/],
+    ['planche_A2_de_titres_dessus', 'Erdwärmesonde', /Erdwärmepumpe \(Sole\/Wasser\)/],
   ] as const)('générateur %s : « %s »', (name, raw, text) => {
     const { d } = contradicted('heating', name, (doc) => writeOnPlan(doc, { topic: 'heating', value: 'heat-pump-ground', raw }));
     expect(d.contradiction).toMatch(text);

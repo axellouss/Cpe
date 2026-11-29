@@ -527,6 +527,15 @@ const HANDLERS: Record<DoubtId, Handler> = {
     if (fields) {
       // Le triple vitrage supposé n'est pas touché par une saisie de valeurs : il reste une hypothèse.
       s.project.model = applyWindowCardValues(s.project.model, fields);
+      // Une valeur VIDÉE par l'utilisateur est sa décision (« vous ») : notée, pour que chaque ligne le dise.
+      if (s.mode === 'user') {
+        const a = s.project.answers;
+        for (const k of ['ug', 'uf', 'g', 'frame'] as const) {
+          if (!own(fields, k) || fields[k] === undefined) continue;
+          if (fields[k] === null) markClearedByUser(a, `window.${k}`);
+          else unmarkClearedByUser(a, `window.${k}`);
+        }
+      }
       return true;
     }
     // Construction neuve dont la planche contredit le triple vitrage (question, pas carte) : valider sans saisir ne
@@ -655,7 +664,10 @@ const HANDLERS: Record<DoubtId, Handler> = {
           continue;
         }
         const supposed = isNewBuildAssumed(a, k) || a.proposed?.[k]?.tool === true;
-        if (!pumpChosen && (k === 'heatEmission' || k === 'emissionTemps') && supposed) {
+        // Le régime supposé (35/28) est celui d'un plancher chauffant : avec une autre émission (radiateurs choisis
+        // par vous), il ne vaut plus — vide, « à saisir », comme quand les radiateurs sont lus sur la planche.
+        const otherEmission = k === 'emissionTemps' && a.heatEmission !== null && a.heatEmission !== undefined && a.heatEmission !== 'floor-heating';
+        if (((!pumpChosen && (k === 'heatEmission' || k === 'emissionTemps')) || otherEmission) && supposed) {
           a[k] = null;
           dropProposal(a, k);
         }
@@ -663,7 +675,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
       const usual = t(s.lang, 'doubt.suggested.source');
       if (pumpChosen) {
         suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
-        suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
+        // Retour au plancher chauffant sans régime saisi : le régime d'usage revient (hypothèse).
+        if (a.heatEmission === 'floor-heating') suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
       }
       suggestAnswer(s, 'hotWater', 'with-heating', 0, usual, true);
       suggestAnswer(s, 'hotWaterStorageInside', true, 0, usual, true);

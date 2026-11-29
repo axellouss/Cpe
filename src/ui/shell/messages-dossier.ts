@@ -16,8 +16,8 @@ export const DOSSIER_MESSAGES: Dictionary = {
     'ui.dossier.figures.title': 'Chiffres clés',
     'ui.dossier.figures.windows': 'Fenêtres',
     // ── Confiance d'une ligne ──
-    'ui.dossier.trust.partOne': '{trust} · dont 1 valeur supposée',
-    'ui.dossier.trust.partMany': '{trust} · dont {count} valeurs supposées',
+    'ui.dossier.trust.partOne': '{trust}\u00a0·\u00a0dont 1 valeur supposée',
+    'ui.dossier.trust.partMany': '{trust}\u00a0·\u00a0dont {count} valeurs supposées',
     'ui.dossier.trust.partOne.title': 'Mesuré ou lu sur la planche ; une valeur de la ligne est une valeur d’usage, à confirmer.',
     'ui.dossier.trust.partMany.title': 'Mesuré ou lu sur la planche ; {count} valeurs de la ligne sont des valeurs d’usage, à confirmer.',
     // ── À vérifier ──
@@ -47,8 +47,8 @@ export const DOSSIER_MESSAGES: Dictionary = {
   de: {
     'ui.dossier.figures.title': 'Kennzahlen',
     'ui.dossier.figures.windows': 'Fenster',
-    'ui.dossier.trust.partOne': '{trust} · davon 1 Wert angenommen',
-    'ui.dossier.trust.partMany': '{trust} · davon {count} Werte angenommen',
+    'ui.dossier.trust.partOne': '{trust}\u00a0·\u00a0davon 1 Wert angenommen',
+    'ui.dossier.trust.partMany': '{trust}\u00a0·\u00a0davon {count} Werte angenommen',
     'ui.dossier.trust.partOne.title': 'Auf dem Planblatt gemessen oder gelesen; ein Wert der Zeile ist ein üblicher Wert, zu bestätigen.',
     'ui.dossier.trust.partMany.title': 'Auf dem Planblatt gemessen oder gelesen; {count} Werte der Zeile sind übliche Werte, zu bestätigen.',
     'ui.dossier.check.values': 'Zu bestätigende Werte',

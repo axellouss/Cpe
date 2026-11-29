@@ -453,11 +453,13 @@ export type TextPlace = 'center' | 'outside' | 'unheated' | Vec2;
  * Écrit des TEXTES sur le premier plan d'étage et les fait lire par le vrai vocabulaire (semantics/equipment :
  * équipements, installations proposées, mentions) : ce que rendrait le lecteur d'une planche portant ces textes.
  */
-export function writeTextsOnPlan(doc: PlanDocument, items: readonly { text: string; place?: TextPlace }[], lang: 'fr' | 'de' = 'fr'): PlanDocument {
+export function writeTextsOnPlan(doc: PlanDocument, items: readonly { text: string; place?: TextPlace; view?: number }[], lang: 'fr' | 'de' = 'fr'): PlanDocument {
   const reading = doc.reading!;
-  const view = reading.views.find((v) => v.kind === 'floor-plan')!;
-  const b = view.buildingBox ?? view.box;
+  const plans = reading.views.filter((v) => v.kind === 'floor-plan');
   const lines: SheetLine[] = items.map((it, i) => {
+    // `view` : rang du plan (0 : le premier), le dernier plan s'il n'y en a pas autant.
+    const view = plans[Math.min(it.view ?? 0, plans.length - 1)]!;
+    const b = view.buildingBox ?? view.box;
     const place = it.place ?? 'center';
     let p: Vec2;
     if (place === 'center') p = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 + i * 0.01 };

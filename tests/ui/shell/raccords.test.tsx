@@ -166,12 +166,13 @@ describe('chauffage et menuiseries : seul ce que l’utilisateur touche devient 
     const a = answers(m);
     expect(a.heatEmission).toBe('radiators');
     expect(a.proposed?.['heatEmission']).toBeUndefined();
-    for (const k of ['emissionTemps', 'hotWater', 'hotWaterStorageInside'] as const) expect(isNewBuildAssumed(a, k)).toBe(true);
-    expect(a.emissionTemps).toBe('35/28');
+    for (const k of ['hotWater', 'hotWaterStorageInside'] as const) expect(isNewBuildAssumed(a, k)).toBe(true);
+    // Le régime 35/28 supposé est celui d'un plancher chauffant : avec des radiateurs, il est à saisir.
+    expect(a.emissionTemps ?? null).toBeNull();
     // Rouvert : les valeurs non touchées sont toujours étiquetées « hypothèse ».
     await openCard('heating');
     expect(tag('heat-emission')).toBe('user');
-    expect(tag('heat-temps')).toBe('assumption');
+    expect(tag('heat-temps')).toBe('missing');
     expect(tag('heat-water')).toBe('assumption');
     expect(tag('heat-tank')).toBe('assumption');
   });

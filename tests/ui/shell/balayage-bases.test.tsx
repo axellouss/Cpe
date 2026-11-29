@@ -112,7 +112,9 @@ describe('balayage : après les trois cartes, chaque valeur des 15 feuilles port
         expect(all.get('other.regulation')?.basis).toBe('tool');
         if (!existing) {
           // Construction neuve : ce qui n'a pas été touché reste une hypothèse.
-          for (const k of ['ventilation.flow', 'ventilation.recovery', 'ventilation.power', 'heating.temps', 'hotWater.hotWater', 'hotWater.storageInside']) expect(all.get(k)?.basis, k).toBe('usage');
+          for (const k of ['ventilation.flow', 'ventilation.recovery', 'ventilation.power', 'hotWater.hotWater', 'hotWater.storageInside']) expect(all.get(k)?.basis, k).toBe('usage');
+          // Émission changée en radiateurs : le régime 35/28 d'un plancher chauffant n'est plus supposé (à saisir).
+          expect(all.get('heating.temps')?.text ?? '').toBe('');
           for (const [k, v] of [...all].filter(([k]) => /^windows\.windows\.[^.]+\.(g|frame|psi)$/.test(k))) expect(v.basis, k).toBe('usage');
         }
       });

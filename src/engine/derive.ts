@@ -891,6 +891,7 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
       clearHeight,
       airVolume: round(area * clearHeight, 4),
       from: weakest(net.from, g.storey.clearHeight.from),
+      areaFrom: net.from,
       storeyId: g.storey.id,
     });
 

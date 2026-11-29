@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DOUBT_CONFIRM, DOUBT_UNKNOWN } from '../../../engine';
 import type { Doubt } from '../../../engine';
-import { anchorsOfDoubt, budget, bulkAcceptable, choicesOf, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
+import { anchorsOfDoubt, budget, bulkAcceptable, choicesOf, contradictionText, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
 import { parseNumber } from '../numbers';
 import { selectDeck, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
 import { CardBody, cardContext, hasOwnBody } from './cards/CardBodies';
@@ -79,14 +79,13 @@ export function GenericBody({ doubt, onPending, initial }: { doubt: Doubt; onPen
  * Question posée parce que la planche contredit une hypothèse de construction neuve : la carte commence par ce que
  * dit la planche (« La planche indique … : je ne suppose donc pas … »).
  */
-export function Contradiction({ doubt }: { doubt: Pick<Doubt, 'id' | 'contradiction'> }) {
-  const tr = useT();
+export function Contradiction({ doubt }: { doubt: Pick<Doubt, 'id' | 'contradiction' | 'contradicted'> }) {
+  const lang = useShell((s) => s.lang);
   if (!doubt.contradiction) return null;
-  const what = doubt.id === 'windows' || doubt.id === 'heating' || doubt.id === 'ventilation' ? tr(`shell.assume.what.${doubt.id}`) : tr('shell.assume.what.other');
   return (
     <p className="dcard__contradiction" data-testid="doubt-contradiction">
       <Icon name="info" size={16} />
-      <span>{tr('shell.assume.contradiction', { reason: doubt.contradiction, what })}</span>
+      <span>{contradictionText(doubt, lang)}</span>
     </p>
   );
 }

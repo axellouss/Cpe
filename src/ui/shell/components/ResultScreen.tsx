@@ -253,7 +253,8 @@ function NewBuildTag() {
   const tr = useT();
   return (
     <span className="tag tag--default" title={tr('shell.assume.badge.title')} data-testid="tag-newbuild">
-      {`${tr('shell.trust.assumption')} · ${tr('shell.assume.newBuild')}`}
+      {/* Espaces insécables : le point ne commence ni ne finit une ligne. */}
+      {`${tr('shell.trust.assumption')}\u00a0·\u00a0${tr('shell.assume.newBuild')}`}
     </span>
   );
 }
