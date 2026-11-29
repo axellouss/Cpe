@@ -1085,7 +1085,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const max = Math.max(...VENTILATION_UNITS.map((u) => u.maxFlow));
     return {
       ...draft,
-      ...(f.plan.ventilation ? { proposal: f.plan.ventilation } : {}),
+      ...(f.systemDenied ? { proposal: null } : f.plan.ventilation ? { proposal: f.plan.ventilation } : {}),
       details: [...(outOfRange ? [t(lang, 'doubt.ventilation.detail.range', { flow: formatNumber(flow, 0), max: formatNumber(max, 0) })] : []), ...warn, ...(draft.details ?? [])],
       ...(f.contradiction ? { place: f.where } : {}),
     };
@@ -1128,7 +1128,7 @@ const COLLECTORS: Record<DoubtId, Collector> = {
         signals: signals.length > 0 ? signals : [sig('tool-hypothesis', 'hypothesis', 'heat-pump-air', 'heating.new-build')],
         applicable: true,
         answered: false,
-        questionKey: nb.finding.emission ? 'doubt.heating.questionEmission' : 'doubt.heating.questionWater',
+        questionKey: nb.finding.emissionDenied ? 'doubt.heating.questionEmissionDenied' : nb.finding.emission ? 'doubt.heating.questionEmission' : 'doubt.heating.questionWater',
         proposal: nb.answers.heatGenerator ?? 'heat-pump-air',
         details: [...(nb.finding.emission ? [] : [t(lang, 'doubt.heating.detail.assumedEmission')]), t(lang, tank ? 'doubt.heating.detail.tankRead' : 'doubt.heating.detail.tank')],
         place: nb.finding.where,

@@ -60,6 +60,10 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.tankOutside': 'Le ballon « {raw} » est dessiné hors du volume chauffé{at}.',
     'newbuild.contra.double': 'La planche écrit « {raw} »{at} : double vitrage, pas triple vitrage.',
     'newbuild.contra.single': 'La planche écrit « {raw} »{at} : simple vitrage, pas triple vitrage.',
+    'newbuild.contra.denied.glazing': 'La planche écrit « {raw} »{at} : pas de triple vitrage.',
+    'newbuild.contra.denied.generator': 'La planche écrit « {raw} »{at} : pas de pompe à chaleur.',
+    'newbuild.contra.denied.emission': 'La planche écrit « {raw} »{at} : pas de plancher chauffant.',
+    'newbuild.contra.denied.ventilation': 'La planche écrit « {raw} »{at} : pas la ventilation double flux avec récupération de chaleur.',
     'newbuild.contra.ug': 'La planche écrit « {raw} »{at} : Ug {value} W/(m²K).',
     'newbuild.contra.uw': 'La planche écrit « {raw} »{at} : Uw {value} W/(m²K).',
     'newbuild.contra.exhaust': 'La planche écrit « {raw} »{at} : ventilation simple flux (extraction), sans récupération de chaleur.',
@@ -81,6 +85,7 @@ const MESSAGES: Dictionary = {
     'newbuild.source.doorUsage': 'Valeur d’usage d’une porte neuve, relevée dans un CPE LuxEeB-Tool — hypothèse à vérifier',
     'doubt.heating.questionWater': 'Eau chaude : la planche dit autre chose. Chauffage : pompe à chaleur air/eau supposée. À confirmer ?',
     'doubt.heating.questionEmission': 'Émission : la planche écrit des radiateurs. Chauffage : pompe à chaleur air/eau supposée. À confirmer ?',
+    'doubt.heating.questionEmissionDenied': 'Émission : la planche écarte le plancher chauffant, sans dire l’émission. Chauffage : pompe à chaleur air/eau supposée. À confirmer ?',
     'newbuild.confirm.mention': '« {raw} »{at}',
     'newbuild.confirm.tank': 'ballon « {raw} » dessiné dans le volume chauffé{room}',
     'newbuild.room': ' ({room})',
@@ -133,6 +138,10 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.tankOutside': 'Der Speicher „{raw}“ ist außerhalb des beheizten Volumens gezeichnet{at}.',
     'newbuild.contra.double': 'Der Plan nennt „{raw}“{at}: Zweifachverglasung, keine Dreifachverglasung.',
     'newbuild.contra.single': 'Der Plan nennt „{raw}“{at}: Einfachverglasung, keine Dreifachverglasung.',
+    'newbuild.contra.denied.glazing': 'Der Plan nennt „{raw}“{at}: keine Dreifachverglasung.',
+    'newbuild.contra.denied.generator': 'Der Plan nennt „{raw}“{at}: keine Wärmepumpe.',
+    'newbuild.contra.denied.emission': 'Der Plan nennt „{raw}“{at}: keine Fußbodenheizung.',
+    'newbuild.contra.denied.ventilation': 'Der Plan nennt „{raw}“{at}: keine Lüftung mit Zu- und Abluft und Wärmerückgewinnung.',
     'newbuild.contra.ug': 'Der Plan nennt „{raw}“{at}: Ug {value} W/(m²K).',
     'newbuild.contra.uw': 'Der Plan nennt „{raw}“{at}: Uw {value} W/(m²K).',
     'newbuild.contra.exhaust': 'Der Plan nennt „{raw}“{at}: Abluftanlage ohne Wärmerückgewinnung.',
@@ -154,6 +163,7 @@ const MESSAGES: Dictionary = {
     'newbuild.source.doorUsage': 'Erfahrungswert einer neuen Tür aus einem LuxEeB-Tool-Pass — Annahme, bitte prüfen',
     'doubt.heating.questionWater': 'Warmwasser: Der Plan sagt etwas anderes. Heizung: Luft-Wasser-Wärmepumpe angenommen. Bestätigen?',
     'doubt.heating.questionEmission': 'Übergabe: Der Plan nennt Heizkörper. Heizung: Luft-Wasser-Wärmepumpe angenommen. Bestätigen?',
+    'doubt.heating.questionEmissionDenied': 'Übergabe: Der Plan schließt die Fußbodenheizung aus, ohne die Übergabe zu nennen. Heizung: Luft-Wasser-Wärmepumpe angenommen. Bestätigen?',
     'newbuild.confirm.mention': '„{raw}“{at}',
     'newbuild.confirm.tank': 'Speicher „{raw}“ im beheizten Volumen gezeichnet{room}',
     'newbuild.room': ' ({room})',
@@ -228,6 +238,14 @@ export interface NewBuildFinding {
   contradicted?: ContradictedPart[];
   /** Chauffage : deux générateurs DIFFÉRENTS écrits (« PAC » et « Chaudière gaz ») ; aucun n'est retenu tant qu'il n'est pas tranché. */
   twoGenerators?: true;
+  /** Chauffage : la pompe à chaleur air/eau est ÉCRITE (« PAC air/eau, radiateurs ») alors qu'une autre partie est contredite. */
+  generatorWritten?: { what: string; confidence: number };
+  /** Chauffage : la planche NIE le plancher chauffant supposé (« Keine Fußbodenheizung ») sans dire l'émission : rien n'est retenu. */
+  emissionDenied?: true;
+  /** Ventilation : la planche NIE la double flux avec récupération supposée sans dire le système : rien n'est retenu. */
+  systemDenied?: true;
+  /** Chauffage : la planche NIE la pompe à chaleur supposée (« Keine Wärmepumpe ») sans dire le générateur : rien n'est retenu. */
+  generatorDenied?: true;
   /** Ventilation : débit écrit sur la planche (m³/h) et la ligne qui le porte ; c'est le débit, lu. */
   writtenFlow?: { value: number; raw: string };
   /**
@@ -359,6 +377,11 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       first ??= m;
       f.plan.windowGeneration ??= 'single';
     }
+    // « Pas de triple vitrage », « Keine Dreifachverglasung » : l'hypothèse est niée, rien n'est lu à sa place.
+    for (const m of of('glazing', 'denied')) {
+      reasons.push(t(lang, 'newbuild.contra.denied.glazing', { raw: m.raw, at: at(m) }));
+      first ??= m;
+    }
     const triples = of('glazing', 'triple');
     for (const m of mentions.filter((x) => x.topic === 'glazing' && (x.value === 'ug' || x.value === 'uw') && x.number !== undefined)) {
       // Une valeur écrite est la valeur, lue. Elle ne contredit le triple vitrage que si elle en sort manifestement
@@ -440,6 +463,13 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
         first = stove;
       }
     }
+    // « Pas de PAC », « Keine Wärmepumpe » : la pompe à chaleur supposée est niée, aucun générateur n'est retenu.
+    const noPump = of('heating', 'generator-denied')[0];
+    if (noPump && reasons.length === 0) {
+      reasons.push(t(lang, 'newbuild.contra.denied.generator', { raw: noPump.raw, at: at(noPump) }));
+      f.generatorDenied = true;
+      first = noPump;
+    }
     // Jusqu'ici : le générateur. Ce qui suit ne porte que sur l'émission, l'eau chaude et le ballon.
     const generatorContradicted = reasons.length > 0;
     const parts = new Set<HeatingPart>(generatorContradicted ? ['generator'] : []);
@@ -456,6 +486,15 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       f.emission = true;
       parts.add('emission');
       first ??= radiators;
+    }
+    // « Pas de plancher chauffant », « Keine Fußbodenheizung » : l'émission supposée est niée, aucune n'est retenue.
+    const noFloor = of('heating', 'emission-denied')[0];
+    if (noFloor && !radiators && !floor) {
+      reasons.push(t(lang, 'newbuild.contra.denied.emission', { raw: noFloor.raw, at: at(noFloor) }));
+      f.emission = true;
+      f.emissionDenied = true;
+      parts.add('emission');
+      first ??= noFloor;
     }
     // Eau chaude : chauffe-eau séparé ou capteurs solaires écrits.
     const electric = of('hot-water', 'electric')[0];
@@ -498,6 +537,9 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       f.contradicted = [...parts];
       if (!generatorContradicted) f.scope = 'hot-water';
       if (first) f.where = where(first);
+      // Seule l'émission, l'eau chaude ou le ballon sont contredits : une pompe à chaleur air/eau ÉCRITE reste lue.
+      const typed = generatorContradicted ? undefined : pumps.find((e) => pumpType(e) === 'heat-pump-air');
+      if (typed && gen?.value === 'heat-pump-air') f.generatorWritten = { what: t(lang, 'newbuild.confirm.mention', { raw: typed.raw, at: at(typed) }), confidence: gen.confidence };
     } else {
       const parts: string[] = [];
       let confidence = 0;
@@ -542,10 +584,19 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       f.plan.ventilation = sys.value;
       parts.add('system');
     }
+    // « Sans VMC », « Keine KWL », « VMC double flux sans récupération de chaleur », « Zu- und Abluftanlage ohne WRG » :
+    // la double flux avec récupération supposée est niée, sans que la planche dise le système ; rien n'est retenu.
+    const denied = of('ventilation', 'denied')[0];
+    if (denied && !f.plan.ventilation) {
+      reasons.push(t(lang, 'newbuild.contra.denied.ventilation', { raw: denied.raw, at: at(denied) }));
+      parts.add('system');
+      f.systemDenied = true;
+      first ??= denied;
+    }
     // Un code seul (« Ventilation Q 120 ») qui n'est celui d'aucun appareil de la gamme ne dit ni un appareil ni un
     // débit sûrs : rien n'est lu (règle P8, mention secondaire).
     const named = of('ventilation', 'unit').find((m) => unitInText(m.raw) !== null || !namesUnitByCode(m.raw) || knownCode(m.raw));
-    if (!f.plan.ventilation && named) {
+    if (!f.plan.ventilation && named && !f.systemDenied) {
       const unit = unitInText(named.raw);
       // Un appareil DE LA GAMME nommé sur la planche est retenu, lu, avec les valeurs de son certificat (hypothèses),
       // même plus grand que le dimensionnement ; la question n'est posée que si le débit sort de sa plage.
@@ -564,7 +615,7 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
     }
     // « Double flux » écrit (règle P6) : le système est lu ; « VMC » ou « KWL » seuls ne le disent pas.
     const balanced = of('ventilation', 'balanced-hr')[0];
-    if (balanced && !f.plan.ventilation) f.systemWritten ??= { what: t(lang, 'newbuild.confirm.mention', { raw: balanced.raw, at: at(balanced) }) };
+    if (balanced && !f.plan.ventilation && !f.systemDenied) f.systemWritten ??= { what: t(lang, 'newbuild.confirm.mention', { raw: balanced.raw, at: at(balanced) }) };
     // Débit de l'installation écrit (règle P5) : lu tel quel. Plausible (du débit de dimensionnement arrondi à deux fois
     // ce débit) : sans question, l'appareil de la gamme est choisi d'après lui. Hors de cette plage : la question est
     // posée, avec le débit écrit. Une simple flux écrite avec son débit (« VMC simple flux 120 m³/h ») : la question
@@ -825,18 +876,38 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       put('hotWaterStorageInside', f.plan.hotWaterStorageInside ?? null, plan);
       // Deux générateurs écrits : la piste de la lecture (« PAC » lue comme air/eau, peu sûre) n'est pas une valeur ;
       // le générateur reste à saisir tant que la question n'est pas tranchée.
-      if (f.twoGenerators && !confirmedValue(answers, 'heatGenerator')) {
+      // Émission ÉCRITE à côté d'un autre générateur (« Gastherme mit Heizkörpern », « Chaudière gaz + radiateurs ») :
+      // elle est lue ; le régime ne l'est que s'il est écrit.
+      if (f.plan.heatEmission) {
+        put('heatEmission', f.plan.heatEmission, plan);
+        if (f.plan.emissionTemps) put('emissionTemps', f.plan.emissionTemps, plan);
+      } else if (f.emissionWritten) put('heatEmission', 'floor-heating', { confidence: 0.6, source: t(lang, 'newbuild.source.plan', { what: f.emissionWritten.what }) });
+      // Pompe à chaleur niée (« Keine Wärmepumpe ») : de même, la piste de la lecture n'est pas une valeur.
+      if ((f.twoGenerators || f.generatorDenied) && !confirmedValue(answers, 'heatGenerator')) {
         answers.heatGenerator = null;
         if (answers.proposed) delete answers.proposed['heatGenerator'];
       }
     } else if (f.contradiction || !(otherGenerator || otherWater)) {
-      put('heatGenerator', 'heat-pump-air', hypothesis(f, f.confirmation?.confidence ?? 0));
+      put(
+        'heatGenerator',
+        'heat-pump-air',
+        f.generatorWritten
+          ? { confidence: f.generatorWritten.confidence, source: t(lang, 'newbuild.source.plan', { what: f.generatorWritten.what }), assumption: NEW_BUILD_MARK, read: true }
+          : hypothesis(f, f.confirmation?.confidence ?? 0),
+      );
       const plan = fromPlan(f);
       // Émission et températures : les propositions d'usage d'une pompe à chaleur, hypothèses elles aussi ; écrites
       // sur la planche (radiateurs, régime) : lues, et un régime non écrit reste à saisir.
       if (f.plan.heatEmission) {
         put('heatEmission', f.plan.heatEmission, plan);
         put('emissionTemps', f.plan.emissionTemps ?? null, plan);
+      } else if (f.emissionDenied) {
+        // Plancher chauffant nié : ni émission ni régime ne sont supposés (une valeur saisie reste).
+        for (const k of ['heatEmission', 'emissionTemps'] as const) {
+          if (confirmedValue(answers, k) || isNewBuildAssumed(answers, k) === false) continue;
+          answers[k] = null;
+          if (answers.proposed) delete answers.proposed[k];
+        }
       } else {
         // « Plancher chauffant » écrit : l'émission est lue ; le régime 35/28, non écrit, reste une hypothèse.
         put('heatEmission', 'floor-heating', f.emissionWritten ? { confidence: 0.6, source: t(lang, 'newbuild.source.plan', { what: f.emissionWritten.what }), assumption: NEW_BUILD_MARK, read: true } : base);
@@ -857,8 +928,14 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       if (f.contradiction) {
         const plan = fromPlan(f);
         // Simple flux ou ventilation naturelle écrites : lues. Sinon (débit hors plage, autre appareil nommé) la double
-        // flux reste supposée, sauf si la planche l'écrit (règle P6).
-        const balancedHr = !f.plan.ventilation;
+        // flux reste supposée, sauf si la planche l'écrit (règle P6). Double flux avec récupération NIÉE : rien n'est
+        // retenu, ni système, ni appareil, ni débit.
+        const balancedHr = !f.plan.ventilation && !f.systemDenied;
+        if (f.systemDenied && !confirmedValue(answers, 'ventilation')) {
+          // La piste de la lecture (« VMC » lue comme double flux) n'est pas une valeur quand la planche la nie.
+          answers.ventilation = null;
+          if (answers.proposed) delete answers.proposed['ventilation'];
+        }
         if (!balancedHr) put('ventilation', f.plan.ventilation ?? null, plan);
         else
           put(

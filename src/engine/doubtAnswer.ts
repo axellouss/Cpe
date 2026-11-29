@@ -646,6 +646,10 @@ const HANDLERS: Record<DoubtId, Handler> = {
     const fromHypothesis = fromAssumptionCard(doubt) || isNewBuildAssumed(s.project.answers, 'heatGenerator');
     setMainChoice(s, 'heatGenerator', g, s.context.heating !== undefined);
     const pumpChosen = g === 'heat-pump-air' || g === 'heat-pump-ground';
+    // La planche NIE le plancher chauffant sans dire l'émission (« Pas de plancher chauffant ») : il n'est pas proposé
+    // de nouveau comme valeur d'usage ; l'émission reste à choisir.
+    const before = s.project.answers.heatEmission;
+    const emissionDenied = (doubt.contradicted ?? []).includes('emission') && (before === null || before === undefined);
     // Réponse champ par champ (carte, dialogue « Modifier », parcours guidé) : le générateur est la réponse ; pour le
     // reste, saisi → « vous », vidé → vide (« à saisir », plus rempli par l'outil), absent → non touché (une hypothèse
     // reste une hypothèse, une lecture reste lue). L'émission et les températures supposées pour une pompe à chaleur
@@ -674,7 +678,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
       }
       const usual = t(s.lang, 'doubt.suggested.source');
       if (pumpChosen) {
-        suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
+        if (!emissionDenied) suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
         // Retour au plancher chauffant sans régime saisi : le régime d'usage revient (hypothèse).
         if (a.heatEmission === 'floor-heating') suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
       }
@@ -709,7 +713,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // chaleur, eau chaude par le même générateur, ballon dans le volume chauffé) : l'utilisateur ne les a pas
     // données, elles restent des hypothèses (confiance 0) à confirmer dans le dossier.
     const usual = t(s.lang, 'doubt.suggested.source');
-    if (g === 'heat-pump-air' || g === 'heat-pump-ground') {
+    if ((g === 'heat-pump-air' || g === 'heat-pump-ground') && !emissionDenied) {
       suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
       suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
     }

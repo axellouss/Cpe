@@ -182,13 +182,24 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   Un radiateur ou un chauffage électrique de salle de bains (« Radiateur de salle de bains », « Elektroheizkörper
   Bad », « Heizkörper im Bad », « Infrarotheizung Bad ») est un appoint. Mais seul l'accessoire est écarté, pas la
   ligne : « Heizkörper (außer Bad) », « Radiateurs dans toutes les pièces sauf SdB », « Radiateurs (SdB :
-  sèche-serviettes) », « Plancher chauffant dans la salle de bains et radiateurs », « Elektro-Direktheizung (Bad +
-  Wohnräume) » nomment l'équipement du logement. Un « Öltank » est un réservoir, pas une chaudière ; un « Kollektor
+  sèche-serviettes) », « Fußbodenheizung (elektrisch im Bad) », « Fußbodenheizung - Bad mit Handtuchheizkörper »,
+  « Plancher chauffant dans la salle de bains et radiateurs », « Elektro-Direktheizung (Bad + Wohnräume) » nomment
+  l'équipement du logement. Un « Öltank » est un réservoir, pas une chaudière ; un « Kollektor
   FBH » est la nourrice d'un plancher chauffant, pas un capteur solaire.
-- *Ce qui est nié ou en option n'est pas du projet* : « Pas de radiateurs », « Keine Fußbodenheizung », « Plancher
-  chauffant en option », « Fußbodenheizung optional », « non prévu », « nicht vorgesehen » : rien n'est lu, l'hypothèse
-  reste. « sans », « ohne » nient ce qui suit (« PAC sans appoint »). Une récupération de chaleur niée (« KWL ohne
-  WRG », « VMC sans récupération de chaleur ») dit une extraction : la question de la ventilation est posée.
+- *Ce qui est nié ou en option n'est pas du projet* : « Pas de radiateurs », « Radiateurs non prévus », « Plancher
+  chauffant en option », « Fußbodenheizung optional », « nicht vorgesehen » : rien n'est lu de la chose niée. La
+  négation et l'option ne valent que pour ce qu'elles qualifient : « Chaudière gaz, PV en option », « Gas-Brennwertkessel,
+  Heizstab optional », « Sole/Wasser-Wärmepumpe (ggf. mit Kühlung) », « Wärmepumpe Luft/Wasser ggf. mit PV » gardent
+  leur générateur lu ; « sans », « ohne » nient ce qui suit (« PAC sans appoint »), jusqu'aux deux-points (« Ohne Gas:
+  Sole/Wasser-Wärmepumpe », « Chaudière gaz non prévue : PAC sol/eau » : ce qui suit les deux-points est lu). Un simple
+  qualificatif avant les deux-points vaut pour ce qui suit (« Option : chaudière gaz », « Ersetzt: Ölkessel »).
+- *La planche nie l'hypothèse elle-même* (« Pas de triple vitrage », « Keine Wärmepumpe », « Pas de plancher
+  chauffant », « Sans VMC », « Keine KWL ») : c'est une contradiction. La question est posée en citant la mention, et
+  RIEN n'est prérempli (ni lu, ni supposé) pour ce qui est nié.
+- *Récupération de chaleur niée* : « KWL ohne WRG », « VMC sans récupération de chaleur » disent une extraction (lue,
+  question posée) ; avec un soufflage ET une extraction écrits (« VMC double flux sans récupération de chaleur »,
+  « Zu- und Abluftanlage ohne WRG »), ce n'est ni une extraction ni la double flux avec récupération : la question est
+  posée, rien n'est prérempli.
 - *Ce qui part n'est pas du projet* : à déposer, à démonter, à remplacer, supprimé, démoli, entfernen, wird entfernt,
   Abbruch, stillgelegt, ausbauen, wird abgebaut, demontieren, entsorgen, außer Betrieb, hors service… avant ou après
   le nom (un vitrage compris : « Einfachverglasung wird entfernt »), entre parenthèses (« Chaudière fioul (ancienne à démonter) »),
@@ -197,12 +208,17 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   lu. Remplacement : « X remplacé par Y », « Remplacement X par Y », « Ersatz X durch Y » : Y est lu ; à la forme active
   (« Neuer Gaskessel ersetzt alten Ölkessel », « PAC air/eau remplace la chaudière fioul », « PAC air/eau en
   remplacement de la chaudière gaz », « … au lieu de … », « … anstelle … »), c'est le sujet qui est lu. « Ölkessel,
-  ersetzt durch Wärmepumpe » : ce qui précède part. « Ausbau » ne dit un démontage que pour un équipement (« Ausbau
-  Ölkessel ») : « DG-Ausbau », « Dachausbau », « Innenausbau » sont un aménagement.
+  ersetzt durch Wärmepumpe » : ce qui précède part. En tête de ligne, « Statt Gaskessel: Wärmepumpe », « Au lieu de la
+  chaudière gaz : PAC sol/eau » : ce qui suit les deux-points est lu ; sans deux-points (« Statt Ölkessel Luft/Wasser-
+  WP »), rien ne dit où finit ce qui part : la question « deux générateurs » est posée. « Ausbau » ne dit un démontage
+  qu'à côté d'un équipement (« Ausbau Ölkessel », « Ausbau der alten Ölheizung ») : « DG-Ausbau », « Ausbau DG: »,
+  « Dachausbau », « Innenausbau » sont un aménagement. Une ligne qui parle d'un autre bâtiment (« de l'immeuble
+  voisin », « des Nachbargebäudes », « hors projet ») ne dit rien du projet.
 - *Un appoint n'est pas le générateur* (« d'appoint », « Zusatz- », « Heizstab ») : pas de question « deux
   générateurs ». Mais il ne retire que lui-même : dans « Sole/Wasser-Wärmepumpe mit Heizstab » ou « PAC air/eau +
   appoint électrique », la pompe à chaleur est lue. « Chaudière gaz - appoint » : après un tiret, « appoint » qualifie
-  le nom qui précède.
+  le nom qui précède. Une résistance (« Heizstab »), ou un appoint lui-même en option (« appoint en option »), ne dit
+  jamais rien du générateur écrit avant.
 - *Débit* : un nombre en m³/h n'est le débit de l'installation que si la ligne le dit (« Débit VMC 140 m³/h »,
   « Nennvolumenstrom »). Bouche, pièce, Zuluft/Abluft, hotte, capacité d'un appareil (« max », « bis », « ComfoAir
   Q350 (350 m³/h) ») : rien n'est lu. « 1 200 m³/h » est un seul nombre ; « 139,5 m³/h » est lu exactement. Une
@@ -215,24 +231,26 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   « Zu- und Abluftanlage », « Zuluft- und Abluftanlage » n'est pas une simple flux (avec « mit WRG », c'est la double
   flux) ; un ventilateur de pièce (« Abluftventilator Bad ») n'est pas le système du logement. Une récupération de
   chaleur sur les eaux usées (« Duschwasser-WRG », « récupérateur de chaleur sur eaux grises ») n'est pas de la
-  ventilation. Une simple flux qui part (« VMC simple flux remplacée par VMC double flux ») n'est pas lue.
+  ventilation, sans effacer une double flux écrite ailleurs sur la ligne. Une simple flux qui part (« VMC simple flux remplacée par VMC double flux ») n'est pas lue.
 - *Eau glycolée, Sole* : une pompe à chaleur sol/eau seulement avec une pompe à chaleur ou un captage sur la ligne
   (pas un puits canadien ni un Erdwärmetauscher, pas un circuit solaire ; une « sonde de température » ne capte rien).
   Le type ÉCRIT l'emporte sur le fluide : « PAC air/eau monobloc, eau glycolée » reste air/eau.
 - *Émission* : « Radiateurs », « Heizkörper » contredisent le plancher chauffant supposé (question) ; « Plancher
   chauffant », « Fußbodenheizung », « FBH », « Chauffage par le sol » écrits sont lus (le régime 35/28, non écrit,
   reste une hypothèse) ; électrique (« Fußbodenheizung elektrisch », « Plancher chauffant (électrique) »), c'est un
-  chauffage électrique direct.
+  chauffage électrique direct. Une émission écrite à côté d'un autre générateur (« Gastherme mit Heizkörpern »,
+  « Chaudière gaz + radiateurs ») est lue elle aussi ; une pompe à chaleur air/eau écrite reste lue quand seule
+  l'émission ou l'eau chaude est contredite (« PAC air/eau, radiateurs »).
 - *Un texte de source ne dit jamais plus que la planche* : « VMC » seul donne « la planche écrit « VMC », sans dire le
   système de ventilation » ; « PAC » seule, « sans dire le type de pompe à chaleur ».
 - *Doute sur le générateur, le vitrage ou le système de ventilation* : la question est posée en citant la mention,
   sans rien préremplir comme « lu ».
 
-Une ligne d'équipement est lue jusqu'à 80 caractères (« Nouvelle chaudière à pellets, ancienne chaudière fioul à
-démonter ») ; au-delà, c'est une phrase de notes générales.
+Une ligne d'équipement est lue jusqu'à 60 caractères ; au-delà, c'est une phrase de notes générales (« Nouvelle
+chaudière à pellets, ancienne chaudière fioul à démonter », 65 caractères, n'est donc pas lue : limite connue).
 
 Le vocabulaire est fini : une mention qu'il ne sait pas lire laisse l'hypothèse (étiquetée telle), c'est une limite
-annoncée. Toutes les mentions essayées (1157, dont 6 limites connues, visibles comme tests attendus en échec) sont
+annoncée. Toutes les mentions essayées (1610, dont 16 limites connues, visibles comme tests attendus en échec) sont
 gardées dans un corpus figé (`tests/semantics/corpus/mentions.ts`), jugé
 par `tests/engine/corpus-mentions.test.ts` d'après cette règle : une correction de vocabulaire qui casse un cas voisin
 y échoue.

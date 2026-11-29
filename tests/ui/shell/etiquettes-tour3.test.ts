@@ -9,7 +9,7 @@ import { applyDoubtAnswer, buildAutoProject, collectAssumptionCards, collectDoub
 import { newBuildReview, newBuildReviewText } from '../../../src/engine/newbuild';
 import { buildGuide } from '../../../src/export';
 import { anProvenance, vnProvenance } from '../../../src/export/summary';
-import { overviewFields } from '../../../src/ui/shell/auto';
+import { contradictionText, overviewFields } from '../../../src/ui/shell/auto';
 import '../../../src/ui/shell/messages';
 import { documentFromTruth, readPlancheTruth, writeTextsOnPlan, type PlancheName, type Truth } from '../../engine/auto-planche';
 
@@ -107,5 +107,101 @@ describe('« Questions tranchées » : ce que l’utilisateur a fait des menuise
     const review = newBuildReview(next, 'windows');
     expect(review.entered).toBe(1);
     expect(newBuildReviewText(review, 'fr')).not.toMatch(/gardées telles quelles/i);
+  });
+});
+
+describe('la planche nie l’hypothèse elle-même : question posée, rien de prérempli', () => {
+  const ask = (name: PlancheName, text: string, lang: Lang, id: 'windows' | 'heating' | 'ventilation') => {
+    const { doc, p } = make(name, [text], lang);
+    const q = collectDoubts(doc.reading, p, doc.sheets, lang).find((d) => d.id === id);
+    return { p, q };
+  };
+
+  it.each([
+    [A1, 'fr', 'Pas de triple vitrage', 'Je ne suppose donc pas un triple vitrage.'],
+    [A2, 'de', 'Keine Dreifachverglasung', 'Deshalb gehe ich nicht von einer Dreifachverglasung aus.'],
+  ] as const)('%s %s « %s » : vitrage à saisir', (name, lang, text, end) => {
+    const { p, q } = ask(name, text, lang, 'windows');
+    expect(q, text).toBeDefined();
+    expect(q!.contradiction).toContain(text);
+    expect(contradictionText(q!, lang).endsWith(end)).toBe(true);
+    expect(p.answers.windowGeneration ?? null).toBeNull();
+  });
+
+  it.each([
+    [A1, 'fr', 'Pas de PAC', 'Je ne suppose donc pas une pompe à chaleur air/eau.'],
+    [A2, 'de', 'Keine Wärmepumpe', 'Deshalb gehe ich nicht von einer Luft/Wasser-Wärmepumpe aus.'],
+  ] as const)('%s %s « %s » : aucun générateur retenu ni proposé', (name, lang, text, end) => {
+    const { p, q } = ask(name, text, lang, 'heating');
+    expect(q, text).toBeDefined();
+    expect(q!.proposal).toBeNull();
+    expect(contradictionText(q!, lang).endsWith(end)).toBe(true);
+    expect(p.answers.heatGenerator ?? null).toBeNull();
+    expect(p.answers.proposed?.['heatGenerator']).toBeUndefined();
+  });
+
+  it.each([
+    [A1, 'fr', 'Pas de plancher chauffant', 'Je ne suppose donc pas un plancher chauffant 35/28.', /écarte le plancher chauffant/],
+    [A2, 'de', 'Keine Fußbodenheizung', 'Deshalb gehe ich nicht von einer Fußbodenheizung 35/28 aus.', /schließt die Fußbodenheizung aus/],
+  ] as const)('%s %s « %s » : ni émission ni régime ; la pompe à chaleur reste supposée', (name, lang, text, end, question) => {
+    const { p, q } = ask(name, text, lang, 'heating');
+    expect(q, text).toBeDefined();
+    expect(contradictionText(q!, lang).endsWith(end)).toBe(true);
+    expect(q!.question).toMatch(question);
+    expect(q!.question).not.toMatch(/radiateurs|Heizkörper/);
+    expect(p.answers.heatGenerator).toBe('heat-pump-air');
+    expect(p.answers.heatEmission ?? null).toBeNull();
+    expect(p.answers.emissionTemps ?? null).toBeNull();
+  });
+
+  it('« Pas de plancher chauffant » puis la pompe à chaleur confirmée : le plancher chauffant n’est pas proposé de nouveau', () => {
+    const { doc, p } = make(A1, ['Pas de plancher chauffant'], 'fr');
+    const q = collectDoubts(doc.reading, p, doc.sheets, 'fr').find((d) => d.id === 'heating')!;
+    for (const heating of [undefined, {}]) {
+      const next = applyDoubtAnswer(p, q, 'heat-pump-air', 'fr', { reading: doc.reading, sheets: doc.sheets, ...(heating ? { heating } : {}) });
+      expect(next.answers.heatGenerator).toBe('heat-pump-air');
+      expect(next.answers.heatEmission ?? null).toBeNull();
+      expect(next.answers.emissionTemps ?? null).toBeNull();
+    }
+    // L'utilisateur choisit lui-même des radiateurs : sa réponse.
+    const chosen = applyDoubtAnswer(p, q, 'heat-pump-air', 'fr', { reading: doc.reading, sheets: doc.sheets, heating: { heatEmission: 'radiators' } });
+    expect(chosen.answers.heatEmission).toBe('radiators');
+  });
+
+  it.each([
+    [A1, 'fr', 'Sans VMC'],
+    [A1, 'fr', 'VMC double flux sans récupération de chaleur'],
+    [A2, 'de', 'Keine KWL'],
+    [A2, 'de', 'Zu- und Abluftanlage ohne WRG'],
+  ] as const)('%s %s « %s » : ni système, ni appareil, ni débit', (name, lang, text) => {
+    const { p, q } = ask(name, text, lang, 'ventilation');
+    expect(q, text).toBeDefined();
+    expect(q!.proposal).toBeNull();
+    expect(q!.contradiction).toContain(text);
+    for (const k of ['ventilation', 'ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower'] as const) expect(p.answers[k] ?? null, k).toBeNull();
+    expect(p.answers.proposed?.['ventilation']).toBeUndefined();
+  });
+
+  it('« KWL ohne WRG » : une extraction, lue, avec la question', () => {
+    const { p, q } = ask(A2, 'KWL ohne WRG', 'de', 'ventilation');
+    expect(q).toBeDefined();
+    expect(p.answers.ventilation).toBe('exhaust');
+  });
+});
+
+describe('une option ou une négation ne vaut que pour ce qu’elle qualifie', () => {
+  it.each([
+    [A2, 'de', 'Gas-Brennwerttherme, PV optional', 'gas-condensing'],
+    [A2, 'de', 'Gas-Brennwertkessel, Heizstab optional', 'gas-condensing'],
+    [A2, 'de', 'Sole/Wasser-Wärmepumpe (ggf. mit Kühlung)', 'heat-pump-ground'],
+    [A2, 'de', 'Ohne Gas: Sole/Wasser-Wärmepumpe', 'heat-pump-ground'],
+    [A2, 'de', 'Statt Gaskessel: Sole/Wasser-Wärmepumpe', 'heat-pump-ground'],
+    [A2, 'de', 'Ausbau DG: Gas-Brennwerttherme', 'gas-condensing'],
+    [A2, 'de', 'Gasbrennwertkessel optional mit Solar', 'gas-condensing'],
+  ] as const)('%s %s « %s » : le générateur écrit reste lu (%s), la question est posée', (name, lang, text, generator) => {
+    const { doc, p } = make(name, [text], lang);
+    expect(p.answers.heatGenerator).toBe(generator);
+    expect(p.answers.proposed?.['heatGenerator']?.assumption).toBeUndefined();
+    expect(collectDoubts(doc.reading, p, doc.sheets, lang).some((d) => d.id === 'heating')).toBe(true);
   });
 });
