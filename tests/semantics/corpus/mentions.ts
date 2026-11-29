@@ -25,7 +25,7 @@
  * mentions du vérificateur du tour 3), n3-… (73 sondes du navigateur, tour 3) et v4-… (529 mentions du vérificateur
  * du tour 4 : 268 à l'aveugle, 261 ciblées sur la portée des options et des négations), m5-… (98 mentions voisines
  * des règles resserrées au tour 5), v5-… (686 mentions du vérificateur du tour 5 : 263 à l'aveugle, le reste ciblé sur
- * la portée des négations) et m6-… (46 mentions voisines des dernières corrections).
+ * la portée des négations), m6-… (46 mentions voisines des dernières corrections) et m7-… (voisin, maison mitoyenne).
  */
 import type { Lang } from '../../../src/core/types';
 
@@ -2224,7 +2224,7 @@ m('v4-k174', 'A2', "Gas-Brennwerttherme (Nachbarraum HWR)", 'heating', { heatGen
 m('v4-k175', 'A2', "Gastherme im Bestandsgebäude", '');
 m('v4-k176', 'A2', "Heizung Bestandsgebäude: Ölkessel", '');
 m('v4-k177', 'A2', "Altbau: Ölkessel", '');
-m('v4-k178', 'A1', "Chaudière fioul de la maison mitoyenne", '');
+m('v4-k178', 'A1', "Chaudière fioul de la maison mitoyenne", 'heating', {}, { discutable: "« maison mitoyenne » peut être le projet lui-même : la question « deux générateurs » est posée, rien n'est prérempli (P8)" });
 m('v4-k179', 'A2', "Ölheizung Nachbarhaus", '');
 m('v4-k180', 'A2', "Doppelhaushälfte Nachbar: Gastherme", '');
 m('v4-k181', 'A1', "Maison voisine : chaudière fioul", '');
@@ -2383,7 +2383,7 @@ m('m5-s055', 'A2', "Kellerausbau: Fußbodenheizung", '', { heatEmission: FBH });
 m('m5-s056', 'A2', "Fußbodenheizung im Ausbau DG", '', { heatEmission: FBH });
 m('m5-s057', 'A2', "Ausbau DG: Heizkörper", 'heating', { heatEmission: RAD });
 m('m5-s058', 'A1', "Chaudière gaz du voisin", '');
-m('m5-s059', 'A1', "Chaudière fioul de la maison mitoyenne", '');
+m('m5-s059', 'A1', "Chaudière fioul de la maison mitoyenne", 'heating', {}, { discutable: "« maison mitoyenne » peut être le projet lui-même : la question « deux générateurs » est posée, rien n'est prérempli (P8)" });
 m('m5-s060', 'A2', "Ölkessel des Nachbarn", '');
 m('m5-s061', 'A2', "Gastherme im Nachbarhaus", '');
 m('m5-s062', 'A1', "Maison voisine : chaudière gaz", '');
@@ -2859,12 +2859,12 @@ m('v5-c190', 'A2', "Heizkörper im Ausbau OG", 'heating', { heatEmission: RAD })
 m('v5-c191', 'A2', "Innenausbau: Heizkörper", 'heating', { heatEmission: RAD });
 m('v5-c192', 'A2', "Ausbaustufe 2: Pelletkessel", 'heating', { heatGenerator: GRAN }, { libre: ['heatGenerator'], discutable: "discutable" });
 m('v5-c193', 'A1', "Chaudière gaz de la maison voisine", '');
-m('v5-c194', 'A1', "Chaudière de la maison mitoyenne", '');
+m('v5-c194', 'A1', "Chaudière de la maison mitoyenne", 'heating', {}, { discutable: "« maison mitoyenne » peut être le projet lui-même : la question « deux générateurs » est posée, rien n'est prérempli (P8)" });
 m('v5-c195', 'A1', "Chaufferie de l'immeuble voisin", '');
 m('v5-c196', 'A1', "Radiateurs du voisin", '');
 m('v5-c197', 'A1', "Chaudière fioul chez le voisin", '');
 m('v5-c198', 'A1', "Immeuble voisin : chaudière gaz", '');
-m('v5-c199', 'A1', "Maison mitoyenne : chaudière fioul", '');
+m('v5-c199', 'A1', "Maison mitoyenne : chaudière fioul", 'heating', {}, { discutable: "« maison mitoyenne » peut être le projet lui-même : la question « deux générateurs » est posée, rien n'est prérempli (P8)" });
 m('v5-c200', 'A1', "Chaudière gaz – hors projet", '');
 m('v5-c201', 'A2', "Gaskessel des Nachbarhauses", '');
 m('v5-c202', 'A2', "Nachbarhaus: Ölkessel", '');
@@ -3161,5 +3161,22 @@ m('m6-u046', 'A2', "Elektrische Fußbodenheizung im ganzen Haus", 'heating', { h
 m('m6-u047', 'A1', "Chaudière gaz, conduit éloigné du voisin", 'heating');
 m('m6-u048', 'A2', "Gas-Brennwerttherme, Abgasführung abgewandt vom Nachbarn", 'heating', { heatGenerator: GAZ });
 m('m6-u050', 'A2', "Abluftanlage, optional mit Feuchtesteuerung", 'ventilation', { ventilation: SF });
+
+// ───────────── m7 : mentions voisines du dernier correctif (« maison mitoyenne » est souvent le projet ; le voisin comme repère de distance) ─────────────
+m('m7-w000', 'A1', "Maison mitoyenne : chaudière gaz à condensation", 'heating');
+m('m7-w001', 'A1', "Construction d'une maison mitoyenne : chaudière gaz, radiateurs", 'heating', { heatEmission: RAD });
+m('m7-w002', 'A1', "Maison mitoyenne : double vitrage", 'windows', { windowGeneration: DBL });
+m('m7-w003', 'A1', "Maison mitoyenne : VMC simple flux", 'ventilation', { ventilation: SF });
+m('m7-w004', 'A1', "Maisons mitoyennes : chaudière gaz à condensation", 'heating');
+m('m7-w005', 'A1', "Maison mitoyenne : triple vitrage, VMC double flux", '', { windowGeneration: TRI, ventilation: DF });
+m('m7-w007', 'A1', "Chaudière gaz à condensation, ventouse à 3m du voisin", 'heating');
+m('m7-w008', 'A1', "Chaudière gaz, à 4m de la maison voisine", 'heating');
+m('m7-w009', 'A1', "Chaudière gaz, cheminée côté du voisin", 'heating');
+m('m7-w010', 'A2', "Gas-Brennwerttherme, Abstand Nachbarhaus 3 m", 'heating', { heatGenerator: GAZ });
+m('m7-w011', 'A2', "Gas-Brennwerttherme, Abstand Nachbargebäude 3,00 m", 'heating', { heatGenerator: GAZ });
+m('m7-w012', 'A2', "Gas-Brennwerttherme, Schallschutz Nachbarhaus", 'heating', { heatGenerator: GAZ });
+m('m7-w013', 'A2', "Gas-Brennwerttherme an der Nachbarhauswand", 'heating', { heatGenerator: GAZ });
+m('m7-w015', 'A2', "Ölkessel Nachbarhaus", '');
+m('m7-w019', 'A2', "Ölkessel des Nachbargebäudes", '');
 
 export const MENTIONS: readonly Mention[] = M;

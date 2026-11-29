@@ -252,9 +252,11 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   qu'à côté d'un équipement, avant lui (« Ausbau Ölkessel », « Ausbau der alten Ölheizung ») ou seul après lui
   (« Ölkessel: Ausbau », « Ölkessel (Ausbau) », « Ölkessel – Ausbau ») : « DG-Ausbau », « Ausbau DG: »,
   « Dachausbau », « Innenausbau », « Fußbodenheizung im Ausbau DG » sont un aménagement. Une ligne qui parle d'un
-  AUTRE bâtiment (« Chaudière de l'immeuble voisin », « chaudière gaz du voisin », « maison mitoyenne », « des
-  Nachbargebäudes », « Ölkessel des Nachbarn », « Maison voisine : chaudière fioul », « hors projet ») ne dit rien du
-  projet ; le voisin comme simple repère (« local voisin de la cuisine », « commune avec la maison voisine », « à 3 m
+  AUTRE bâtiment (« Chaudière de l'immeuble voisin », « chaudière gaz du voisin », « des Nachbargebäudes »,
+  « Gastherme im Nachbarhaus », « Ölkessel des Nachbarn », « Maison voisine : chaudière fioul », « hors projet ») ne
+  dit rien du projet. « Maison mitoyenne » n'en est pas un : c'est souvent le projet lui-même (« Maison mitoyenne :
+  chaudière gaz », « Construction d'une maison mitoyenne ») ; dans le doute (« Chaudière fioul de la maison
+  mitoyenne ») la question est posée ; le voisin comme simple repère (« local voisin de la cuisine », « commune avec la maison voisine », « à 3 m
   du voisin », « rejet éloigné du voisin », « mur du voisin isolé », « Abstand zum Nachbarn », « zum
   Nachbargrundstück », « côté voisin ») laisse la ligne au projet : « du voisin », « des Nachbarn » ne désignent
   l'équipement d'un autre que juste après un nom d'équipement. Un
@@ -298,7 +300,7 @@ Une ligne d'équipement est lue jusqu'à 60 caractères ; au-delà, c'est une ph
 chaudière à pellets, ancienne chaudière fioul à démonter », 65 caractères, n'est donc pas lue : limite connue).
 
 Le vocabulaire est fini : une mention qu'il ne sait pas lire laisse l'hypothèse (étiquetée telle), c'est une limite
-annoncée. Toutes les mentions essayées (2969, dont 20 limites connues, visibles comme tests attendus en échec) sont
+annoncée. Toutes les mentions essayées (2984, dont 20 limites connues, visibles comme tests attendus en échec) sont
 gardées dans un corpus figé (`tests/semantics/corpus/mentions.ts`), jugé
 par `tests/engine/corpus-mentions.test.ts` d'après cette règle : une correction de vocabulaire qui casse un cas voisin
 y échoue. Pour les mentions qui nient l'hypothèse, le corpus exige aussi que rien ne soit prérempli.

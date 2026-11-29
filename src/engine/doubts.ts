@@ -206,6 +206,8 @@ export interface Doubt {
   contradiction?: string | null;
   /** Ce que la planche contredit réellement (chauffage : générateur, émission, eau chaude, ballon ; ventilation : système, appareil, débit). */
   contradicted?: readonly ContradictedPart[];
+  /** Chauffage : la planche NIE la pompe à chaleur supposée sans écrire d'autre générateur (« Pas de PAC », « Wärmepumpe: nein »). */
+  generatorDenied?: true;
   /** Endroit de la planche qui appuie la question (page à partir de 1, boîte en uf), quand il est connu. */
   where?: { page: number; box: BBox; sheetId?: string | null };
   /**
@@ -433,7 +435,7 @@ function gather(reading: SheetReading | undefined, project: Project, sheets: rea
       ...(card && !nb?.confirmed ? { assumed: true } : {}),
       ...(nb?.confirmed ? { confirmed: true } : {}),
       ...(review ? { review } : {}),
-      ...(nb?.finding.contradiction && !nb.confirmed ? { contradiction: nb.finding.contradiction, ...(nb.finding.contradicted ? { contradicted: nb.finding.contradicted } : {}) } : {}),
+      ...(nb?.finding.contradiction && !nb.confirmed ? { contradiction: nb.finding.contradiction, ...(nb.finding.contradicted ? { contradicted: nb.finding.contradicted } : {}), ...(nb.finding.generatorDenied ? { generatorDenied: true as const } : {}) } : {}),
       ...placeOf(spec.id, ctx, d.place ?? null),
     });
   }

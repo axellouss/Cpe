@@ -458,6 +458,7 @@ export function whyOf(d: Doubt): string {
   if (d.id === 'windows' && d.contradiction) return 'cards.why.windows.contradicted';
   // Chauffage contredit : le « pourquoi » dit ce que la planche écrit (un autre générateur, deux générateurs, ou
   // seulement l'eau chaude, le ballon, l'émission), jamais le texte générique d'un mot seul.
+  if (d.id === 'heating' && d.contradiction && d.generatorDenied) return 'shell.doubt.why.heatingDenied';
   if (d.id === 'heating' && d.contradiction) return (d.contradicted ?? ['generator']).includes('generator') ? 'shell.doubt.why.heatingGenerator' : 'shell.doubt.why.heatingPart';
   // Un « pourquoi » propre à chaque question hors plan : ce que la planche ne dit pas, et ce que la réponse change.
   if (d.grouped || d.id === 'renewables') {

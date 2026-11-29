@@ -669,20 +669,23 @@ function projectPart(text: string): ProjectPart {
 }
 
 /**
- * Ligne qui parle d'un AUTRE bâtiment (« Chaudière de l'immeuble voisin », « chaudière gaz du voisin », « Heizzentrale
- * Nachbarhaus », « des Nachbargebäudes », « maison mitoyenne », « hors projet ») : rien du projet. Le voisin comme
+ * Ligne qui parle d'un AUTRE bâtiment (« Chaudière de l'immeuble voisin », « chaudière gaz du voisin », « Ölkessel
+ * Nachbarhaus », « des Nachbargebäudes », « hors projet ») : rien du projet. « Maison mitoyenne » n'en est pas un : c'est
+ * souvent le projet lui-même (« Maison mitoyenne : chaudière gaz », « Construction d'une maison mitoyenne »). Le voisin comme
  * simple repère (« local voisin de la cuisine », « commune avec la maison voisine », « Abstand zum Nachbarn »,
  * « zum Nachbargrundstück », « côté voisin ») laisse la ligne au projet.
  */
 const OTHER_BUILDING = new RegExp(
-  String.raw`\b(?:de l'|du |de la |des |d'une? |chez (?:le |la |les )?)(?:immeuble|maison|batiment|logement|habitation|propriete|lot|bien)s? (?:voisine?s?|mitoyen(?:ne)?s?)\b(?! d[eu]\b| des\b)` +
-    String.raw`|(?<!\b(?:zum|zur|zu|gegen|richtung|an|am|ans) )(?<!\babstand vom )\bnachbar-?(?:haus|hauses|gebaude|gebaudes|wohnung|bebauung|objekt)\w*` +
-    // En titre (« Maison voisine : chaudière fioul », « Doppelhaushälfte Nachbar: Gastherme ») : la ligne décrit l'autre bâtiment.
-    String.raw`|(?:^|\b(?:immeuble|maison|batiment|logement|habitation|propriete|lot)s? )(?:voisine?s?|mitoyen(?:ne)?s?)\s*:|(?<!\b(?:zum|zur|zu|gegen|richtung|an|am|ans) )\bnachbar\w*\s*:` +
+  // « Chaudière de l'immeuble voisin », « de la maison voisine » ; jamais après une distance (« à 4 m de la maison voisine »).
+  String.raw`(?<!\bm )(?<!\d ?m )(?<!\b(?:distance|recul|limite|vue|loin|pres|face|vis-a-vis) )\b(?:de l'|du |de la |des |d'une? |chez (?:le |la |les )?)(?:immeuble|maison|batiment|logement|habitation|propriete|lot|bien)s? voisine?s?\b(?! d[eu]\b| des\b)` +
+    // « Gastherme im Nachbarhaus », « des Nachbargebäudes » ; « Abstand Nachbarhaus », « zum Nachbarhaus », « Nachbarhauswand » sont des repères.
+    String.raw`|\b(?:des|im|vom|beim) nachbar-?(?:haus|hauses|gebaude|gebaudes|wohnung|bebauung|objekt)\b` +
+    // En titre (« Maison voisine : chaudière fioul », « Nachbarhaus: Ölkessel », « Doppelhaushälfte Nachbar: Gastherme ») : la ligne décrit l'autre bâtiment.
+    String.raw`|(?:^|\b(?:immeuble|maison|batiment|logement|habitation|propriete|lot)s? )voisine?s?\s*:|(?<!\b(?:zum|zur|zu|gegen|richtung|an|am|ans|abstand|schallschutz|blick|grenze) )\bnachbar(?:n|s|haus|hauses|gebaude|gebaudes|wohnung)?\s*:` +
     String.raw`|\bhors projet\b|\bhors (?:du )?perimetre\b|nicht (?:teil|bestandteil) des projekt`,
 );
 /** « du voisin », « des Nachbarn » : l'équipement d'un autre seulement juste après un nom d'équipement (« chaudière gaz du voisin »). */
-const OF_NEIGHBOUR = /(\S+)\s+(?:(?:du|des|chez le|chez la|chez les) voisine?s?|(?:des|beim|vom) nachbarn?)\b/g;
+const OF_NEIGHBOUR = /(\S+)\s+(?:(?:du|des|chez le|chez la|chez les) voisine?s?|(?:des|beim|vom) nachbarn?|nachbar-?(?:haus|gebaude|wohnung))\b/g;
 /**
  * Vrai si la ligne repliée parle d'un AUTRE bâtiment. « rejet éloigné du voisin », « à l'opposé du voisin », « mur du
  * voisin isolé », « vis-à-vis du voisin », « côté du voisin », « Grenze des Nachbarn » ne citent le voisin que comme
