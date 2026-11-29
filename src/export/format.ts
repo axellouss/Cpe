@@ -143,7 +143,15 @@ export function weakestProvenance(sources: readonly (Provenance | null | undefin
   return weakest ?? 'calc';
 }
 
-/** Explication complète d'une provenance (« valeur par défaut — à confirmer »). null = valeur absente. */
+/**
+ * Provenance de A (surface de l'enveloppe) : la plus faible des lignes qui la COMPOSENT, les parois non déduites (une
+ * fenêtre déduite est comptée dans sa paroi : sa hauteur supposée ne change pas A). LA règle des exports et des écrans.
+ */
+export function envelopeAreaProvenance(rows: readonly { deduct?: boolean; from: Provenance }[]): Provenance {
+  return weakestProvenance(rows.filter((r) => !r.deduct).map((r) => r.from));
+}
+
+/** Explication complète d'une provenance (« hypothèse de l'outil — à confirmer »). null = valeur absente. */
 export function provenanceLabel(from: Provenance | null, lang: Lang): string {
   return t(lang, from ? `export.prov.${from}` : 'export.prov.none');
 }

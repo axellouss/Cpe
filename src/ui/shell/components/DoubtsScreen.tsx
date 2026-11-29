@@ -16,7 +16,7 @@ import type { Doubt } from '../../../engine';
 import { anchorsOfDoubt, budget, bulkAcceptable, choicesOf, fixOf, inputKindOf, isAnswered, isUsual, pageThumbs, sheetOf, whyOf } from '../auto';
 import { parseNumber } from '../numbers';
 import { selectDeck, selectMarks, selectOpenDoubts, selectProject, selectReading, useShell, useShellStore, selectProjectDocuments } from '../store';
-import { CardBody, hasOwnBody } from './cards/CardBodies';
+import { CardBody, cardContext, hasOwnBody } from './cards/CardBodies';
 import type { Pending } from './cards/CardBodies';
 import { useAnnounce, useT } from './common';
 import { Icon } from './icons';
@@ -132,12 +132,8 @@ function BulkAccept({ list }: { list: readonly Doubt[] }) {
   );
 }
 
-/**
- * Le « pourquoi » d'une carte. Menuiseries dont la planche contredit le triple vitrage : rien n'est supposé pour le
- * vitrage, le texte ne parle donc pas des valeurs d'un triple vitrage.
- */
+/** Le « pourquoi » d'une carte : la règle unique de auto.ts (`whyOf`). */
 function whyKey(doubt: Doubt): string {
-  if (doubt.id === 'windows' && doubt.contradiction) return 'cards.why.windows.contradicted';
   return whyOf(doubt);
 }
 
@@ -172,7 +168,7 @@ function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number;
   const canSend = pending !== null && pending.ok && pending.value !== '';
   const send = (): void => {
     if (!canSend || !pending) return;
-    store.getState().answerDoubt(doubt, pending.value, pending.edit, pending.ventilation ? { ventilation: pending.ventilation } : undefined);
+    store.getState().answerDoubt(doubt, pending.value, pending.edit, cardContext(pending));
   };
   const others = bulk.filter((d) => d.id !== doubt.id);
 

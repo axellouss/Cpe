@@ -306,7 +306,7 @@ describe('buildGuide — types d’éléments et de fenêtres', () => {
         // ordre de l'outil : g-Wert avant U-Wert Fenster
         cells: ['Fenêtre PVC', '1,20', '1,35', '2', '3,24', '0,60', '1,30'],
         from: 'default',
-        note: "Valeur U : saisi ou confirmé par l'expert. Facteur g : valeur par défaut — à confirmer.",
+        note: "Valeur U : saisi ou confirmé par vous. Facteur g : hypothèse de l'outil — à confirmer.",
       },
     ]);
     expect(item(fr, 'windows.generation').value).toBe('Double vitrage à isolation renforcée (basse émissivité)');

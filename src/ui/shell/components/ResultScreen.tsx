@@ -18,7 +18,7 @@ import { serializeWorkspace } from '../autosave';
 import { isHosted, openPrintable, saveText } from '../browser';
 import { derive, guide } from '../compute';
 import { jumpLabelKey, jumpTargetFor } from '../jump';
-import { overviewFields } from '../auto';
+import { hasAssumedBase, overviewFields } from '../auto';
 import { selectAssumptionCards, selectMarks, selectProject, selectProjectDocuments, selectReading, useShell, useShellStore } from '../store';
 import { AnimatedNumber, Badge, CopyButton, ProvenanceTag, useT } from './common';
 import type { BadgeTone } from './common';
@@ -225,7 +225,7 @@ function ItemRow({ item }: { item: GuideItem }) {
       <div className="gitem__value">
         <span className="gitem__text">{item.value}</span>
         {/* Valeur fixée par l'outil (n50 de l'option choisie) : « outil », jamais « calcul » ni « lu ». */}
-        {item.tool ? <ToolTag /> : <ProvenanceTag from={item.from} />}
+        {item.tool ? <ToolTag /> : item.assumption === 'new-build' ? <NewBuildTag /> : <ProvenanceTag from={item.from} />}
       </div>
       <div className="gitem__copy">
         {item.copy && item.copyIsMark ? (
@@ -245,6 +245,16 @@ function ItemRow({ item }: { item: GuideItem }) {
       </div>
       {item.note ? <p className="gitem__note">{item.note}</p> : null}
     </li>
+  );
+}
+
+/** Hypothèse de construction neuve : « hypothèse · construction neuve », comme le dossier et le CSV (jamais « défaut »). */
+function NewBuildTag() {
+  const tr = useT();
+  return (
+    <span className="tag tag--default" title={tr('shell.assume.badge.title')} data-testid="tag-newbuild">
+      {`${tr('shell.trust.assumption')} · ${tr('shell.assume.newBuild')}`}
+    </span>
   );
 }
 
@@ -279,7 +289,7 @@ function GuidedAssumptions() {
     [cards, project, derived, reading, documents, lang],
   );
   if (rows.length === 0) return null;
-  const supposed = rows.some((f) => f.trust === 'assumption');
+  const supposed = rows.some(hasAssumedBase);
   return (
     <section className="card gnewbuild" aria-labelledby="gnewbuild-title" data-testid="guided-assumptions">
       <h2 id="gnewbuild-title" className="card__title">
@@ -298,7 +308,7 @@ function GuidedAssumptions() {
           <li key={f.id} className="gnewbuild__item" data-testid="guided-assumption" data-field={f.id} data-assumption={f.assumed}>
             <strong>{f.label}</strong>
             <span className="gnewbuild__value">{f.value}</span>
-            <TrustBadge trust={f.trust} assumed />
+            <TrustBadge trust={f.trust} assumed {...(f.also ? { also: f.also } : {})} />
             {f.warning ? <span className="ov-field__warn" data-testid="field-warning">{f.warning}</span> : null}
             <button type="button" className="link-btn" onClick={() => store.getState().openAssumption(f.assumed!)} aria-label={tr('shell.assume.edit.named', { what: f.label })} data-testid="guided-assumption-edit">
               <Icon name="edit" size={15} />

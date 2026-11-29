@@ -428,6 +428,9 @@ export function bulkAcceptable(list: readonly Doubt[]): Doubt[] {
 
 /** « Pourquoi je demande », d'après les signaux du moteur. */
 export function whyOf(d: Doubt): string {
+  // Menuiseries dont la planche contredit le triple vitrage : rien n'est supposé pour le vitrage, le texte ne parle
+  // donc pas des valeurs d'un triple vitrage (partout où le « pourquoi » est montré).
+  if (d.id === 'windows' && d.contradiction) return 'cards.why.windows.contradicted';
   // Un « pourquoi » propre à chaque question hors plan : ce que la planche ne dit pas, et ce que la réponse change.
   if (d.grouped || d.id === 'renewables') {
     const own: Partial<Record<DoubtId, string>> = {
@@ -584,6 +587,8 @@ export interface OverviewField {
    * « hypothèse · construction neuve » tant que l'expert ne l'a pas enregistrée, et « Modifier » ouvre la carte.
    */
   assumed?: DoubtId;
+  /** Autres bases d'une ligne qui en mêle plusieurs (« vous + hypothèse ») ; absent si une seule. */
+  also?: Trust[];
   /**
    * Mise en garde sur la valeur, quelle qu'en soit l'origine (débit de ventilation hors de la plage certifiée de
    * l'appareil : engine `ventilationRangeWarning`), montrée sous la valeur.
@@ -617,18 +622,42 @@ const ASSUMED_ROW_ANSWERS: Readonly<Record<string, readonly (keyof ProjectAnswer
   ventilation: ['ventilation', 'ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower'],
 };
 
-function assumedRowTrust(row: string, sourced: Trust, a: ProjectAnswers): Trust {
+/** Ordre des bases d'une ligne mixte : la première fait l'étiquette, les autres sont dites à côté (« vous + hypothèse »). */
+const BASE_ORDER: readonly Trust[] = ['user', 'crossChecked', 'read', 'tool', 'assumption'];
+
+/**
+ * Bases d'une ligne (« vous », « lu », « hypothèse »…) : la première, et les autres s'il y en a plusieurs. Une ligne
+ * qui mêle des bases les dit toutes, comme les lignes de fenêtres du dossier ; « lu et recoupé » mêlé à autre chose
+ * se dit « lu ». Rien : « hypothèse ».
+ */
+export function lineBases(list: readonly Trust[]): { trust: Trust; also?: Trust[] } {
+  const present = BASE_ORDER.filter((b) => list.includes(b));
+  if (present.length === 0) return { trust: 'assumption' };
+  if (present.length === 1) return { trust: present[0]! };
+  const folded = [...new Set(present.map((b) => (b === 'crossChecked' ? 'read' : b)))] as Trust[];
+  return folded.length === 1 ? { trust: folded[0]! } : { trust: folded[0]!, also: folded.slice(1) };
+}
+
+function assumedRowTrust(row: string, sourced: readonly Trust[], a: ProjectAnswers): { trust: Trust; also?: Trust[] } {
   // Portes : leur U vient des types d'éléments du projet (valeur d'usage, lue ou saisie), pas d'une réponse.
-  if (row === 'doors') return sourced === 'user' ? 'user' : 'assumption';
+  if (row === 'doors') return lineBases(sourced);
   const keys = (ASSUMED_ROW_ANSWERS[row] ?? []).filter((k) => {
     const v = a[k];
     return v !== null && v !== undefined && v !== '';
   });
-  const mine = keys.length > 0 && answerProvenance(a, ...(keys as string[])).from === 'user';
+  const bases: Trust[] = keys.map((k) => {
+    const how = answerProvenance(a, k as string);
+    return how.from === 'user' ? 'user' : how.from === 'default' || how.from === 'estimate' ? 'assumption' : 'read';
+  });
   // Vitrage : la génération répondue, et les Ug, Uf, g des types de fenêtres (valeurs d'usage tant qu'ils ne sont
-  // pas saisis).
-  if (row === 'glazing') return mine && (sourced === 'user' || sourced === 'missing') ? 'user' : 'assumption';
-  return mine ? 'user' : 'assumption';
+  // pas saisis, lues quand la planche les écrit).
+  if (row === 'glazing') bases.push(...sourced);
+  return lineBases(bases.filter((b) => b !== 'missing'));
+}
+
+/** Vrai si la ligne porte encore une valeur supposée (seule, ou à côté d'une base sûre : « vous + hypothèse »). */
+export function hasAssumedBase(f: Pick<OverviewField, 'trust' | 'also'>): boolean {
+  return f.trust === 'assumption' || (f.also ?? []).includes('assumption');
 }
 
 /** Lignes de l'écran « lu » que porte chaque hypothèse de construction neuve. */
@@ -846,14 +875,20 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
     push({ id: `window:${w.windowTypeId}`, group: 'windows', label: w.name, term: 'Fenster', value: tr('shell.ov.v.window', { count: w.count, width: formatNumber(w.typicalWidth, 2), height: formatNumber(w.typicalHeight, 2), area: m2(w.area) }), trust, doubt: 'opening-heights', anchor: windowAnchor(project, w.windowTypeId, r, sheets) ?? viewAnchor(r, ['elevation']), fix: { planStep: 'opening', storeyId: storey?.id ?? null } });
   }
   const assumedIds = new Set((input.assumed ?? []).filter((d) => !openIds.has(d.id)).map((d) => d.id));
+  // Bases de chaque ligne mixte (toutes ses valeurs, sur tous les types de fenêtres, toutes les portes).
+  const rowSources = new Map<string, Trust[]>();
   const glazing = model.windowTypes.find((w) => w.ug || w.uw || w.g);
   if (glazing || openIds.has('windows') || assumedIds.has('windows')) {
     const parts = glazing ? [glazing.ug ? `Ug ${formatNumber(glazing.ug.value, 2)}` : null, glazing.uf ? `Uf ${formatNumber(glazing.uf.value, 2)}` : null, glazing.uw && !glazing.ug ? `Uw ${formatNumber(glazing.uw.value, 2)}` : null, glazing.g ? `g ${formatNumber(glazing.g.value, 2)}` : null].filter(Boolean) : [];
-    const trust = glazing ? weakestTrust([glazing.ug, glazing.uf, glazing.uw, glazing.g].filter((x): x is Sourced<number> => !!x).map(trustOfSourced)) : 'missing';
+    const glazed = model.windowTypes.filter((w) => w.ug || w.uw || w.g);
+    const values = glazed.flatMap((w) => [w.ug, w.uf, w.ug ? null : w.uw, w.g]).filter((x): x is Sourced<number> => !!x);
+    rowSources.set('glazing', values.map(trustOfSourced));
+    const trust = values.length > 0 ? weakestTrust(values.map(trustOfSourced)) : 'missing';
     push({ id: 'glazing', group: 'windows', label: tr('shell.ov.f.glazing'), term: 'Ug · Uf · g', value: parts.join(' · '), trust: parts.length > 0 ? trust : 'missing', doubt: 'windows', anchor: null });
   }
   const doors = model.constructions.filter((c) => c.category === 'door' && usedConstructions.some((u) => u.constructionId === c.id));
   if (doors.length > 0) {
+    rowSources.set('doors', doors.filter((d) => d.u).map((d) => trustOfSourced(d.u)));
     push({ id: 'doors', group: 'windows', label: tr('shell.ov.f.doors'), term: 'Eigene Angaben', value: doors.map((d) => (d.u ? `${d.name} U ${formatNumber(d.u.value, 2)}` : d.name)).join(' · '), trust: weakestTrust(doors.map((d) => trustOfSourced(d.u))), doubt: 'windows', anchor: null });
   }
 
@@ -881,7 +916,9 @@ export function overviewFields(input: OverviewInput): OverviewField[] {
       f.assumed = id;
       f.doubt = null;
       delete f.note;
-      f.trust = assumedRowTrust(f.id, f.trust, a);
+      const bases = assumedRowTrust(f.id, rowSources.get(f.id) ?? [f.trust], a);
+      f.trust = bases.trust;
+      if (bases.also) f.also = bases.also;
       if (f.id === 'glazing') {
         const gen = a.windowGeneration ?? 'triple';
         f.value = [tr(`shell.q.windowGeneration.${gen}`), f.value].filter(Boolean).join(' · ');

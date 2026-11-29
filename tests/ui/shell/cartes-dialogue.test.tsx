@@ -13,6 +13,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanDocument } from '../../../src/core/types';
 import { deriveSheets, designAirFlow, isNewBuildAssumed, pickVentilationUnit, ventilationUnitName } from '../../../src/engine';
+import { answerTrust } from '../../../src/ui/shell/components/cards/edits';
 import { App } from '../../../src/ui/shell';
 import { CARD_MESSAGES } from '../../../src/ui/shell/messages-cards';
 import { selectAssumptionCards, selectOpenDoubts, selectProject } from '../../../src/ui/shell/store';
@@ -350,8 +351,14 @@ describe('bornes de saisie des cartes', () => {
     await openVentilation();
     await type(q('vent-recovery'), '100');
     expect(saveButton().disabled).toBe(true);
-    expect(q('vent-recovery-invalid').textContent).toBe('Erwarteter Wirkungsgrad: mehr als 0 und weniger als 100 %.');
+    expect(q('vent-recovery-invalid').textContent).toBe('Wirkungsgrad in %, von 1 bis unter 100: zum Beispiel 88.');
     await type(q('vent-recovery'), '99');
+    expect(saveButton().disabled).toBe(false);
+    // Une fraction tapée en % (« 0,88 ») : refusée, avec l'exemple en %.
+    await type(q('vent-recovery'), '0,88');
+    expect(saveButton().disabled).toBe(true);
+    expect(q('vent-recovery-invalid').textContent).toContain('88');
+    await type(q('vent-recovery'), '1');
     expect(saveButton().disabled).toBe(false);
   });
 
@@ -459,19 +466,21 @@ describe('chauffage : deux générateurs écrits, ou contradiction de l’eau ch
     // Ballon : rien n'est lu ni supposé → « à choisir », pas « oui ».
     expect(checked('heat-tank')).toEqual(['later']);
     expect(tag('heat-tank')).toBe('missing');
-    // Eau chaude proposée d'après les équipements écrits : « lu ».
+    // Eau chaude « par le générateur » : déduite d'un ballon écrit, pas écrite — une hypothèse, jamais « lu ».
     expect(checked('heat-water')).toEqual(['with-heating']);
-    expect(tag('heat-water')).toBe('read');
+    expect(tag('heat-water')).toBe('assumption');
     await pick(choice('heat-gen', 'heat-pump-air'));
-    // La pompe à chaleur rend l'émission d'usage « proposée », sans la cocher.
-    expect(checked('heat-emission')).toEqual(['later']);
-    expect(document.querySelector('[data-testid="doubt-choice"][data-group="heat-emission"][data-value="floor-heating"] .pill--proposed')).not.toBeNull();
+    // Avec la pompe à chaleur, la carte montre ce que le dossier écrira : l'émission d'usage, étiquetée « hypothèse »
+    // (jamais « à choisir » pour une valeur que le moteur remplit ensuite).
+    expect(checked('heat-emission')).toEqual(['floor-heating']);
+    expect(tag('heat-emission')).toBe('assumption');
     await click(okButton());
     const a = answers(m);
     expect(a.heatGenerator).toBe('heat-pump-air');
-    // Ce que la carte n'a pas touché n'est jamais « vous » : l'eau chaude reste lue ; le ballon, l'émission et les
-    // températures, s'ils sont posés par le moteur avec la pompe à chaleur, restent des valeurs supposées.
-    expect(a.proposed?.hotWater?.confidence).toBeGreaterThan(0);
+    // Ce que la carte n'a pas touché n'est jamais « vous » : l'eau chaude reste une proposition (déduite, hypothèse) ;
+    // le ballon, l'émission et les températures, posés par le moteur avec la pompe à chaleur, restent supposés.
+    expect(a.proposed?.hotWater).toBeDefined();
+    expect(answerTrust(a, 'hotWater')).toBe('assumption');
     for (const k of ['hotWaterStorageInside', 'heatEmission', 'emissionTemps'] as const) {
       const v = a[k];
       if (v !== null && v !== undefined) expect(a.proposed?.[k]?.confidence ?? null, k).toBe(0);

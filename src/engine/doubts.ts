@@ -1115,9 +1115,9 @@ const COLLECTORS: Record<DoubtId, Collector> = {
         signals: signals.length > 0 ? signals : [sig('tool-hypothesis', 'hypothesis', 'heat-pump-air', 'heating.new-build')],
         applicable: true,
         answered: false,
-        questionKey: 'doubt.heating.questionWater',
+        questionKey: nb.finding.emission ? 'doubt.heating.questionEmission' : 'doubt.heating.questionWater',
         proposal: nb.answers.heatGenerator ?? 'heat-pump-air',
-        details: [t(lang, 'doubt.heating.detail.assumedEmission'), t(lang, tank ? 'doubt.heating.detail.tankRead' : 'doubt.heating.detail.tank')],
+        details: [...(nb.finding.emission ? [] : [t(lang, 'doubt.heating.detail.assumedEmission')]), t(lang, tank ? 'doubt.heating.detail.tankRead' : 'doubt.heating.detail.tank')],
         place: nb.finding.where,
       };
     }

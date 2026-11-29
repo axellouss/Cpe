@@ -149,11 +149,11 @@ describe('libellés', () => {
   });
 
   it('nomme chaque provenance dans les deux langues', () => {
-    expect(provenanceLabel('default', 'fr')).toBe('valeur par défaut — à confirmer');
-    expect(provenanceLabel('default', 'de')).toBe('Standardwert — zu bestätigen');
+    expect(provenanceLabel('default', 'fr')).toBe("hypothèse de l'outil — à confirmer");
+    expect(provenanceLabel('default', 'de')).toBe('Annahme des Tools — zu bestätigen');
     expect(provenanceLabel('estimate', 'fr')).toBe('estimation — à remplacer');
-    expect(provenanceTag('plan', 'fr')).toBe('plan');
-    expect(provenanceTag('user', 'de')).toBe('Experte');
+    expect(provenanceTag('plan', 'fr')).toBe('lu');
+    expect(provenanceTag('user', 'de')).toBe('Sie');
     expect(provenanceTag(null, 'fr')).toBe('à saisir');
     expect(provenanceLabel(null, 'de')).toBe('keine Angabe — von Ihnen einzutragen');
   });

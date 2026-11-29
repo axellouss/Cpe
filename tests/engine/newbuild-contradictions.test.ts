@@ -120,7 +120,11 @@ describe('chauffage : la planche nomme un autre générateur', () => {
     expect(c.card('heating')).toBeDefined();
     expect(c.p.answers.heatGenerator).toBe('heat-pump-air');
     expect(assumed(c.p, 'heatGenerator')).toBe(true);
-    expect(JSON.stringify(c.p.answers.proposed)).not.toMatch(/Lu sur la planche|Im Plan gelesen/);
+    // Rien d'autre n'est « lu » ; le générateur ne l'est que si la planche écrit le type air/eau (« PAC air/eau »,
+    // « LWWP ») — et jamais comme une chaudière.
+    const { heatGenerator: gen, ...others } = c.p.answers.proposed ?? {};
+    expect(JSON.stringify(others)).not.toMatch(/Lu sur la planche|Im Plan gelesen/);
+    expect(gen?.source ?? '').not.toMatch(/chaudière|Kessel/i);
   });
 });
 

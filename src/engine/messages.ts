@@ -626,6 +626,7 @@ export const AUTO_MESSAGES: Dictionary = {
   fr: {
     'auto.source.titleBlock': 'Lu dans le cartouche',
     'auto.source.systems': 'Proposé d’après les équipements écrits sur le plan',
+    'auto.source.noMention': 'aucun équipement de ce type écrit sur la planche',
     'auto.source.party': 'Déduit des murs mitoyens lus sur les plans',
     'auto.source.detached': 'Aucun mur mitoyen lu ; toutes les façades ont des baies ou un isolant',
     'auto.source.north': 'Flèche du nord lue sur la planche',
@@ -658,6 +659,7 @@ export const AUTO_MESSAGES: Dictionary = {
   de: {
     'auto.source.titleBlock': 'Im Schriftfeld gelesen',
     'auto.source.systems': 'Aus den im Plan genannten Anlagen vorgeschlagen',
+    'auto.source.noMention': 'keine solche Anlage im Plan genannt',
     'auto.source.party': 'Aus den gelesenen Trennwänden abgeleitet',
     'auto.source.detached': 'Keine Trennwand gelesen; alle Fassaden haben Öffnungen oder Dämmung',
     'auto.source.north': 'Nordpfeil auf dem Plan gelesen',

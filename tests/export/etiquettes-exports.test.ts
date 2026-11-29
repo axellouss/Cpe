@@ -35,7 +35,10 @@ const guideItem = (p: Project, lang: Lang, key: string): GuideItem | undefined =
 function expectedBasis(a: ProjectAnswers, key: string): string {
   const how = a.proposed?.[key];
   if (!how) return 'user';
-  if (how.assumption === 'new-build') return 'usage';
+  // Hypothèse de construction neuve que la planche écrit telle quelle (« Triple vitrage », « PAC air/eau ») : lue.
+  if (how.assumption === 'new-build') return how.read === true ? 'read' : 'usage';
+  // Déduit par l'outil, pas écrit (air/eau d'une « PAC » sans type, eau chaude « par le générateur ») : hypothèse.
+  if (how.tool === true) return 'usage';
   // Un « non » d'équipement déduit de l'absence de mention n'est écrit nulle part : hypothèse.
   if ((key === 'photovoltaic' || key === 'solarThermal') && (a as unknown as Record<string, unknown>)[key] === false) return 'usage';
   return how.confidence > 0 ? 'read' : 'usage';
@@ -53,7 +56,6 @@ const ANSWER_FIELDS: readonly [string, string, string][] = [
   ['ventilation', 'kind', 'ventilation'],
   ['ventilation', 'unit', 'ventilationUnit'],
   ['ventilation', 'flow', 'ventilationFlow'],
-  ['ventilation', 'hours', 'ventilation'],
   ['ventilation', 'recovery', 'heatRecovery'],
   ['ventilation', 'power', 'fanPower'],
   ['ventilation', 'airtightness', 'airtightness'],
@@ -100,6 +102,9 @@ function basisErrors(d: Dossier, p: Project): string[] {
     // Toute réponse supposée figure dans la liste des hypothèses (le compte affiché partout).
     if (want === 'usage' && a.proposed?.[answer] && !d.assumptions.some((x) => x.key === `proposed:${answer}`)) errors.push(`${sheet}/${key} : hypothèse absente de la liste`);
   }
+  // Durée de fonctionnement (24 h/j) : une constante fixée par l'outil, jamais « vous », « lu » ni « hypothèse ».
+  const hours = fieldOf(d, 'ventilation', 'hours');
+  if (hours.text !== '' && hours.basis !== 'tool') errors.push(`ventilation/hours : base ${hours.basis}, attendu tool`);
   // n50 de l'option « classe A » : fixé par l'outil quand l'utilisateur a choisi l'option, sinon de la base du choix.
   if (a.airtightness === 'class-a-with-ventilation') {
     const n50 = fieldOf(d, 'ventilation', 'n50');
@@ -208,7 +213,8 @@ describe('guide de saisie d’une construction neuve', () => {
         expect(x.note, key).toContain(a.proposed![answer]!.source);
         expect(d.assumptions.find((y) => y.key === `proposed:${answer}`)!.source).toBe(a.proposed![answer]!.source);
       }
-      expect(get('remaining.ventilationHours')).toMatchObject({ copy: '24', from: 'default' });
+      // 24 h/j : constante fixée par l'outil, montrée « outil » (jamais une hypothèse ni « vous »).
+      expect(get('remaining.ventilationHours')).toMatchObject({ copy: '24', from: 'calc', tool: true });
       expect(get('remaining.ventilationFlow').copy).toBe(String(a.ventilationFlow));
       expect(get('remaining.n50').value).toBe('0,60 1/h');
       expect(get('remaining.n50').value).not.toMatch(/pas de test|kein Luftdichtheitstest/);

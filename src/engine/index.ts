@@ -85,13 +85,13 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
 // ───────────────────────────── Compléments (hors contrat initial) ─────────────────────────────
 
 export { basementSheetIds, isBasementSheetName, orderSheetsBottomUp, proposeTopClosure, rescaleStorey, restoreFootprint, roomsOutsideOutline, pickRoomArea } from './storey';
-export { DEFAULT_CONSTRUCTION_IDS, DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
+export { DEFAULT_CONSTRUCTION_IDS, DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID, windowTypesInUse } from './defaults';
 export { doubtDecision, retypeExpertWindows } from './doubtAnswer';
 export { FINDING_CODES, countedKey, countedText, findingText, type FindingCode } from './messages';
 export { weakest } from './provenance';
 // Dossier CPE : ordre « expert », hauteurs d'enveloppe, pré-calcul U / Uw, matériaux, doutes.
 export { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes, type EnvelopeHeights } from './derive';
-export { computeU, computeUw, currentUw, isConfirmedValue, isPrecalculatedUw, precalculatedU, precalculatedUw, proposeFensterTyp, type UResult, type UwResult } from './uvalue';
+export { computeU, computeUw, currentUw, isConfirmedValue, isPrecalculatedUw, precalculatedU, precalculatedUw, proposeFensterTyp, refreshedUw, type UResult, type UwResult } from './uvalue';
 export {
   MATERIAL_LIBRARY,
   constructionFromComposition,
@@ -125,7 +125,7 @@ export function roofRidgeChoices(model: BuildingModel): RidgeChoice[] {
   return ridgeChoices(poly, model.top, model.northAngle.value, poly.map((_, i) => storey.edges[i]?.boundary));
 }
 export type { RidgeChoice } from './roof';
-export { applyDoubtAnswer, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild, type DoubtAnswerContext, type VentilationCardAnswer } from './auto';
+export { applyDoubtAnswer, applyWindowCardValues, buildAutoProject, DOUBT_CONFIRM, DOUBT_UNKNOWN, MAX_AUTO_DOUBTS, type AutoBuild, type DoubtAnswerContext, type HeatingCardAnswer, type VentilationCardAnswer, type WindowsCardAnswer } from './auto';
 export { collectAssumptionCards, NEW_BUILD_ASSUMED, type NewBuildAssumedId } from './assumptions';
 export type { NewBuildCardOptions } from './doubts';
 export {

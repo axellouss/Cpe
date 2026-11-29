@@ -23,7 +23,7 @@ import type {
 import { ORIENTATIONS } from '../../../core/types';
 import { NEW_BUILD_FIELDS, isNewBuildAssumed, roofRidgeChoices } from '../../../engine';
 import type { NewBuildId } from '../../../engine';
-import { overviewFields } from '../auto';
+import { hasAssumedBase, overviewFields } from '../auto';
 import { colon } from '../../../export/presented';
 import { prefersReducedMotion } from '../browser';
 import { derive } from '../compute';
@@ -186,7 +186,7 @@ export function AssumedNote({ question }: { question: QuestionId }) {
   const card = spec ? (cards.find((c) => c.id === spec.id) ?? null) : null;
   const derived = derive(project, lang).sheets;
   const rows = useMemo(
-    () => (card && spec ? overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open: [], lang, assumed: [card] }).filter((f) => f.assumed === spec.id && spec.rows.includes(f.id) && f.trust === 'assumption') : []),
+    () => (card && spec ? overviewFields({ project, derived, reading, sheets: documents.flatMap((d) => d.doc.sheets), open: [], lang, assumed: [card] }).filter((f) => f.assumed === spec.id && spec.rows.includes(f.id) && hasAssumedBase(f)) : []),
     [card, spec, project, derived, reading, documents, lang],
   );
   if (!spec || !card) return null;

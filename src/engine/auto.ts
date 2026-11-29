@@ -46,6 +46,7 @@ import type {
   Project,
   ProjectAnswers,
   Provenance,
+  ProposedAnswer,
   Room,
   Sourced,
   Storey,
@@ -74,7 +75,7 @@ import { proposeHeatedOutline } from './heatedOutline';
 import { isConfirmedValue } from './uvalue';
 import { partyEvidence, readsDetached } from './party';
 
-export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext, type VentilationCardAnswer } from './doubtAnswer';
+export { applyDoubtAnswer, applyWindowCardValues, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext, type HeatingCardAnswer, type VentilationCardAnswer, type WindowsCardAnswer } from './doubtAnswer';
 
 export interface AutoBuild {
   project: Project;
@@ -822,11 +823,12 @@ function proposeConstructions(base: Project, reading: SheetReading | undefined, 
 
 function proposeAnswers(base: ProjectAnswers, reading: SheetReading | undefined, sheets: readonly PlanSheet[], lang: Lang): ProjectAnswers {
   const answers: ProjectAnswers = { ...base };
-  const proposed: Record<string, { confidence: number; source: string }> = { ...(base.proposed ?? {}) };
-  const put = <K extends keyof ProjectAnswers>(key: K, value: ProjectAnswers[K] | null | undefined, confidence: number, source: string): void => {
+  const proposed: Record<string, ProposedAnswer> = { ...(base.proposed ?? {}) };
+  const put = <K extends keyof ProjectAnswers>(key: K, value: ProjectAnswers[K] | null | undefined, confidence: number, source: string, deduced = false): void => {
     if (value === null || value === undefined || value === '' || confirmedInBase(base, key)) return;
     answers[key] = value;
-    proposed[key] = { confidence: Math.max(0, Math.min(1, confidence)), source };
+    // Déduit (pas écrit sur la planche) : une hypothèse de l'outil.
+    proposed[key] = { confidence: Math.max(0, Math.min(1, confidence)), source, ...(deduced ? { tool: true as const } : {}) };
   };
   const tb = reading?.titleBlock ?? null;
   if (tb) {
@@ -843,7 +845,7 @@ function proposeAnswers(base: ProjectAnswers, reading: SheetReading | undefined,
   }
   const sys = reading?.systems ?? null;
   // Installations proposées d'après les équipements écrits (les mêmes que rend un retour de neuf à existant).
-  for (const p of readingSystemProposals(reading, lang)) put(p.key, p.value as never, p.confidence, p.source);
+  for (const p of readingSystemProposals(reading, lang)) put(p.key, p.value as never, p.confidence, p.source, p.deduced);
   // Plan de toiture lu sans panneau ni mention : ni photovoltaïque ni solaire thermique (proposé, pas confirmé).
   const roofPlan = (reading?.views ?? []).some((v) => v.kind === 'roof-plan');
   const panels = (reading?.equipment ?? []).some((e) => e.kind === 'photovoltaic' || e.kind === 'solar-thermal');

@@ -12,7 +12,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ChangeEvent } from 'react';
-import { budget, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
+import { budget, hasAssumedBase, OVERVIEW_GROUPS, overviewCounts, sameAnchor, overviewFields, pageThumbs } from '../auto';
 import type { OverviewField, OverviewGroup, Trust } from '../auto';
 import type { Occasion } from '../../../core/types';
 import { assumptionCount, derive } from '../compute';
@@ -32,21 +32,26 @@ const GROUP_TERM: Record<OverviewGroup, string> = {
   systems: 'Lüftung · Heizung · Warmwasser',
 };
 
-export function TrustBadge({ trust, check, assumed }: { trust: Trust; check?: boolean; assumed?: boolean }) {
+export function TrustBadge({ trust, check, assumed, also = [] }: { trust: Trust; check?: boolean; assumed?: boolean; also?: readonly Trust[] }) {
   const tr = useT();
-  // Hypothèse de construction neuve : « hypothèse · construction neuve » (jamais « lu », jamais « à vérifier »).
-  const newBuild = assumed === true && trust === 'assumption';
+  const bases = [trust, ...also];
+  // Hypothèse de construction neuve : « hypothèse · construction neuve » (jamais « lu », jamais « à vérifier ») ; une
+  // ligne mixte dit toutes ses bases (« vous + hypothèse · construction neuve »).
+  const newBuild = assumed === true && bases.includes('assumption');
   return (
     <span
       className={`trust trust--${trust} ${check ? 'trust--check' : ''} ${newBuild ? 'trust--newbuild' : ''}`}
-      title={tr(newBuild ? 'shell.assume.badge.title' : `shell.trust.${trust}.title`)}
+      title={newBuild ? tr('shell.assume.badge.title') : bases.map((b) => tr(`shell.trust.${b}.title`)).join(' · ')}
       data-testid="trust"
       data-trust={trust}
+      data-also={also.length > 0 ? also.join(' ') : undefined}
       data-assumed={newBuild ? 'new-build' : undefined}
     >
-      {tr(`shell.trust.${trust}`)}
-      {newBuild ? <span className="trust__check">{` · ${tr('shell.assume.newBuild')}`}</span> : null}
-      {check && !newBuild ? <span className="trust__check">{` · ${tr('shell.trust.toCheck')}`}</span> : null}
+      {bases.map((b) => tr(`shell.trust.${b}`)).join(' + ')}
+      {/* Espaces insécables : la pastille est une boîte flexible, qui avalerait une espace ordinaire en tête du
+          complément (« lu· à vérifier ») ; et le point ne commence jamais une ligne. */}
+      {newBuild ? <span className="trust__check">{`\u00a0·\u00a0${tr('shell.assume.newBuild')}`}</span> : null}
+      {check && !newBuild ? <span className="trust__check">{`\u00a0·\u00a0${tr('shell.trust.toCheck')}`}</span> : null}
     </span>
   );
 }
@@ -142,7 +147,7 @@ function FieldRow({ field, canLocate, answerHere, editHere }: { field: OverviewF
           {field.label}
           {field.term && field.term !== field.label ? <span className="term">{field.term}</span> : null}
         </span>
-        <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} assumed={field.assumed !== undefined} />
+        <TrustBadge trust={field.trust} check={field.doubt !== null || !!field.note} assumed={field.assumed !== undefined} {...(field.also ? { also: field.also } : {})} />
       </div>
       <div className="ov-field__value">{field.value || <span className="ov-field__missing">{tr(field.doubt ? 'shell.overview.missingAsk' : 'shell.overview.missing')}</span>}</div>
       {field.warning ? (
@@ -305,7 +310,7 @@ export function OverviewScreen() {
   }, [fields]);
   // La règle de construction neuve se dit une fois : près des installations quand elles portent une hypothèse encore
   // supposée (pompe à chaleur, ventilation), sinon en tête du premier groupe qui en porte une.
-  const supposed = (g: OverviewGroup): boolean => fields.some((f) => f.group === g && f.assumed && f.trust === 'assumption');
+  const supposed = (g: OverviewGroup): boolean => fields.some((f) => f.group === g && f.assumed && hasAssumedBase(f));
   const ruleGroup = supposed('systems') ? 'systems' : (OVERVIEW_GROUPS.find(supposed) ?? null);
 
   const onPick = (e: ChangeEvent<HTMLInputElement>): void => {

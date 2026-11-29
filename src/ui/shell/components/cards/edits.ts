@@ -13,10 +13,11 @@
  */
 import type { MaterialKey } from '../../../../core/reading';
 import { edgeOrientation } from '../../../../core/geometry';
-import type { Construction, Lang, LuxeebSheets, Orientation, Project, ProjectAnswers, Provenance, Sourced, WindowType } from '../../../../core/types';
-import { lambdaFor, MATERIAL_LIBRARY, precalculatedU, precalculatedUw, weakest } from '../../../../engine';
+import type { Construction, Lang, LuxeebSheets, Orientation, Project, ProjectAnswers, Provenance, Sourced } from '../../../../core/types';
+import { applyWindowCardValues, lambdaFor, MATERIAL_LIBRARY, precalculatedU, weakest, windowTypesInUse } from '../../../../engine';
 import { heightFromOf } from '../../../../engine/provenance';
 import type { OpeningHeights } from '../../../../engine/provenance';
+import { answerProvenance } from '../../../../export';
 import { trustOfSourced } from '../../auto';
 import type { Trust } from '../../auto';
 
@@ -147,16 +148,43 @@ const cardTrust = (s: Sourced<number> | null | undefined): Trust => {
   return t === 'crossChecked' ? 'read' : t;
 };
 
-/** Valeurs proposées des menuiseries : celles du premier type qui en porte (tous les types partagent les valeurs d'usage). */
-export function windowValues(project: Project): { values: WindowValues; trust: Trust; trusts: Record<keyof WindowValues, Trust>; doors: DoorValue[]; types: number } {
-  const types = project.model.windowTypes.filter((w) => w.ug || w.uf || w.g || w.geometry);
-  const w = types[0] ?? project.model.windowTypes[0];
-  const values: WindowValues = { ug: w?.ug?.value ?? null, uf: w?.uf?.value ?? null, g: w?.g?.value ?? null, frame: w?.geometry?.frameWidth.value ?? null };
-  const sourced = [w?.ug, w?.uf, w?.g].filter((x): x is Sourced<number> => !!x);
+/**
+ * Valeurs proposées des menuiseries, sur les types que les baies UTILISENT (ceux du tableau des fenêtres) : pour
+ * chaque champ, celle du premier type qui la porte (tous les types partagent les valeurs d'usage). Les étiquettes,
+ * elles, valent pour tous ces types : une valeur lue sur un type et supposée sur un autre a une base mixte (`also` :
+ * les autres bases, « lu + hypothèse »). Un type que rien n'utilise (type par défaut) ne compte pas.
+ */
+export function windowValues(project: Project): {
+  values: WindowValues;
+  trust: Trust;
+  trusts: Record<keyof WindowValues, Trust>;
+  also: Record<keyof WindowValues, Trust[]>;
+  doors: DoorValue[];
+  types: number;
+  /** Vrai si un type utilisé a sa géométrie (largeur de cadre) : sinon le cadre n'a nulle part où aller. */
+  frameable: boolean;
+} {
+  const inUse = windowTypesInUse(project.model);
+  const types = inUse.filter((w) => w.ug || w.uf || w.g || w.geometry);
+  const w = types[0] ?? inUse[0];
+  const all = types.length > 0 ? types : w ? [w] : [];
+  const first = <T>(get: (x: (typeof all)[number]) => T | null | undefined): T | null => all.map(get).find((v) => v !== null && v !== undefined) ?? null;
+  const values: WindowValues = { ug: first((x) => x.ug?.value), uf: first((x) => x.uf?.value), g: first((x) => x.g?.value), frame: first((x) => x.geometry?.frameWidth.value) };
+  const sourced = all.flatMap((x) => [x.ug, x.uf, x.g]).filter((x): x is Sourced<number> => !!x);
   const trust: Trust = sourced.length === 0 ? 'missing' : sourced.every((x) => trustOfSourced(x) === 'user') ? 'user' : sourced.some((x) => trustOfSourced(x) === 'assumption') ? 'assumption' : 'read';
-  const trusts: Record<keyof WindowValues, Trust> = { ug: cardTrust(w?.ug), uf: cardTrust(w?.uf), g: cardTrust(w?.g), frame: cardTrust(w?.geometry?.frameWidth) };
+  const pick = (x: (typeof all)[number], k: keyof WindowValues): Sourced<number> | null | undefined => (k === 'frame' ? x.geometry?.frameWidth : x[k]);
+  const trusts = {} as Record<keyof WindowValues, Trust>;
+  const also = {} as Record<keyof WindowValues, Trust[]>;
+  for (const k of ['ug', 'uf', 'g', 'frame'] as const) {
+    const bases = all.length === 0 ? (['missing'] as Trust[]) : [...new Set(all.map((x) => cardTrust(pick(x, k))))];
+    const known = bases.filter((b) => b !== 'missing');
+    const order: readonly Trust[] = ['user', 'read', 'tool', 'assumption', 'missing'];
+    const sorted = (known.length > 0 ? [...known, ...(bases.includes('missing') ? (['missing'] as Trust[]) : [])] : bases).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    trusts[k] = sorted[0] ?? 'missing';
+    also[k] = sorted.slice(1);
+  }
   const doors = project.model.constructions.filter((c) => c.category === 'door').map((c) => ({ id: c.id, name: c.name, u: c.u?.value ?? null, trust: cardTrust(c.u) }));
-  return { values, trust, trusts, doors, types: Math.max(1, types.length) };
+  return { values, trust, trusts, also, doors, types: Math.max(1, types.length), frameable: all.some((x) => !!x.geometry) };
 }
 
 /** Bornes de saisie des menuiseries (au-delà : saisie refusée, jamais retenue). Ug d'un simple vitrage ≈ 5,8. */
@@ -164,33 +192,12 @@ export const WINDOW_BOUNDS: Readonly<Record<keyof WindowValues | 'door', number>
 
 /**
  * Projet avec les valeurs de menuiseries données sur la carte : seulement les champs passés (undefined = non touché,
- * null = vidé, nombre = saisi, provenance « user »). Le Uw pré-calculé est refait ; s'il ne peut plus l'être (un Ug
- * ou un Uf vidé), le Uw calculé avec l'ancienne valeur est retiré : à saisir. Un Uw écrit sur la planche reste.
+ * null = vidé, nombre = saisi, provenance « user »). Même règle que le moteur (engine `applyWindowCardValues`) : le
+ * Uw pré-calculé est refait, ou retiré s'il ne peut plus l'être ; un Uw lu sur la planche ou saisi reste.
  */
 export function applyWindowValues(project: Project, values: Partial<WindowValues>, doors: Readonly<Record<string, number | null>>): Project {
-  const mine = (v: number | null | undefined, old: Sourced<number> | null | undefined): Sourced<number> | null | undefined =>
-    v === undefined ? old : v === null ? null : { value: v, from: 'user' };
-  const touched = (['ug', 'uf', 'g', 'frame'] as const).some((k) => values[k] !== undefined);
-  const windowTypes = project.model.windowTypes.map((w): WindowType => {
-    if (!touched) return w;
-    const next: WindowType = { ...w };
-    if (values.ug !== undefined) next.ug = mine(values.ug, w.ug) ?? null;
-    if (values.uf !== undefined) next.uf = mine(values.uf, w.uf) ?? null;
-    if (values.g !== undefined) next.g = mine(values.g, w.g) ?? null;
-    if (values.frame !== undefined && values.frame !== null && w.geometry) next.geometry = { ...w.geometry, frameWidth: { value: values.frame, from: 'user' } };
-    const uw = precalculatedUw(next);
-    if (uw) {
-      const { detail: _detail, ...value } = uw;
-      next.uw = value;
-    } else if (next.uw && next.uw.from !== 'plan') next.uw = null;
-    return next;
-  });
-  const constructions = project.model.constructions.map((c) => {
-    if (c.category !== 'door' || !Object.prototype.hasOwnProperty.call(doors, c.id)) return c;
-    const u = doors[c.id];
-    return { ...c, u: u === null || u === undefined ? null : { value: u, from: 'user' as const } };
-  });
-  return { ...project, model: { ...project.model, windowTypes, constructions } };
+  const model = applyWindowCardValues(project.model, { ...values, doors });
+  return model === project.model ? project : { ...project, model };
 }
 
 // ───────────────────────────── Réponses d'installation ─────────────────────────────
@@ -217,10 +224,11 @@ export function withUserAnswers(project: Project, patch: Partial<ProjectAnswers>
 export function answerTrust(answers: ProjectAnswers, key: keyof ProjectAnswers): Trust {
   const value = answers[key];
   if (value === null || value === undefined || value === '') return 'missing';
-  const p = answers.proposed?.[key];
-  if (!p) return 'user';
-  if (p.assumption !== undefined || !(p.confidence > 0)) return 'assumption';
-  return 'read';
+  if (!answers.proposed?.[key]) return 'user';
+  // La même règle que les exports et l'écran « lu » (export `answerProvenance`) : une proposition marquée `tool`
+  // est une hypothèse de l'outil ; marquée `read`, une lecture, même de confiance nulle.
+  const how = answerProvenance(answers, key);
+  return how.from === 'default' || how.from === 'estimate' ? 'assumption' : how.from === 'user' ? 'user' : 'read';
 }
 
 /**

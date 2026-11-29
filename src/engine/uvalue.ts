@@ -245,6 +245,20 @@ export function currentUw(w: Pick<WindowType, 'geometry' | 'ug' | 'uf' | 'psiG' 
   return value;
 }
 
+/**
+ * Uw d'un type de fenêtre APRÈS un changement de ses valeurs (Ug, Uf, Ψg, g, cadre) : LA règle, pour le moteur
+ * (carte des fenêtres, vitrage contredit, types refaits) comme pour l'interface. Un Uw lu sur la planche (« Triple
+ * vitrage Uw 0,80 ») ou saisi tel quel est gardé ; seul un Uw absent ou pré-calculé est refait sur les nouvelles
+ * valeurs ; un Uw pré-calculé qui ne peut plus l'être (un Ug ou un Uf vidé) devient vide (« à saisir »).
+ */
+export function refreshedUw(before: Pick<WindowType, 'geometry' | 'uw'>, next: Pick<WindowType, 'geometry' | 'ug' | 'uf' | 'psiG'>): Sourced<number> | null {
+  if (before.uw && !isPrecalculatedUw(before)) return before.uw;
+  const pre = precalculatedUw(next);
+  if (!pre) return null;
+  const { detail: _detail, ...value } = pre;
+  return value;
+}
+
 // ───────────────────────────── Contrôle global (pas un bilan) ─────────────────────────────
 
 /** Une surface et sa valeur U, pour le contrôle « U moyen » (sans facteurs de température). */

@@ -206,8 +206,21 @@ extérieure » : une pompe à chaleur sans type, pas une sol/eau. Une pompe à c
 ce n'est pas une ventilation. Un nom de rue, de personne ou d'entreprise avec un chiffre (« Rue Paul Eyschen 12 »,
 « Paul Wurth 2 ») n'est pas un appareil de ventilation, même si un fabricant porte ce nom. « UG 2,45 », « Fenster UG
 1,20 » (sous-sol) : ce n'est pas un Ug ; un Ug lu s'écrit « Ug » avec « = », « : », l'unité W/(m²K) ou un mot de
-vitrage sur la ligne (« UG » en capitales seulement avec l'unité). Un appareil de la gamme écrit
-(« Zehnder Q350 ») est retenu, lu, avec les valeurs de son certificat.
+vitrage sur la ligne (« UG » en capitales seulement avec l'unité, ou « UG-Wert » avec une valeur de vitrage ; « UG Wert
+2,45 » n'est pas un Ug). Un appareil de la gamme écrit (« Zehnder Q350 », ou son code avec un mot de ventilation :
+« VMC Q350 », « KWL Q450 ») est retenu, lu, avec les valeurs de son certificat ; avec un autre fabricant (« VMC Brink
+Q350 ») ou une variante (« Q350 ERV »), non.
+
+**Vitrage écrit.** Un Ug ou un Uw écrit est la valeur, « lu ». Il confirme le triple vitrage s'il en a l'ordre de
+grandeur : Ug ≤ 0,8 et Uw ≤ 0,9 seuls, Ug ≤ 1,0 et Uw ≤ 1,3 avec « triple vitrage » écrit (seuils de
+reconnaissance, jamais posés dans le CPE). Au-delà, c'est une contradiction : la question est posée.
+
+**Existant, à déposer, conservé.** Le mot (« existant », « à démonter », « à déposer », « à remplacer », « conservé »,
+« Bestand », « bestehend », « vorhanden », « entfernen », « bleibt »…) vaut pour le nom le plus proche, pas pour la
+ligne. « PAC air/eau avec chaudière à démonter » : la PAC est lue, la chaudière écartée. « Chaudière gaz conduit
+existant », « Gasheizung (vorhandener Gasanschluss) » : la chaudière n'est pas existante, elle contredit la PAC. Sur un
+projet neuf, une chaudière existante seule est celle du bâtiment d'avant (la PAC reste supposée) ; une chaudière
+existante CONSERVÉE (« conservée », « bleibt ») fait partie du projet : la question est posée.
 
 **Contradiction partielle.** Si la planche ne contredit que l'eau chaude ou le ballon, la pompe à chaleur air/eau et
 le plancher chauffant restent supposés ; la question porte sur l'eau chaude, avec ce qui a été lu. Une fois la question
@@ -229,21 +242,55 @@ carte de ventilation, on choisit un autre appareil de la gamme ou « Autre appar
 saisir). Ce que vous saisissez est à vous et ne bouge plus ; ce que vous ne touchez pas reste une hypothèse (le débit
 suit An ; rendement et puissance sont ceux du certificat de l'appareil choisi). Pour un autre appareil, un rendement
 ou une puissance laissés vides restent vides : jamais les valeurs d'un appareil de la gamme ; un rendement vidé
-reste vide quand An change.
+reste vide quand An change, et quand on retire puis remet le même appareil.
+
+**Ce que la planche écrit et qui contredit la règle.** Un débit écrit (« Q 450 m3/h », « Débit 150 m³/h ») est lu ;
+s'il diffère du débit de dimensionnement, la question est posée — ce n'est jamais un appareil (« Q 450 m3/h » n'est
+pas le ComfoAir Q450). « VMC Q450 », « Ventilation Q450 », « KWL Q600 » nomment le ComfoAir par son code (même règle).
+Un chauffage électrique, une pompe à chaleur eau glycolée/eau ou des radiateurs écrits posent la question ;
+« Nouvelle chaudière gaz, ancienne à déposer » : la chaudière neuve est lue, l'ancienne part.
+
+**Étiquettes.** « lu » : écrit ou dessiné sur la planche. « vous » : saisi ou choisi par vous. « hypothèse » : supposé
+par l'outil (règle de construction neuve, valeur d'usage, « je ne sais pas » : « hypothèse de l'outil »). « outil » :
+fixé par l'outil ou par l'option choisie (24 h/j de ventilation, n50 = 0,6 de la classe A, Fx = 1,00, règlement, une
+zone par niveau). Une ligne qui mêle des bases les dit toutes : « vous + hypothèse » (appareil choisi, débit encore
+supposé), « lu + vous · dont 3 valeurs supposées » (fenêtre : dimensions lues, Ug saisi). Une valeur lue que vous
+validez reste « lu ». Une valeur DÉDUITE n'est pas lue : « PAC » écrit sans type donne une pompe à chaleur air/eau
+« hypothèse » ; un ballon écrit donne une eau chaude « par le générateur » « hypothèse ». À l'inverse, une hypothèse
+de construction neuve que la planche écrit telle quelle (« Triple vitrage », « PAC air/eau », « double flux ») est
+« lu ». Le dossier, le CSV, le rapport et le guide de saisie suivent la même règle et les mêmes mots (« hypothèse »,
+jamais « défaut »). A et A/Ve ont la base des parois qui composent A (une hauteur de fenêtre supposée ne change pas A).
+
+**Modifier, champ par champ.** Les cartes et les dialogues « Modifier » des menuiseries, du chauffage et de la
+ventilation n'enregistrent que ce que vous changez : changer l'émission ne fait pas passer les températures, l'eau
+chaude ni le ballon en « vous » ; vider Uf laisse Ug, g et le cadre en « hypothèse » (et le Uw, qui ne peut plus être
+calculé, devient « à saisir »). Un Uw lu ou saisi n'est jamais remplacé par le pré-calcul. Le choix principal de la
+carte (générateur, système de ventilation, triple vitrage) ne devient « vous » que si vous le changez (ou le donnez
+sur une note du parcours guidé) ; inchangé, il garde sa base (hypothèse ou lu). Les valeurs touchées sur la carte des
+menuiseries restent sur tous les types du tableau, même quand les types sont refaits (hauteurs des baies répondues).
+La carte du chauffage montre ce que le dossier écrira (plancher chauffant 35/28 d'une pompe à chaleur, « hypothèse »).
+
+**Valeur vidée.** Un champ que vous videz reste vide, « à saisir », même quand An change, après un rechargement ou la
+réouverture du fichier de projet. Seule exception : choisir un AUTRE appareil de la gamme rend le rendement et la
+puissance de son certificat (hypothèses) ; un débit vidé reste vidé. Le rendement se saisit en % (« 0,88 » est refusé :
+« en %, par exemple 88 »).
 
 **Pourquoi ce sont des hypothèses.** Aucune planche ne porte l'appareil réellement posé, son rendement ni sa
 puissance, ni le débit réglé à la mise en service. Un appareil certifié récent est souvent plus favorable que celui
 qui sera posé : remplacez ces valeurs par celles de l'appareil posé avant de signer. Le dossier les liste à part,
 sous « Hypothèses de construction neuve », chacune une fois, comptées dans le seul total d'hypothèses.
 
-**Après votre réponse.** Une hypothèse que vous confirmez ou modifiez depuis son « Modifier » devient « vous » et reste
-modifiable, aussi après un rechargement ou la réouverture du fichier de projet. Une question posée parce que la
+**Après votre réponse.** Ce que vous modifiez depuis « Modifier » devient « vous » (les champs touchés ; le reste
+garde son étiquette) et reste modifiable, aussi après un rechargement ou la réouverture
+du fichier de projet. Une question posée parce que la
 planche contredisait l'hypothèse n'est jamais rangée parmi les hypothèses, même une fois répondue : c'est ce que dit
 la planche, pas une supposition. « Je ne sais pas » ne vaut jamais confirmation : sur une hypothèse, elle reste une
 hypothèse, modifiable. Si le bâtiment s'avère existant (« Modifier » sur la ligne « Type de preuve » de l'écran
 « lu »), les hypothèses s'en vont, ce que la planche écrivait (« PAC », ballon) revient comme proposition, et les
 questions sur le vitrage, le chauffage et la ventilation reviennent ; « Annuler » revient au neuf. Dans l'autre sens,
-« Bâtiment neuf » applique les hypothèses avec l'analyse de la planche (une contradiction reste une question).
+« Bâtiment neuf » applique les hypothèses avec l'analyse de la planche (une contradiction reste une question) ; vos
+saisies restent, et les champs que vous n'avez pas touchés retrouvent leur hypothèse (sauf si vous aviez choisi un
+autre générateur, un autre vitrage ou une autre ventilation).
 Deux générateurs écrits : le générateur reste « à saisir », avec le lien vers sa question, sur l'écran « lu » comme
 dans le dossier.
 
@@ -267,7 +314,12 @@ la planche n'a pas de plan de toiture.
    l'eau chaude, ballon dans le volume chauffé, double flux Zehnder dimensionnée d'après An sont supposés (avec
    l'analyse de la planche quand c'est un PDF) ; les notes de visite fenêtres, chauffage, eau chaude et ventilation
    les montrent « hypothèse · construction neuve » avec « Modifier » (la même carte), et choisir une autre réponse
-   la remplace. Bâtiment existant : rien n'est supposé, comme avant.
+   la remplace (seule la donnée répondue devient « vous »). La décision « neuf » suit la même règle que le parcours
+   automatique : un « neuf » lu sur le cartouche sans assez d'assurance reste à confirmer avant d'appliquer quoi que
+   ce soit. Répondu avant les pièces (An encore inconnue), l'appareil et le débit viennent dès que An est connue. Les
+   types de fenêtres reçoivent les valeurs d'usage du triple vitrage (Ug, Uf, g, cadre), comme dans le parcours
+   automatique ; elles repartent si le bâtiment s'avère existant, et la question du vitrage revient. Bâtiment
+   existant : rien n'est supposé, comme avant.
 5. **Résultat** — en construction neuve, le groupe « Hypothèses de construction neuve » (une ligne par donnée
    supposée, avec « Modifier ») ; puis le guide de saisie section par section, avec les mêmes tableaux à copier et les
    mêmes téléchargements (les hypothèses y sont marquées comme telles).

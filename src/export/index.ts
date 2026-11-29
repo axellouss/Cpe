@@ -110,6 +110,11 @@ export interface GuideItem {
    * « classe A ») : `from` vaut alors 'calc' ; à montrer « fixé par l'outil », jamais « lu » ni « vous ».
    */
   tool?: boolean;
+  /**
+   * 'new-build' : hypothèse de construction neuve (triple vitrage, pompe à chaleur air/eau, ventilation double flux
+   * par défaut…), à montrer « hypothèse · construction neuve » avec sa source (dans `note`), comme le dossier et le CSV.
+   */
+  assumption?: 'new-build';
   note?: string;
 }
 

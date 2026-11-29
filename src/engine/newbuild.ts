@@ -18,10 +18,11 @@ import { pointInPolygon } from '../core/geometry';
 import type { ReadEquipment, ReadSystemMention, ReadView, SheetReading } from '../core/reading';
 import type { BBox, BuildingModel, HeatGenerator, Lang, PlanSheet, Project, ProjectAnswers, ProposedAnswer, Sourced, Vec2, WindowType } from '../core/types';
 import { formatNumber, registerMessages, t, type Dictionary } from '../i18n';
-import { GENERATOR_KINDS, generatorOfEquipment, isElectricWaterHeater, writtenHeatPumpType } from '../semantics/equipment';
+import { GENERATOR_KINDS, generatorOfEquipment, isElectricWaterHeater, namesUnitByCode, writtenHeatPumpType } from '../semantics/equipment';
 import { fold } from '../semantics/labels';
 import { deriveSheets } from './derive';
-import { precalculatedUw } from './uvalue';
+import { WINDOW_USAGE, WINDOW_USAGE_SOURCE } from './materials';
+import { precalculatedUw, refreshedUw } from './uvalue';
 import {
   AIR_VOLUME_HEIGHT,
   MIN_AIR_CHANGE,
@@ -49,6 +50,7 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.electric': 'La planche écrit « {raw} »{at} : l’eau chaude vient d’un chauffe-eau électrique.',
     'newbuild.contra.hpwh': 'La planche écrit « {raw} »{at} : l’eau chaude vient d’un chauffe-eau thermodynamique.',
     'newbuild.contra.solar': 'La planche écrit « {raw} »{at} : des capteurs solaires thermiques.',
+    'newbuild.contra.radiators': 'La planche écrit « {raw} »{at} : des radiateurs, pas un plancher chauffant.',
     'newbuild.contra.tankUnheated': 'Le ballon « {raw} » est dessiné dans un local non chauffé ({room}).',
     'newbuild.contra.tankOutside': 'Le ballon « {raw} » est dessiné hors du volume chauffé{at}.',
     'newbuild.contra.double': 'La planche écrit « {raw} »{at} : double vitrage, pas triple vitrage.',
@@ -59,6 +61,7 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.unit': 'La planche nomme un autre appareil de ventilation : « {raw} »{at}.',
     'newbuild.contra.unitRange': 'La planche nomme « {raw} »{at}, dont la plage certifiée ne couvre pas {flow} m³/h.',
     'newbuild.contra.two': 'La planche écrit {list}{at} : deux générateurs de chaleur. Lequel chauffe le logement ?',
+    'newbuild.contra.flow': 'La planche écrit « {raw} »{at} : un débit de {value} m³/h, pas les {flow} m³/h du dimensionnement.',
     'newbuild.list.and': ' et ',
     'newbuild.source.unitRange': 'Hypothèse de construction neuve : {unit}, plus petit appareil de la gamme proposée ; attention : {range} ; valeurs : {source}',
     'newbuild.source.unitNamedRange': 'Appareil écrit sur la planche : {unit} ; attention : {range} ; valeurs : {source}',
@@ -71,6 +74,7 @@ const MESSAGES: Dictionary = {
     'newbuild.source.frameUsage': 'Valeur d’usage d’un cadre de fenêtre neuf, relevée dans un CPE LuxEeB-Tool — hypothèse à vérifier (le vitrage, lui, n’est pas un triple vitrage)',
     'newbuild.source.doorUsage': 'Valeur d’usage d’une porte neuve, relevée dans un CPE LuxEeB-Tool — hypothèse à vérifier',
     'doubt.heating.questionWater': 'Eau chaude : la planche dit autre chose. Chauffage : pompe à chaleur air/eau supposée. À confirmer ?',
+    'doubt.heating.questionEmission': 'Émission : la planche écrit des radiateurs. Chauffage : pompe à chaleur air/eau supposée. À confirmer ?',
     'newbuild.confirm.mention': '« {raw} »{at}',
     'newbuild.confirm.tank': 'ballon « {raw} » dessiné dans le volume chauffé{room}',
     'newbuild.room': ' ({room})',
@@ -109,6 +113,7 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.electric': 'Der Plan nennt „{raw}“{at}: Warmwasser über einen Elektro-Warmwasserbereiter.',
     'newbuild.contra.hpwh': 'Der Plan nennt „{raw}“{at}: Warmwasser über eine Warmwasser-Wärmepumpe.',
     'newbuild.contra.solar': 'Der Plan nennt „{raw}“{at}: Solarthermie.',
+    'newbuild.contra.radiators': 'Der Plan nennt „{raw}“{at}: Heizkörper, keine Fußbodenheizung.',
     'newbuild.contra.tankUnheated': 'Der Speicher „{raw}“ ist in einem unbeheizten Raum gezeichnet ({room}).',
     'newbuild.contra.tankOutside': 'Der Speicher „{raw}“ ist außerhalb des beheizten Volumens gezeichnet{at}.',
     'newbuild.contra.double': 'Der Plan nennt „{raw}“{at}: Zweifachverglasung, keine Dreifachverglasung.',
@@ -119,6 +124,7 @@ const MESSAGES: Dictionary = {
     'newbuild.contra.unit': 'Der Plan nennt ein anderes Lüftungsgerät: „{raw}“{at}.',
     'newbuild.contra.unitRange': 'Der Plan nennt „{raw}“{at}; sein zertifizierter Bereich deckt {flow} m³/h nicht ab.',
     'newbuild.contra.two': 'Der Plan nennt {list}{at}: zwei Wärmeerzeuger. Welcher beheizt die Wohnung?',
+    'newbuild.contra.flow': 'Der Plan nennt „{raw}“{at}: {value} m³/h, nicht die {flow} m³/h der Auslegung.',
     'newbuild.list.and': ' und ',
     'newbuild.source.unitRange': 'Annahme für einen Neubau: {unit}, kleinstes Gerät der vorgeschlagenen Reihe; Achtung: {range}; Werte: {source}',
     'newbuild.source.unitNamedRange': 'Im Plan genanntes Gerät: {unit}; Achtung: {range}; Werte: {source}',
@@ -131,6 +137,7 @@ const MESSAGES: Dictionary = {
     'newbuild.source.frameUsage': 'Erfahrungswert eines neuen Fensterrahmens aus einem LuxEeB-Tool-Pass — Annahme, bitte prüfen (die Verglasung ist keine Dreifachverglasung)',
     'newbuild.source.doorUsage': 'Erfahrungswert einer neuen Tür aus einem LuxEeB-Tool-Pass — Annahme, bitte prüfen',
     'doubt.heating.questionWater': 'Warmwasser: Der Plan sagt etwas anderes. Heizung: Luft-Wasser-Wärmepumpe angenommen. Bestätigen?',
+    'doubt.heating.questionEmission': 'Übergabe: Der Plan nennt Heizkörper. Heizung: Luft-Wasser-Wärmepumpe angenommen. Bestätigen?',
     'newbuild.confirm.mention': '„{raw}“{at}',
     'newbuild.confirm.tank': 'Speicher „{raw}“ im beheizten Volumen gezeichnet{room}',
     'newbuild.room': ' ({room})',
@@ -174,7 +181,7 @@ export interface NewBuildFinding {
   /** Ce que la planche écrit qui contredit l'hypothèse (phrases courtes) ; null : rien ne la contredit. */
   contradiction: string | null;
   /** Ce qui la confirme (texte court cité dans la source) et sa confiance ; null : rien. */
-  confirmation: { what: string; confidence: number } | null;
+  confirmation: { what: string; confidence: number; written?: true } | null;
   /** Ce que dit la planche, proposé à la place de l'hypothèse quand elle la contredit. */
   plan: Partial<ProjectAnswers>;
   /** Endroit de la mention qui contredit (sinon qui confirme). */
@@ -186,8 +193,12 @@ export interface NewBuildFinding {
    * ballon hors du volume chauffé) ; le générateur et l'émission gardent alors leur hypothèse. Absent : tout.
    */
   scope?: 'hot-water';
+  /** Chauffage : l'émission écrite (radiateurs) contredit le plancher chauffant 35/28 supposé. */
+  emission?: true;
   /** Chauffage : deux générateurs DIFFÉRENTS écrits (« PAC » et « Chaudière gaz ») ; aucun n'est retenu tant qu'il n'est pas tranché. */
   twoGenerators?: true;
+  /** Ventilation : débit écrit sur la planche (m³/h) et la ligne qui le porte ; c'est le débit, lu. */
+  writtenFlow?: { value: number; raw: string };
   /** Menuiseries : valeurs chiffrées écrites sur la planche (Ug, Uw en W/(m²K)) et la ligne qui les porte. */
   written?: { ug?: { value: number; raw: string }; uw?: { value: number; raw: string } };
 }
@@ -236,8 +247,13 @@ function atText(views: readonly ReadView[], viewId: string | null, lang: Lang): 
  * modèle (« Zehnder Q350 »).
  */
 export function unitInText(text: string): VentilationUnit | null {
-  // La même règle que pour un nom saisi, sauf le code seul : sur une planche, « Q350 » seul n'est pas un appareil.
-  return ventilationUnitNamedIn(text, { bareCode: false });
+  // La même règle que pour un nom saisi, sauf le code seul : sur une planche, « Q350 » seul n'est pas un appareil ;
+  // avec un mot de ventilation (« VMC Q350 », « KWL Q450 », « Lüftungsgerät Q-450 »), si, sauf si un autre
+  // fabricant est nommé (« VMC Brink Q350 »).
+  const named = ventilationUnitNamedIn(text, { bareCode: false });
+  if (named) return named;
+  // Même règle que la lecture (semantics/equipment `namesUnitByCode`) : un mot de ventilation, un code, aucun autre fabricant.
+  return namesUnitByCode(text) ? ventilationUnitNamedIn(text, { bareCode: false, codeWithWord: true }) : null;
 }
 
 /** Source des valeurs d'un appareil, dans la langue demandée (la gamme la note en français). */
@@ -305,7 +321,8 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       const ok = [...triples, ...mentions.filter((x) => x.topic === 'glazing' && (x.value === 'ug' || x.value === 'uw') && x.number !== undefined)];
       const m = ok[0];
       if (m) {
-        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: m.raw, at: at(m) }), confidence: 0.7 };
+        // « Triple vitrage » écrit : la génération des fenêtres est LUE (un Ug ou un Uw seul la rend seulement probable).
+        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: m.raw, at: at(m) }), confidence: 0.7, ...(triples.length > 0 ? { written: true as const } : {}) };
         f.where = where(m);
       }
     }
@@ -366,8 +383,19 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
         first = stove;
       }
     }
-    // Jusqu'ici : le générateur. Ce qui suit ne porte que sur l'eau chaude et le ballon.
+    // Jusqu'ici : le générateur. Ce qui suit ne porte que sur l'émission, l'eau chaude et le ballon.
     const generatorContradicted = reasons.length > 0;
+    // Émission écrite (« Radiateurs », « Heizkörper 55/45 ») : le plancher chauffant 35/28 supposé est contredit ; le
+    // régime écrit à côté est lu.
+    const radiators = of('heating', 'radiators')[0];
+    if (radiators) {
+      reasons.push(t(lang, 'newbuild.contra.radiators', { raw: radiators.raw, at: at(radiators) }));
+      f.plan.heatEmission = 'radiators';
+      const temps = /\b(\d{2})\s*\/\s*(\d{2})\b/.exec(radiators.raw);
+      if (temps && ['35/28', '55/45'].includes(`${temps[1]}/${temps[2]}`)) f.plan.emissionTemps = `${temps[1]}/${temps[2]}`;
+      f.emission = true;
+      first ??= radiators;
+    }
     // Eau chaude : chauffe-eau séparé ou capteurs solaires écrits.
     const electric = of('hot-water', 'electric')[0];
     const hpwh = of('hot-water', 'heat-pump-water-heater')[0];
@@ -408,16 +436,22 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       const parts: string[] = [];
       let confidence = 0;
       const pump = pumps[0];
+      // Pompe à chaleur air/eau ÉCRITE (« PAC air/eau », « Luft-Wasser-WP ») : le générateur est lu ; « PAC » seul, ou
+      // dessinée dehors, ne dit pas « air/eau » : il reste une hypothèse, confirmée en partie.
+      let written = false;
       if (pump && gen?.value === 'heat-pump-air') {
-        parts.push(t(lang, 'newbuild.confirm.mention', { raw: pump.raw, at: at(pump) }));
+        const typed = pumps.find((e) => pumpType(e) === 'heat-pump-air');
+        const cited = typed ?? pump;
+        parts.push(t(lang, 'newbuild.confirm.mention', { raw: cited.raw, at: at(cited) }));
         confidence = gen.confidence;
-        f.where = where(pump);
+        written = typed !== undefined;
+        f.where = where(cited);
       }
       if (inside) {
         parts.push(t(lang, 'newbuild.confirm.tank', { raw: inside.e.raw, room: inside.place.room ? t(lang, 'newbuild.room', { room: inside.place.room }) : '' }));
         if (!f.where) f.where = where(inside.e);
       }
-      if (parts.length > 0) f.confirmation = { what: parts.join(' ; '), confidence };
+      if (parts.length > 0) f.confirmation = { what: parts.join(' ; '), confidence, ...(written ? { written: true as const } : {}) };
     }
   }
 
@@ -446,13 +480,25 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       // même plus grand que le dimensionnement ; la question n'est posée que si le débit sort de sa plage.
       if (unit) f.unit = unit;
       if (unit && (flow <= 0 || flowRangeOf(unit, flow) === 'within')) {
-        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: named.raw, at: at(named) }), confidence: 0.7 };
+        // Un appareil double flux nommé : le système de ventilation est lu.
+        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: named.raw, at: at(named) }), confidence: 0.7, written: true };
         f.where = where(named);
       } else {
         reasons.push(t(lang, unit ? 'newbuild.contra.unitRange' : 'newbuild.contra.unit', { raw: named.raw, at: at(named), flow: formatNumber(flow, 0) }));
         f.plan.ventilation = 'balanced-hr';
         f.plan.ventilationUnit = unit ? ventilationUnitName(unit) : named.raw;
         first ??= named;
+      }
+    }
+    // Débit écrit (« VMC double flux, Q 450 m3/h ») : c'est le débit, lu. Autre que le débit de dimensionnement
+    // supposé : la question est posée, avec ce débit.
+    const written = of('ventilation', 'flow')[0];
+    if (written && written.number !== undefined) {
+      f.writtenFlow = { value: written.number, raw: written.raw };
+      if (flow > 0 && Math.round(written.number) !== Math.round(flow)) {
+        reasons.push(t(lang, 'newbuild.contra.flow', { raw: written.raw, at: at(written), value: formatNumber(written.number, 0), flow: formatNumber(flow, 0) }));
+        f.plan.ventilation ??= 'balanced-hr';
+        first ??= written;
       }
     }
     if (reasons.length > 0) {
@@ -462,7 +508,8 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       const m = of('ventilation', 'balanced-hr')[0];
       const e = eq.find((x) => x.kind === 'ventilation-unit');
       if (m) {
-        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: m.raw, at: at(m) }), confidence: 0.7 };
+        // « Double flux » écrit : le système est lu.
+        f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: m.raw, at: at(m) }), confidence: 0.7, written: true };
         f.where = where(m);
       } else if (e && sys?.value === 'balanced-hr') {
         f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: e.raw, at: at(e) }), confidence: sys.confidence };
@@ -578,10 +625,27 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
   const answers: ProjectAnswers = { ...project.answers, ...(project.answers.proposed ? { proposed: { ...project.answers.proposed } } : {}) };
   let model = project.model;
   const put = writer(answers);
-  const resolved = answers.resolvedDoubts ?? {};
+  // Question tranchée par l'utilisateur : son hypothèse n'est reposée que si la réponse principale n'est pas un AUTRE
+  // choix de sa part (générateur gaz, double vitrage, simple flux). Une réponse qui n'a changé que des valeurs (débit,
+  // émission, Ug), ou dont la réponse principale a été retirée (retour d'un bâtiment existant), garde ses saisies et
+  // retrouve les hypothèses des champs non touchés : la règle d'écriture ne remplace jamais une valeur saisie ni vidée.
+  const settled = answers.resolvedDoubts ?? {};
+  const mainOf: Record<NewBuildId, [keyof ProjectAnswers, unknown]> = { windows: ['windowGeneration', 'triple'], heating: ['heatGenerator', 'heat-pump-air'], ventilation: ['ventilation', 'balanced-hr'] };
+  const resolved: Partial<Record<NewBuildId, boolean>> = {};
+  for (const id of NEW_BUILD_IDS) {
+    const [key, value] = mainOf[id];
+    resolved[id] = Object.prototype.hasOwnProperty.call(settled, id) && confirmedValue(answers, key) && answers[key] !== value;
+  }
   const hypothesis = (f: NewBuildFinding, confidence = 0): ProposedAnswer =>
     f.confirmation && confidence > 0
-      ? { confidence, source: t(lang, 'newbuild.source.confirmed', { what: f.confirmation.what }), assumption: NEW_BUILD_MARK }
+      ? {
+          confidence,
+          // Écrite telle quelle : la source le dit (« Lu sur la planche : … »), jamais « hypothèse ».
+          source: t(lang, f.confirmation.written ? 'newbuild.source.plan' : 'newbuild.source.confirmed', { what: f.confirmation.what }),
+          assumption: NEW_BUILD_MARK,
+          // La planche ÉCRIT la valeur supposée (« Triple vitrage », « PAC air/eau », « double flux ») : elle est lue.
+          ...(f.confirmation.written ? { read: true as const } : {}),
+        }
       : { confidence: 0, source: t(lang, 'newbuild.source'), assumption: NEW_BUILD_MARK };
   const fromPlan = (f: NewBuildFinding): ProposedAnswer => ({ confidence: 0.6, source: t(lang, 'newbuild.source.plan', { what: f.contradiction ?? '' }) });
   // Proposition déjà faite par la lecture, différente de l'hypothèse : elle la contredit.
@@ -600,6 +664,9 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       model = glazingFromPlan(model, f.written, lang);
     } else {
       put('windowGeneration', 'triple', hypothesis(f, f.confirmation?.confidence ?? 0));
+      // Types de fenêtres sans valeurs (parcours guidé, type par défaut) : les valeurs d'usage du triple vitrage,
+      // hypothèses chiffrées comme celles de la lecture automatique.
+      model = tripleUsageOnTypes(model, lang);
       // Ug ou Uw écrits compatibles avec le triple vitrage : la valeur écrite est la valeur, lue ; le reste (Uf, g,
       // Ψg, cadre) reste une hypothèse.
       model = writtenGlazingOnTriple(model, f.written, lang);
@@ -630,10 +697,16 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       }
     } else if (f.contradiction || !(otherGenerator || otherWater)) {
       put('heatGenerator', 'heat-pump-air', hypothesis(f, f.confirmation?.confidence ?? 0));
-      // Émission et températures : les propositions d'usage d'une pompe à chaleur, hypothèses elles aussi.
-      put('heatEmission', 'floor-heating', base);
-      put('emissionTemps', '35/28', base);
       const plan = fromPlan(f);
+      // Émission et températures : les propositions d'usage d'une pompe à chaleur, hypothèses elles aussi ; écrites
+      // sur la planche (radiateurs, régime) : lues, et un régime non écrit reste à saisir.
+      if (f.plan.heatEmission) {
+        put('heatEmission', f.plan.heatEmission, plan);
+        put('emissionTemps', f.plan.emissionTemps ?? null, plan);
+      } else {
+        put('heatEmission', 'floor-heating', base);
+        put('emissionTemps', '35/28', base);
+      }
       if (f.plan.hotWater) put('hotWater', f.plan.hotWater, plan);
       else if (!otherWater) put('hotWater', 'with-heating', base);
       if (f.plan.hotWaterStorageInside !== undefined) put('hotWaterStorageInside', f.plan.hotWaterStorageInside, plan);
@@ -648,27 +721,106 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       if (f.contradiction) {
         const plan = fromPlan(f);
         put('ventilation', f.plan.ventilation ?? null, plan);
-        if (f.plan.ventilation === 'balanced-hr' && flow > 0) put('ventilationFlow', flow, { confidence: 0, source: flowSource(an, lang), assumption: NEW_BUILD_MARK });
+        // Débit écrit : lu ; sinon celui du dimensionnement, hypothèse.
+        const used = f.writtenFlow?.value ?? flow;
+        if (f.plan.ventilation === 'balanced-hr' && f.writtenFlow) put('ventilationFlow', f.writtenFlow.value, writtenFlowSource(f.writtenFlow, lang));
+        else if (f.plan.ventilation === 'balanced-hr' && flow > 0) put('ventilationFlow', flow, { confidence: 0, source: flowSource(an, lang), assumption: NEW_BUILD_MARK });
         // Double flux écrite (appareil nommé) : l'étanchéité d'un bâtiment neuf reste l'hypothèse d'usage.
         if (f.plan.ventilation === 'balanced-hr') put('airtightness', 'class-a-with-ventilation', hypothesis(f));
         // Appareil de la gamme nommé hors de sa plage : retenu, lu, avec les valeurs de son certificat (hypothèses).
-        if (f.unit) putUnit(put, f.unit, flow, lang, 'named', plan.confidence);
-        else put('ventilationUnit', f.plan.ventilationUnit ?? null, plan);
+        if (f.unit) putUnit(put, f.unit, used, lang, 'named', plan.confidence);
+        else if (f.plan.ventilationUnit) put('ventilationUnit', f.plan.ventilationUnit, plan);
+        else if (f.plan.ventilation === 'balanced-hr' && used > 0) {
+          // Seul le débit contredit : l'appareil reste une hypothèse, choisi d'après le débit écrit.
+          const unit = pickVentilationUnit(used);
+          if (unit) putUnit(put, unit, used, lang, 'auto');
+        }
       }
-    } else if (flow > 0) {
+    } else {
+      // An encore inconnue (parcours guidé, « Bâtiment neuf » répondu avant les pièces) : la double flux est supposée
+      // tout de suite ; son débit et son appareil viennent dès que An est connue (followNewBuildAssumptions).
       put('ventilation', 'balanced-hr', hypothesis(f, f.confirmation?.confidence ?? 0));
-      put('ventilationFlow', flow, { confidence: 0, source: flowSource(an, lang), assumption: NEW_BUILD_MARK });
       put('airtightness', 'class-a-with-ventilation', hypothesis(f));
-      const unit = f.unit ?? pickVentilationUnit(flow);
-      if (unit) putUnit(put, unit, flow, lang, f.unit ? 'named' : 'auto', f.confirmation?.confidence ?? 0.7);
+      // Débit écrit sur la planche, égal au dimensionnement (ou An inconnue) : lu, il ne suit plus An.
+      const used = f.writtenFlow?.value ?? flow;
+      if (f.writtenFlow) put('ventilationFlow', f.writtenFlow.value, writtenFlowSource(f.writtenFlow, lang));
+      else if (flow > 0) put('ventilationFlow', flow, { confidence: 0, source: flowSource(an, lang), assumption: NEW_BUILD_MARK });
+      if (used > 0) {
+        const unit = f.unit ?? pickVentilationUnit(used);
+        if (unit) putUnit(put, unit, used, lang, f.unit ? 'named' : 'auto', f.confirmation?.confidence ?? 0.7);
+      }
     }
   }
   if (answers.proposed && Object.keys(answers.proposed).length === 0) delete answers.proposed;
   return { ...project, model, answers };
 }
 
+/** Débit lu sur la planche : proposition de la lecture (jamais une hypothèse). */
+function writtenFlowSource(w: { raw: string }, lang: Lang): ProposedAnswer {
+  return { confidence: 0.7, source: t(lang, 'newbuild.source.ugPlan', { raw: w.raw }) };
+}
+
 function flowSource(an: number, lang: Lang): string {
   return t(lang, 'newbuild.source.flow', { n: formatNumber(MIN_AIR_CHANGE, 2), an: formatNumber(an, 1), h: formatNumber(AIR_VOLUME_HEIGHT, 1) });
+}
+
+// ───────────────────────────── Triple vitrage supposé ─────────────────────────────
+
+/** Valeur d'usage du triple vitrage posée par la règle « construction neuve ». */
+function ruleUsage(value: number, lang: Lang): Sourced<number> {
+  return { value, from: 'default', confidence: 0, source: WINDOW_USAGE_SOURCE[lang], assumption: NEW_BUILD_MARK };
+}
+
+/**
+ * Vrai pour une valeur d'usage du triple vitrage neuf, ni lue ni saisie : posée par la règle « construction neuve »
+ * (marque), ou par la lecture automatique avec la même source (types de fenêtres « à la manière de l'expert »).
+ */
+const isRuleValue = (x: Sourced<number> | null | undefined): boolean =>
+  !!x && x.from === 'default' && (x.assumption === NEW_BUILD_MARK || x.source === WINDOW_USAGE_SOURCE.fr || x.source === WINDOW_USAGE_SOURCE.de);
+
+/**
+ * Construction neuve, triple vitrage supposé : un type de fenêtre qui ne porte AUCUNE valeur de vitrage (ni Ug, ni
+ * Uf, ni g : type par défaut du parcours guidé, type créé à la main) reçoit les valeurs d'usage du triple vitrage
+ * (Ug, Uf, Ψg, g, et le cadre s'il a sa géométrie), hypothèses marquées « construction neuve » ; son Uw suit la
+ * règle unique. Un type qui porte déjà une valeur (lue, saisie, d'usage) n'est pas touché. Rend le même modèle quand
+ * rien ne change.
+ */
+export function tripleUsageOnTypes(model: BuildingModel, lang: Lang): BuildingModel {
+  let changed = false;
+  const windowTypes = model.windowTypes.map((w): WindowType => {
+    if (w.ug || w.uf || w.g || w.uw?.from === 'plan' || w.uw?.from === 'user') return w;
+    changed = true;
+    const next: WindowType = { ...w, ug: ruleUsage(WINDOW_USAGE.ug, lang), uf: ruleUsage(WINDOW_USAGE.uf, lang), psiG: ruleUsage(WINDOW_USAGE.psiG, lang), g: ruleUsage(WINDOW_USAGE.g, lang) };
+    if (w.geometry && w.geometry.frameWidth.from !== 'plan' && w.geometry.frameWidth.from !== 'user') next.geometry = { ...w.geometry, frameWidth: ruleUsage(WINDOW_USAGE.frameWidth, lang) };
+    next.uw = refreshedUw(w, next);
+    return next;
+  });
+  return changed ? { ...model, windowTypes } : model;
+}
+
+/**
+ * Le bâtiment s'avère existant : les valeurs d'usage du triple vitrage que la règle avait posées quittent les types
+ * de fenêtres (champs à saisir, Uw qui en était tiré compris) ; une valeur lue ou saisie reste.
+ */
+export function removeTripleUsage(model: BuildingModel): BuildingModel {
+  let changed = false;
+  const windowTypes = model.windowTypes.map((w): WindowType => {
+    const keys = (['ug', 'uf', 'psiG', 'g'] as const).filter((k) => isRuleValue(w[k]));
+    const frame = !!w.geometry && isRuleValue(w.geometry.frameWidth);
+    if (keys.length === 0 && !frame) return w;
+    changed = true;
+    const next: WindowType = { ...w };
+    for (const k of keys) next[k] = null;
+    // La largeur de cadre ne peut pas être vide (géométrie de la feuille) : elle reste une valeur d'usage à vérifier,
+    // sans la marque de construction neuve.
+    if (frame && w.geometry) {
+      const { assumption: _a, ...fw } = w.geometry.frameWidth;
+      next.geometry = { ...w.geometry, frameWidth: fw };
+    }
+    next.uw = refreshedUw(w, next);
+    return next;
+  });
+  return changed ? { ...model, windowTypes } : model;
 }
 
 // ───────────────────────────── Vitrage contredit ─────────────────────────────
@@ -860,7 +1012,15 @@ export function settleVentilationAnswer(project: Project, touched: ReadonlySet<V
  */
 export function followNewBuildAssumptions(project: Project, lang: Lang): Project {
   const a = project.answers;
-  if (a.occasion !== 'new' || !isNewBuildAssumed(a, 'ventilationFlow')) return project;
+  // Double flux supposée sans débit (An inconnue quand la règle s'est appliquée), que l'utilisateur n'a pas tranchée :
+  // le débit et l'appareil viennent dès que An est connue.
+  const waiting =
+    a.ventilation === 'balanced-hr' &&
+    isNewBuildAssumed(a, 'ventilation') &&
+    (a.ventilationFlow === null || a.ventilationFlow === undefined) &&
+    !isClearedByUser(a, 'ventilationFlow') &&
+    !a.resolvedDoubts?.ventilation;
+  if (a.occasion !== 'new' || !(isNewBuildAssumed(a, 'ventilationFlow') || waiting)) return project;
   const an = netArea(project, lang);
   const flow = designAirFlow(an);
   if (!(flow > 0)) return project;
@@ -907,13 +1067,23 @@ export function followNewBuildAssumptions(project: Project, lang: Lang): Project
  * Propositions de la LECTURE pour les installations (équipements écrits : générateur, eau chaude, ventilation,
  * renouvelables), avec leur confiance : celles que buildAutoProject pose, et que les hypothèses recouvrent.
  */
-export function readingSystemProposals(reading: SheetReading | undefined, lang: Lang): { key: keyof ProjectAnswers; value: unknown; confidence: number; source: string }[] {
+export function readingSystemProposals(reading: SheetReading | undefined, lang: Lang): { key: keyof ProjectAnswers; value: unknown; confidence: number; source: string; deduced: boolean }[] {
   const sys = reading?.systems ?? null;
   if (!sys) return [];
   const source = t(lang, 'auto.source.systems');
-  const out: { key: keyof ProjectAnswers; value: unknown; confidence: number; source: string }[] = [];
-  const add = (key: keyof ProjectAnswers, r: { value: unknown; confidence: number } | null): void => {
-    if (r && r.value !== null && r.value !== undefined) out.push({ key, value: r.value, confidence: Math.max(0, Math.min(1, r.confidence)), source });
+  const out: { key: keyof ProjectAnswers; value: unknown; confidence: number; source: string; deduced: boolean }[] = [];
+  const add = (key: keyof ProjectAnswers, r: { value: unknown; confidence: number; evidence?: readonly { source: string }[] } | null): void => {
+    if (!r || r.value === null || r.value === undefined) return;
+    const ev = (r.evidence ?? []).map((e) => e.source);
+    // DÉDUIT, pas écrit : le type air/eau d'une « PAC » sans type, l'eau chaude « par le générateur » d'un ballon,
+    // une double flux d'après « VMC » seul, l'absence de panneaux faute d'en voir. Une hypothèse, jamais « lu ».
+    const deduced =
+      (key === 'heatGenerator' && r.value === 'heat-pump-air' && !ev.includes('heat-pump-type-written')) ||
+      (key === 'hotWater' && r.value === 'with-heating') ||
+      (key === 'ventilation' && r.value === 'balanced-hr' && !ev.includes('balanced-written')) ||
+      ev.includes('no-mention');
+    // Absence déduite : la source ne prétend pas s'appuyer sur des équipements écrits.
+    out.push({ key, value: r.value, confidence: Math.max(0, Math.min(1, r.confidence)), source: ev.includes('no-mention') ? t(lang, 'auto.source.noMention') : source, deduced });
   };
   add('heatGenerator', sys.heatGenerator);
   add('hotWater', sys.hotWater);
@@ -931,7 +1101,8 @@ export function readingSystemProposals(reading: SheetReading | undefined, lang: 
 export function removeNewBuildAssumptions(project: Project, reading?: SheetReading, lang: Lang = 'fr'): Project {
   const a = project.answers;
   const keys = Object.keys(a.proposed ?? {}).filter((k) => isNewBuildAssumed(a, k));
-  if (keys.length === 0) return project;
+  const model = removeTripleUsage(project.model);
+  if (keys.length === 0) return model === project.model ? project : { ...project, model };
   const answers = { ...a, proposed: { ...a.proposed } } as ProjectAnswers;
   for (const k of keys) {
     (answers as unknown as Record<string, unknown>)[k] = null;
@@ -940,10 +1111,10 @@ export function removeNewBuildAssumptions(project: Project, reading?: SheetReadi
   for (const p of readingSystemProposals(reading, lang)) {
     if (!keys.includes(p.key)) continue;
     (answers as unknown as Record<string, unknown>)[p.key] = p.value;
-    answers.proposed![p.key] = { confidence: p.confidence, source: p.source };
+    answers.proposed![p.key] = { confidence: p.confidence, source: p.source, ...(p.deduced ? { tool: true as const } : {}) };
   }
   if (Object.keys(answers.proposed!).length === 0) delete answers.proposed;
-  return { ...project, answers };
+  return { ...project, model, answers };
 }
 
 /** Heures de fonctionnement retenues pour une ventilation mécanique de logement. */

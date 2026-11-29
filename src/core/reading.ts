@@ -245,6 +245,7 @@ export type EquipmentKind =
   | 'pellets'
   | 'stove'
   | 'district-heating'
+  | 'electric-heating'
   | 'solar-thermal'
   | 'photovoltaic'
   | 'cistern'

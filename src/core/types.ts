@@ -71,6 +71,11 @@ export interface Sourced<T> {
    * valeur donnée telle quelle (lue, saisie) ou fichier plus ancien.
    */
   precalculated?: true;
+  /**
+   * 'new-build' : valeur d'usage posée par la règle « construction neuve » (triple vitrage) sur un type de fenêtre
+   * qui n'en portait pas (parcours guidé) ; retirée si le bâtiment s'avère existant. Absent : autre origine.
+   */
+  assumption?: 'new-build';
 }
 
 // ───────────────────────────── Plans lus ─────────────────────────────

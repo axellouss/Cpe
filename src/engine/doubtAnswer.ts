@@ -36,7 +36,7 @@ import type { Doubt, DoubtId } from './doubts';
 import './messages';
 import { heightFromOf, weakest, type OpeningHeights } from './provenance';
 import { doorHypothesis } from './materials';
-import { isConfirmedValue, isPrecalculatedUw, precalculatedU, precalculatedUw } from './uvalue';
+import { isPrecalculatedUw, precalculatedU, refreshedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
 import {
   applyNewBuildAssumptions,
@@ -50,6 +50,7 @@ import {
   NEW_BUILD_MARK,
   removeNewBuildAssumptions,
   settleVentilationAnswer,
+  ventilationUnitByName,
   type NewBuildId,
   type VentilationField,
 } from './newbuild';
@@ -86,6 +87,70 @@ export interface DoubtAnswerContext {
    * Sans cet objet (réponses d'avant), une carte d'hypothèse confirmée confirme les valeurs supposées.
    */
   ventilation?: VentilationCardAnswer;
+  /**
+   * Carte du chauffage : même contrat, champ par champ, pour ce qui accompagne le générateur (émission, températures,
+   * eau chaude, ballon). Le générateur est la réponse elle-même. Sans cet objet : comportement d'avant.
+   */
+  heating?: HeatingCardAnswer;
+  /**
+   * Carte des menuiseries : même contrat pour Ug, Uf, g, largeur de cadre (tous les types de fenêtres) et U de chaque
+   * porte (`doors`, par identifiant). Champ absent = non touché (une hypothèse reste une hypothèse, une lecture reste
+   * lue) ; null = vidé ; nombre = saisi (« vous »). Le Uw suit la règle unique `refreshedUw`. Sans cet objet : valider
+   * confirme toutes les valeurs (comportement d'avant).
+   */
+  windows?: WindowsCardAnswer;
+  /**
+   * Vrai quand l'utilisateur a lui-même DONNÉ la réponse principale (générateur, système de ventilation), par exemple
+   * sur une note de visite du parcours guidé : elle devient « vous » même égale à l'hypothèse. Sans lui, dans une
+   * réponse champ par champ, une réponse principale inchangée garde sa base (hypothèse ou lu).
+   */
+  mainChosen?: boolean;
+}
+
+/** Réponse détaillée de la carte du chauffage (voir `DoubtAnswerContext.heating`). */
+export type HeatingCardAnswer = Partial<Pick<ProjectAnswers, 'heatEmission' | 'emissionTemps' | 'hotWater' | 'hotWaterStorageInside'>>;
+
+/** Réponse détaillée de la carte des menuiseries (voir `DoubtAnswerContext.windows`). `frame` en m. */
+export interface WindowsCardAnswer {
+  ug?: number | null;
+  uf?: number | null;
+  g?: number | null;
+  frame?: number | null;
+  doors?: Readonly<Record<string, number | null>>;
+}
+
+const HEAT_FIELDS = ['heatEmission', 'emissionTemps', 'hotWater', 'hotWaterStorageInside'] as const;
+
+const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * Valeurs des menuiseries données sur la carte, posées sur le modèle (règle unique, appelée par le moteur et par
+ * l'interface) : seulement les champs présents (null = vidé, nombre = saisi, provenance « user ») ; ce qui n'est pas
+ * touché garde sa provenance ; le Uw suit `refreshedUw` (un Uw lu ou saisi est gardé). Fonction pure.
+ */
+export function applyWindowCardValues(model: BuildingModel, answer: WindowsCardAnswer): BuildingModel {
+  const mine = (v: number | null): Sourced<number> | null => (v === null ? null : { value: v, from: 'user' });
+  const keys = (['ug', 'uf', 'g'] as const).filter((k) => own(answer, k) && answer[k] !== undefined);
+  const frame = own(answer, 'frame') && answer.frame !== undefined && answer.frame !== null ? answer.frame : null;
+  const touched = keys.length > 0 || frame !== null;
+  const windowTypes = !touched
+    ? model.windowTypes
+    : model.windowTypes.map((w): WindowType => {
+        const next: WindowType = { ...w };
+        for (const k of keys) next[k] = mine(answer[k] ?? null);
+        if (frame !== null && w.geometry) next.geometry = { ...w.geometry, frameWidth: { value: frame, from: 'user' } };
+        next.uw = refreshedUw(w, next);
+        return next;
+      });
+  const doors = answer.doors ?? {};
+  const constructions = Object.keys(doors).length === 0
+    ? model.constructions
+    : model.constructions.map((c) => {
+        if (c.category !== 'door' || !own(doors, c.id)) return c;
+        const u = doors[c.id];
+        return { ...c, u: u === null || u === undefined ? null : { value: u, from: 'user' as const } };
+      });
+  return windowTypes === model.windowTypes && constructions === model.constructions ? model : { ...model, windowTypes, constructions };
 }
 
 /**
@@ -166,6 +231,15 @@ function keptAsHypothesis(project: Project, id: DoubtId): Project {
   return changed ? { ...project, answers: { ...project.answers, proposed } } : project;
 }
 
+/** Retire la proposition d'une réponse (elle n'est plus ni lue ni supposée). Modifie `a`. */
+function dropProposal(a: ProjectAnswers, key: string): void {
+  if (!a.proposed || !own(a.proposed, key)) return;
+  const proposed = { ...a.proposed };
+  delete proposed[key];
+  if (Object.keys(proposed).length > 0) a.proposed = proposed;
+  else delete a.proposed;
+}
+
 function clone(p: Project): Project {
   return structuredClone(p);
 }
@@ -202,6 +276,17 @@ function setAnswer<K extends keyof ProjectAnswers>(s: Step, key: K, value: Proje
   if (s.mode === 'user') unmarkClearedByUser(a, key);
   if (Object.keys(proposed).length > 0) a.proposed = proposed;
   else delete a.proposed;
+}
+
+/**
+ * Choix principal d'une carte (générateur, système de ventilation) dans une réponse CHAMP PAR CHAMP (carte, dialogue
+ * « Modifier ») : inchangé et seulement proposé (supposé par l'outil ou lu sur la planche), il garde sa base — seul ce
+ * que l'utilisateur change devient « vous ». Changé, ou choisi là où rien n'était proposé : « vous ».
+ */
+function setMainChoice<K extends keyof ProjectAnswers>(s: Step, key: K, value: ProjectAnswers[K], fieldByField: boolean): void {
+  const a = s.project.answers;
+  if (fieldByField && !s.context.mainChosen && s.mode === 'user' && a[key] === value && a.proposed?.[key]) return;
+  setAnswer(s, key, value);
 }
 
 /**
@@ -436,6 +521,14 @@ const HANDLERS: Record<DoubtId, Handler> = {
   windows: (s, v, doubt) => {
     if (!(isConfirm(v) || v === 'triple-new')) return false;
     if (s.mode === 'unknown') return true;
+    // Réponse champ par champ (carte, dialogue « Modifier », parcours guidé) : seul ce que l'utilisateur a touché
+    // devient « vous » ; une hypothèse non touchée reste une hypothèse, une lecture reste lue.
+    const fields = s.context.windows;
+    if (fields) {
+      // Le triple vitrage supposé n'est pas touché par une saisie de valeurs : il reste une hypothèse.
+      s.project.model = applyWindowCardValues(s.project.model, fields);
+      return true;
+    }
     // Construction neuve dont la planche contredit le triple vitrage (question, pas carte) : valider sans saisir ne
     // confirme rien. Les valeurs saisies sur la carte sont déjà « vous » ; le reste (cadre, portes) reste une
     // hypothèse à vérifier, une valeur lue reste lue.
@@ -454,15 +547,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
       if (w.psiG !== undefined) next.psiG = mine(w.psiG) ?? null;
       if (w.geometry) next.geometry = { ...w.geometry, frameWidth: { value: w.geometry.frameWidth.value, from: 'user' }, fensterTyp: { value: w.geometry.fensterTyp.value, from: 'user' } };
       // Un Uw lu sur la planche (« Triple vitrage Uw 0,80 ») ou saisi tel quel est confirmé avec SA valeur : jamais
-      // remplacé par un pré-calcul. Seul un Uw pré-calculé est refait sur les valeurs confirmées.
-      const uw = w.uw && !isPrecalculatedUw(w) ? null : precalculatedUw(next);
-      if (w.uw && !isPrecalculatedUw(w)) next.uw = mine(w.uw) ?? null;
-      else if (uw) {
-        const { detail: _detail, ...value } = uw;
-        next.uw = value;
-      }
-      // Un Uw pré-calculé avec un Ug ou un Uf qui manque maintenant n'est pas confirmé : il manque (« à saisir »).
-      else if (w.uw) next.uw = null;
+      // remplacé par un pré-calcul (règle unique `refreshedUw`) ; un Uw pré-calculé qui ne peut plus l'être manque.
+      next.uw = w.uw && !isPrecalculatedUw(w) ? (mine(w.uw) ?? null) : refreshedUw(w, next);
       return next;
     });
     m.constructions = m.constructions.map((c) => (c.category === 'door' && c.u ? { ...c, u: { value: c.u.value, from: 'user' } } : c));
@@ -472,7 +558,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
   ventilation: (s, v, doubt) => {
     const o = OPTION(['windows', 'exhaust', 'balanced-hr'] as const, v);
     if (!o) return false;
-    setAnswer(s, 'ventilation', o);
+    setMainChoice(s, 'ventilation', o, s.context.ventilation !== undefined);
     const a = s.project.answers;
     const assumed = (k: keyof ProjectAnswers): boolean => isNewBuildAssumed(a, k);
     // Hypothèses de construction neuve de la ventilation : sans objet pour une autre ventilation (appareil,
@@ -486,19 +572,29 @@ const HANDLERS: Record<DoubtId, Handler> = {
       else delete a.proposed;
     };
     if (o === 'balanced-hr') {
-      // Réponse champ par champ (carte de ventilation) : saisi → « vous » ; vidé → vide, « à saisir », à l'utilisateur
-      // (un appareil vidé porte la désignation '') ; absent → non touché.
+      // Réponse champ par champ (carte de ventilation) : saisi → « vous » ; vidé → vide, « à saisir », avec la marque
+      // durable « vidé par l'utilisateur » (l'appareil comme les nombres) ; absent → non touché.
       const fields = s.context.ventilation;
       const touched = new Set<VentilationField>();
       if (fields) {
         const own = (k: string): boolean => Object.prototype.hasOwnProperty.call(fields, k);
+        // Un AUTRE appareil de la gamme choisi à la place d'un appareil de la gamme : les marques « vidé » du rendement
+        // et de la puissance valaient pour l'ancien ; elles sont levées et les valeurs du certificat du nouveau
+        // s'appliquent (hypothèses), sauf si l'utilisateur les donne ou les vide lui-même avec ce choix. Sans appareil
+        // de la gamme avant (vidé, ou appareil libre), rien ne dit pour lequel la valeur a été vidée : elle reste vide
+        // (retirer puis remettre le même appareil ne la remplit pas). Un débit vidé reste vidé.
+        const chosen = own('ventilationUnit') ? ventilationUnitByName(fields.ventilationUnit) : null;
+        const before = ventilationUnitByName(s.project.answers.ventilationUnit);
+        if (chosen && before && chosen.id !== before.id) {
+          for (const k of ['heatRecovery', 'fanPower'] as const) if (!own(k)) unmarkClearedByUser(s.project.answers, k);
+        }
         for (const k of VENT_FIELDS) {
           if (!own(k)) continue;
           touched.add(k);
           const value = fields[k];
           if (value === null || value === undefined || value === '') {
             const answers = s.project.answers;
-            (answers as unknown as Record<string, unknown>)[k] = k === 'ventilationUnit' ? '' : null;
+            (answers as unknown as Record<string, unknown>)[k] = null;
             // Marque durable : l'outil ne remplira plus ce champ (ni hypothèse, ni valeur d'appareil).
             markClearedByUser(answers, k);
             if (answers.proposed) {
@@ -539,7 +635,40 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // Générateur encore supposé : la carte d'hypothèse, ou la question posée parce que la planche ne contredit que
     // l'eau chaude (le générateur et l'émission y étaient proposés comme hypothèses).
     const fromHypothesis = fromAssumptionCard(doubt) || isNewBuildAssumed(s.project.answers, 'heatGenerator');
-    setAnswer(s, 'heatGenerator', g);
+    setMainChoice(s, 'heatGenerator', g, s.context.heating !== undefined);
+    const pumpChosen = g === 'heat-pump-air' || g === 'heat-pump-ground';
+    // Réponse champ par champ (carte, dialogue « Modifier », parcours guidé) : le générateur est la réponse ; pour le
+    // reste, saisi → « vous », vidé → vide (« à saisir », plus rempli par l'outil), absent → non touché (une hypothèse
+    // reste une hypothèse, une lecture reste lue). L'émission et les températures supposées pour une pompe à chaleur
+    // ne valent pas pour un autre générateur : retirées si elles ne sont que supposées.
+    const fields = s.context.heating;
+    if (fields && s.mode === 'user') {
+      const a = s.project.answers;
+      for (const k of HEAT_FIELDS) {
+        if (own(fields, k) && fields[k] !== undefined) {
+          const value = fields[k];
+          if (value === null) {
+            (a as unknown as Record<string, unknown>)[k] = null;
+            markClearedByUser(a, k);
+            dropProposal(a, k);
+          } else setAnswer(s, k, value as never);
+          continue;
+        }
+        const supposed = isNewBuildAssumed(a, k) || a.proposed?.[k]?.tool === true;
+        if (!pumpChosen && (k === 'heatEmission' || k === 'emissionTemps') && supposed) {
+          a[k] = null;
+          dropProposal(a, k);
+        }
+      }
+      const usual = t(s.lang, 'doubt.suggested.source');
+      if (pumpChosen) {
+        suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
+        suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
+      }
+      suggestAnswer(s, 'hotWater', 'with-heating', 0, usual, true);
+      suggestAnswer(s, 'hotWaterStorageInside', true, 0, usual, true);
+      return true;
+    }
     // Hypothèses de construction neuve de la carte (eau chaude par la pompe à chaleur, ballon dans le volume chauffé,
     // émission et températures d'usage) : confirmées avec la pompe à chaleur ; pour un autre générateur, l'eau chaude
     // reste une hypothèse et l'émission et les températures d'une pompe à chaleur sont retirées (à choisir).
@@ -749,9 +878,9 @@ const AUTO_WINDOW_TYPE = /^window-(N|NE|E|SE|S|SW|W|NW)-\d+-\d+$/;
 /**
  * Types de fenêtres « à la manière de l'expert » refaits d'après les baies du modèle (façade, largeur, hauteur) :
  * après un changement de nord ou de hauteur, le nom (« AV 101*125 X2 »), la géométrie de la feuille des fenêtres et
- * le Uw pré-calculé suivent. Les valeurs que l'utilisateur avait confirmées sur l'ancien type d'une baie (Ug, Uf, Ψg,
- * g, cadre) sont reportées sur son nouveau type, avec les nouvelles dimensions et le Uw recalculé. Les types choisis
- * à la main ne bougent pas.
+ * le Uw pré-calculé suivent. Les valeurs de l'ancien type d'une baie (Ug, Uf, Ψg, g, cadre ; lues, saisies, vidées ou
+ * supposées) sont reportées champ par champ sur son nouveau type, avec les nouvelles dimensions et le Uw recalculé.
+ * Les types choisis à la main ne bougent pas.
  */
 export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingModel {
   const isAuto = (id: string | null): id is string => id !== null && AUTO_WINDOW_TYPE.test(id) && id !== DEFAULT_WINDOW_TYPE_ID;
@@ -767,51 +896,27 @@ export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingM
     })),
   };
   const next = withExpertWindowTypes(reset, lang);
-  const confirmed = (w: WindowType | undefined): w is WindowType => !!w && (isConfirmedValue(w.ug) || isConfirmedValue(w.uw));
-  const carried = new Map<string, WindowType>(); // nouveau type → ancien type confirmé d'une de ses baies
+  // Chaque nouveau type garde, CHAMP PAR CHAMP, les valeurs de l'ancien type de ses baies : Ug, Uf, g, Ψg, cadre, Uw,
+  // qu'elles soient lues, saisies, vidées par l'utilisateur ou supposées (vitrage contredit : valeurs d'usage du
+  // triple vitrage retirées). Refaire les types d'après les hauteurs ne change que leur géométrie : une valeur touchée
+  // sur la carte (un Uf vidé, un g saisi, un cadre saisi) n'est jamais remplacée par une valeur d'usage neuve.
+  const carried = new Map<string, WindowType>(); // nouveau type → ancien type d'une de ses baies
   for (const st of next.storeys) {
     for (const o of st.openings) {
       if (!isAuto(o.windowTypeId) || carried.has(o.windowTypeId)) continue;
       const old = before.get(previous.get(`${st.id}:${o.id}`) ?? '');
-      if (confirmed(old)) carried.set(o.windowTypeId, old);
-    }
-  }
-  // Vitrage contredit par la planche (valeurs d'usage du triple vitrage retirées, Ug lu) : les nouveaux types gardent
-  // le vitrage de l'ancien type de leurs baies, jamais les valeurs d'usage du triple vitrage.
-  const glazed = new Map<string, WindowType>();
-  for (const st of next.storeys) {
-    for (const o of st.openings) {
-      if (!isAuto(o.windowTypeId) || carried.has(o.windowTypeId) || glazed.has(o.windowTypeId)) continue;
-      const old = before.get(previous.get(`${st.id}:${o.id}`) ?? '');
-      if (old && old.ug !== undefined && old.ug?.from !== 'default') glazed.set(o.windowTypeId, old);
+      if (old) carried.set(o.windowTypeId, old);
     }
   }
   return {
     ...next,
     windowTypes: next.windowTypes.map((w): WindowType => {
-      const glass = isAuto(w.id) && !carried.has(w.id) ? glazed.get(w.id) : undefined;
-      if (glass) {
-        const out: WindowType = { ...w, ug: glass.ug ?? null, g: glass.g, psiG: glass.psiG ?? null };
-        if (glass.uw?.from === 'plan' || glass.uw?.from === 'user') out.uw = glass.uw;
-        else {
-          const uw = precalculatedUw(out);
-          if (uw) {
-            const { detail: _detail, ...value } = uw;
-            out.uw = value;
-          } else out.uw = null;
-        }
-        return out;
-      }
       const old = isAuto(w.id) ? carried.get(w.id) : undefined;
       if (!old) return w;
       const out: WindowType = { ...old, id: w.id, name: w.name };
       if (w.geometry) out.geometry = { ...w.geometry, ...(old.geometry ? { frameWidth: old.geometry.frameWidth, fensterTyp: old.geometry.fensterTyp, panes: old.geometry.panes } : {}) };
-      // Un Uw lu ou saisi tel quel est gardé ; seul un Uw pré-calculé est refait sur la nouvelle géométrie.
-      const uw = old.uw?.from === 'plan' || old.uw?.from === 'user' ? null : precalculatedUw(out);
-      if (uw) {
-        const { detail: _detail, ...value } = uw;
-        out.uw = value;
-      }
+      // Un Uw lu ou saisi tel quel est gardé ; un Uw pré-calculé est refait sur la nouvelle géométrie, ou vidé.
+      out.uw = refreshedUw(old, out);
       return out;
     }),
   };

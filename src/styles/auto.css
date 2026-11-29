@@ -497,6 +497,8 @@
 
 .dcard {
   display: grid;
+  /* Une seule colonne qui ne dépasse jamais la carte (un tableau large défile dans son cadre, pas la page). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   margin-top: 16px;
   padding: 20px;
@@ -653,6 +655,13 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
+}
+
+/* Un libellé long (« Weiß ich nicht — in LuxEeB-Tool eingeben ») passe à la ligne au lieu de déborder de la carte. */
+.dcard__actions > .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
 }
 
 .dcard__back {

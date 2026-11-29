@@ -7,7 +7,7 @@ import { doubtDecision } from '../engine/doubtAnswer';
 import { countedKey } from '../engine/messages';
 import { t } from '../i18n';
 import { enumText } from './answers';
-import { termLabel, weakestProvenance } from './format';
+import { envelopeAreaProvenance, termLabel, weakestProvenance } from './format';
 import { LUXEEB_OVERVIEW } from './luxeeb-terms';
 import './messages';
 
@@ -36,7 +36,8 @@ export function totalsFacts(sheets: LuxeebSheets, project: Project, lang: Lang):
   const T = sheets.totals;
   const V = LUXEEB_OVERVIEW;
   const lossRows = sheets.envelope.filter((r) => r.boundary !== 'heated');
-  const envelopeFrom = weakestProvenance(lossRows.map((r) => r.from));
+  // A : les parois non déduites, la même règle que le guide et l'écran (export/guide `envelopeProvenance`).
+  const envelopeFrom = envelopeAreaProvenance(lossRows);
   const facadeFrom = weakestProvenance(
     lossRows.filter((r) => r.boundary === 'outside' && (r.kind === 'wall' || r.kind === 'window' || r.kind === 'door')).map((r) => r.from),
   );

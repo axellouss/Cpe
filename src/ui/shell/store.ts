@@ -26,7 +26,7 @@ import {
   NEW_BUILD_FIELDS,
   newBuildSettled,
 } from '../../engine';
-import type { DoubtAnswerContext, VentilationCardAnswer } from '../../engine';
+import type { DoubtAnswerContext } from '../../engine';
 import type { AutoBuild, Doubt, DoubtId, NewBuildId } from '../../engine';
 import { projectFileErrorMessage } from '../../export';
 import { t } from '../../i18n';
@@ -85,9 +85,6 @@ import {
   relevantQuestions,
   REQUIRED_QUESTIONS,
 } from './questions';
-
-/** Confiance d'un « neuf » lu dans le cartouche à partir de laquelle le parcours guidé applique la règle (lu, une source). */
-const READ_OCCASION_SURE = 0.65;
 
 /** Première question du parcours : la seule indispensable. */
 const FIRST_QUESTION: QuestionId = QUESTION_ORDER[0]!;
@@ -318,7 +315,7 @@ export interface ShellState {
    * `card.ventilation` : réponse champ par champ de la carte de ventilation, transmise au moteur telle quelle
    * (contexte de applyDoubtAnswer : clé absente = non touché, null = vidé, valeur = saisie).
    */
-  answerDoubt(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: { ventilation?: VentilationCardAnswer }): void;
+  answerDoubt(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: Pick<DoubtAnswerContext, 'ventilation' | 'heating' | 'windows'>): void;
   /**
    * Accepte d'un seul pas d'annulation les propositions des questions données — seulement celles qui en ont une
    * (voir auto.bulkAcceptable) — puis montre le récapitulatif avant le dossier.
@@ -341,7 +338,7 @@ export interface ShellState {
    * Enregistre une hypothèse modifiée (UN pas d'annulation) : même chemin qu'une réponse (applyDoubtAnswer, avec le
    * détail de la carte appliqué avant), sans passer à une question ; la boîte se referme sur l'écran d'origine.
    */
-  saveAssumption(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: { ventilation?: VentilationCardAnswer }): void;
+  saveAssumption(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: Pick<DoubtAnswerContext, 'ventilation' | 'heating' | 'windows'>): void;
   /** Question précédente du paquet de la session. */
   previousDoubt(): void;
   /** Ouvre l'éditeur de plan sur l'outil voulu ; « Terminé, revenir » ramène à l'écran d'origine. */
@@ -674,7 +671,8 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         const next: Project = { ...project, answers: { ...project.answers, occasion: read.value, proposed } };
         // Lu « neuf » assez sûrement (cartouche d'une autorisation de bâtir) : la règle s'applique tout de suite ; la
         // réponse lue reste montrée sur l'écran de la question indispensable, à confirmer ou corriger.
-        const sure = read.value === 'new' && (read.confidence >= READ_OCCASION_SURE || newBuildSettled(reading, next, sheets, state.lang));
+        // La même règle que le parcours automatique (engine `newBuildSettled`) : pas de seuil à part.
+        const sure = read.value === 'new' && newBuildSettled(reading, next, sheets, state.lang);
         return sure ? followNewBuildAssumptions(applyNewBuildAssumptions(next, reading, sheets, state.lang), state.lang) : next;
       } catch {
         return project;
@@ -686,8 +684,9 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
      * hypothèse de construction neuve encore supposée (générateur, système de ventilation) : elle tranche la carte de
      * l'hypothèse par le moteur (applyDoubtAnswer), comme son dialogue, pour que ce qui reste supposé (eau chaude,
      * ballon, appareil, débit, rendement, puissance, étanchéité) garde sa carte, son affichage et son « Modifier ».
-     * Seules les données répondues deviennent « vous » : ce que le moteur confirmerait avec la carte sans que
-     * l'utilisateur l'ait touché reste une hypothèse. Le reste du patch passe par setAnswers.
+     * Seules les données répondues deviennent « vous » : le reste du patch qui touche la carte part au moteur champ par
+     * champ (contextes `heating` et `ventilation` : présent = saisi, null = vidé, absent = non touché) ; le reste passe
+     * par setAnswers.
      */
     const withAssumptionAnswer = (project: Project, patch: Partial<ProjectAnswers>): Project => {
       const state = get();
@@ -706,23 +705,21 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         if (value === null || value === undefined || !isNewBuildAssumed(next.answers, key)) continue;
         const card = cards.find((c) => c.id === id && c.assumed === true);
         if (!card) continue;
-        const before = next.answers;
+        // Ce que la note donne en plus du champ principal : transmis champ par champ, rien d'autre n'est touché.
+        const given: Record<string, unknown> = {};
+        for (const k of fields) if (k !== key && Object.prototype.hasOwnProperty.call(patch, k)) given[k] = patch[k];
+        if (id === 'ventilation' && Object.prototype.hasOwnProperty.call(patch, 'n50')) given['n50'] = patch.n50;
         let after: Project;
         try {
-          // Ventilation : aucun champ de l'appareil touché (la note ne donne que le système).
-          after = applyDoubtAnswer(next, card, String(value), state.lang, id === 'ventilation' ? { ...answerContext(), ventilation: {} } : answerContext());
+          // La note DONNE la réponse principale : elle est « vous », même égale à l'hypothèse.
+          after = applyDoubtAnswer(next, card, String(value), state.lang, { ...answerContext(), mainChosen: true, ...(id === 'ventilation' ? { ventilation: given } : { heating: given }) });
         } catch {
           continue;
         }
         if (after === next || !isAnswered(card, after)) continue;
-        const proposed = { ...(after.answers.proposed ?? {}) };
-        for (const k of fields) {
-          if (k === key || Object.prototype.hasOwnProperty.call(patch, k)) continue;
-          const was = before.proposed?.[k];
-          if (was && isNewBuildAssumed(before, k) && proposed[k] === undefined && after.answers[k] === before[k]) proposed[k] = was;
-        }
-        next = { ...after, answers: { ...after.answers, ...(Object.keys(proposed).length > 0 ? { proposed } : {}) } };
+        next = after;
         handled.add(key);
+        for (const k of Object.keys(given)) handled.add(k);
       }
       if (handled.size === 0) return setAnswers(project, patch);
       const rest: Partial<ProjectAnswers> = { ...patch };
@@ -1663,7 +1660,7 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
       answerDoubt(doubt, value, edit, card) {
         const lang = get().lang;
         // La lecture et les feuilles (pour l'analyse de la planche), plus le détail de la carte de ventilation.
-        const context: DoubtAnswerContext = card?.ventilation ? { ...answerContext(), ventilation: card.ventilation } : answerContext();
+        const context: DoubtAnswerContext = { ...answerContext(), ...(card ?? {}) };
         // Le paquet garde la question répondue (pour « précédent »), même si le moteur ne la pose plus.
         set((st) => ({ doubtSeen: selectDeck(st), doubtRecap: null }));
         let failed = false;
@@ -1784,12 +1781,13 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
           return;
         }
         if (!selectAssumptionCards(get()).some((d) => d.id === id)) return;
-        set({ assumptionId: id });
+        // Le message « Enregistré : … » d'avant ne recouvre pas les boutons du dialogue qui s'ouvre : il est retiré.
+        set({ assumptionId: id, toast: null });
       },
 
       saveAssumption(doubt, value, edit, card) {
         const lang = get().lang;
-        const context: DoubtAnswerContext = card?.ventilation ? { ...answerContext(), ventilation: card.ventilation } : answerContext();
+        const context: DoubtAnswerContext = { ...answerContext(), ...(card ?? {}) };
         let failed = false;
         apply(
           (ws) => {

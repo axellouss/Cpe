@@ -174,6 +174,28 @@ export function resolveConstruction(
   return { id: fallbackId, name: fallbackId, category: 'wall', u: null };
 }
 
+/**
+ * Types de fenêtres que les baies du modèle UTILISENT (ceux du tableau des fenêtres du dossier) : une baie sans type,
+ * ou d'un type disparu, prend le type par défaut. Aucune fenêtre : tous les types. Le type par défaut qu'aucune baie
+ * n'utilise n'en fait pas partie (ni ses valeurs, ni son compte).
+ */
+export function windowTypesInUse(model: BuildingModel): WindowType[] {
+  const ids = new Set<string>();
+  let fallback = false;
+  for (const st of model.storeys) {
+    for (const o of st.openings) {
+      if (o.kind !== 'window') continue;
+      if (o.windowTypeId !== null && model.windowTypes.some((w) => w.id === o.windowTypeId)) ids.add(o.windowTypeId);
+      else fallback = true;
+    }
+  }
+  if (fallback) {
+    const f = model.windowTypes.find((w) => w.id === DEFAULT_WINDOW_TYPE_ID) ?? model.windowTypes[0];
+    if (f) ids.add(f.id);
+  }
+  return ids.size === 0 ? [...model.windowTypes] : model.windowTypes.filter((w) => ids.has(w.id));
+}
+
 /** Retrouve un type de fenêtre : celui demandé s'il existe, sinon le type par défaut (recréé au besoin). */
 export function resolveWindowType(model: BuildingModel, windowTypeId: string | null, lang: Lang): WindowType {
   if (windowTypeId !== null) {

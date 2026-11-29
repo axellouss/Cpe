@@ -89,8 +89,8 @@ describe('reportHtml — contenu', () => {
     expect(rows.length).toBeGreaterThanOrEqual(19);
     for (const row of rows) expect(row.querySelectorAll('.tag').length, row.textContent ?? '').toBe(1);
     const byLabel = new Map(rows.map((r) => [cells(r)[0], r]));
-    expect(byLabel.get('Bezeichnung — désignation')?.children[1]?.textContent).toBe('Maison Schmit expert');
-    expect(byLabel.get('Bezeichnung — désignation')?.querySelector('.tag')?.getAttribute('title')).toBe("saisi ou confirmé par l'expert");
+    expect(byLabel.get('Bezeichnung — désignation')?.children[1]?.textContent).toBe('Maison Schmit vous');
+    expect(byLabel.get('Bezeichnung — désignation')?.querySelector('.tag')?.getAttribute('title')).toBe("saisi ou confirmé par vous");
     expect(byLabel.get('Isolation ajoutée après coup — plancher bas')?.children[1]?.textContent).toBe('non renseigné à saisir');
     expect(byLabel.get("Étanchéité à l'air n50")?.querySelector('.tag')?.className).toBe('tag tag-default');
   });
@@ -100,21 +100,21 @@ describe('reportHtml — contenu', () => {
     expect(rows).toEqual([
       ['Energiebezugsfläche An — surface de référence énergétique An', '68,40 m² estimé'],
       ["Beheiztes Gebäudeluftvolumen Vn — volume d'air chauffé Vn", '171,00 m³ estimé'],
-      ['Beheiztes Bruttogebäudevolumen Ve — volume brut chauffé Ve', '224,00 m³ plan'],
-      ["Surface de l'enveloppe thermique A", '238,40 m² défaut'],
-      ["A/Ve — rapport surface d'enveloppe / volume brut", '1,06 1/m défaut'],
+      ['Beheiztes Bruttogebäudevolumen Ve — volume brut chauffé Ve', '224,00 m³ lu'],
+      ["Surface de l'enveloppe thermique A", '238,40 m² hypothèse'],
+      ["A/Ve — rapport surface d'enveloppe / volume brut", '1,06 1/m hypothèse'],
       ['Surface brute de plancher chauffée', '80,00 m² calculé'],
-      ['Gesamtfensterflächen — surface totale des fenêtres', '3,24 m² plan'],
-      ['Surface de façade contre extérieur', '78,40 m² plan'],
+      ['Gesamtfensterflächen — surface totale des fenêtres', '3,24 m² lu'],
+      ['Surface de façade contre extérieur', '78,40 m² lu'],
     ]);
   });
 
   it('expose les hypothèses : nord, fermetures, étages, pièces — avec provenance et remarque', () => {
     const doc = parse(report('fr'));
     const general = [...tableUnder(doc, 'Hypothèses').tBodies[0]!.rows].map(cells);
-    expect(general[0]).toEqual(['Azimut du haut de la feuille (nord)', '0° défautNord supposé en haut de la feuille']);
-    expect(general[1]).toEqual(['Fermeture haute', "Toiture plate · Type d'élément : Toiture plate défaut"]);
-    expect(general[2]).toEqual(['Fermeture basse', "Dalle sur terre-plein · Type d'élément : Dalle sur terre-plein expert"]);
+    expect(general[0]).toEqual(['Azimut du haut de la feuille (nord)', '0° hypothèseNord supposé en haut de la feuille']);
+    expect(general[1]).toEqual(['Fermeture haute', "Toiture plate · Type d'élément : Toiture plate hypothèse"]);
+    expect(general[2]).toEqual(['Fermeture basse', "Dalle sur terre-plein · Type d'élément : Dalle sur terre-plein vous"]);
 
     const section = [...doc.querySelectorAll('h2')].find((h) => h.textContent === 'Hypothèses')!.parentElement!;
     const storeys = section.querySelectorAll('table')[1]!;
@@ -129,17 +129,17 @@ describe('reportHtml — contenu', () => {
     ]);
     expect(cells(storeys.tBodies[0]!.rows[0]!)).toEqual([
       'Rez-de-chaussée',
-      '1 expertRègle posée sur la cote 10,00',
-      '2,80 plan',
-      '2,50 défaut',
+      '1 vousRègle posée sur la cote 10,00',
+      '2,80 lu',
+      '2,50 hypothèse',
       'somme des pièces',
       '3 × extérieur, 1 × local chauffé (mitoyen)',
-      '2 plan',
+      '2 lu',
     ]);
 
     const rooms = [...tableUnder(doc, 'Pièces et surface de référence énergétique').tBodies[0]!.rows].map(cells);
     expect(rooms).toEqual([
-      ['Séjour', '42,30 planÉtiquette du plan', 'Oui', ''],
+      ['Séjour', '42,30 luÉtiquette du plan', 'Oui', ''],
       ['Buanderie', '9,10 estimé', 'Non', 'Oui'],
     ]);
   });
@@ -149,10 +149,10 @@ describe('reportHtml — contenu', () => {
     project.model.top = { kind: 'pitched-roof', pitchDeg: 37.5, shape: 'hip', ridgeAngle: null, kneeWallHeight: 0.8, constructionId: null, from: 'user' };
     const fr = [...tableUnder(parse(report('fr', makeSheets(), project)), 'Hypothèses').tBodies[0]!.rows].map(cells);
     expect(fr[1]![1]).toBe(
-      "Toiture inclinée, combles chauffés · Pente 37,5° · Forme : quatre pans (croupes) · Mur de jambette (Kniestock) 0,80 m · Type d'élément : type par défaut expert",
+      "Toiture inclinée, combles chauffés · Pente 37,5° · Forme : quatre pans (croupes) · Mur de jambette (Kniestock) 0,80 m · Type d'élément : type par défaut vous",
     );
     const de = [...tableUnder(parse(report('de', makeSheets(), project)), 'Annahmen').tBodies[0]!.rows].map(cells);
-    expect(de[1]![1]).toBe('Geneigtes Dach, beheiztes Dachgeschoss · Neigung 37,5° · Form: Walmdach · Kniestock 0,80 m · Bauteiltyp: Standardtyp Experte');
+    expect(de[1]![1]).toBe('Geneigtes Dach, beheiztes Dachgeschoss · Neigung 37,5° · Form: Walmdach · Kniestock 0,80 m · Bauteiltyp: Standardtyp Sie');
   });
 
   it('reprend tous les tableaux, une étiquette de provenance par ligne', () => {
@@ -161,10 +161,10 @@ describe('reportHtml — contenu', () => {
     const rows = [...envelope.tBodies[0]!.rows];
     expect(rows).toHaveLength(6);
     for (const row of rows) expect(row.querySelectorAll('.tag').length).toBe(1);
-    expect(cells(rows[0]!)).toEqual(['1', 'Fenêtre PVC', '2,00', '1,20', '1,35', 'Nord', 'x', '3,24', 'Fenêtre 1,20 × 1,35 m – Nord (RDC)', 'extérieur', 'plan']);
+    expect(cells(rows[0]!)).toEqual(['1', 'Fenêtre PVC', '2,00', '1,20', '1,35', 'Nord', 'x', '3,24', 'Fenêtre 1,20 × 1,35 m – Nord (RDC)', 'extérieur', 'lu']);
     expect(rows[0]!.className).toBe('deduct');
     expect(cells(rows[1]!).slice(0, 8)).toEqual(['2', 'Mur extérieur', '1,00', '10,00', '2,80', 'Nord', '', '24,76']);
-    expect(cells(rows[4]!).at(-1)).toBe('défaut');
+    expect(cells(rows[4]!).at(-1)).toBe('hypothèse');
     // l'en-tête sépare le terme de l'outil de sa traduction
     const head = envelope.tHead!.rows[0]!.children[2]!;
     expect(head.childNodes[0]!.textContent).toBe('Anzahl');
@@ -190,7 +190,7 @@ describe('reportHtml — contenu', () => {
       '3,24',
       '0,60',
       '1,30',
-      'défaut',
+      'hypothèse',
     ]);
     expect(cells(tableUnder(doc, 'Energiebezugsflächen / Zonen — Surface de référence énergétique (zones)').tBodies[0]!.rows[0]!)).toEqual([
       'Zone chauffée – Rez-de-chaussée',
@@ -201,7 +201,7 @@ describe('reportHtml — contenu', () => {
       '171,00',
       'estimé',
     ]);
-    expect(cells(tableUnder(doc, 'Gebäudevolumen Ve — Volume brut chauffé').tBodies[0]!.rows[0]!)).toEqual(['Rez-de-chaussée', '1,00', '1,00', '80,00', '2,80', '224,00', 'plan']);
+    expect(cells(tableUnder(doc, 'Gebäudevolumen Ve — Volume brut chauffé').tBodies[0]!.rows[0]!)).toEqual(['Rez-de-chaussée', '1,00', '1,00', '80,00', '2,80', '224,00', 'lu']);
   });
 
   it.each(['fr', 'de'] as const)('garde en colonnes les aides de lecture que l’écran place sous la ligne (%s)', (lang) => {
@@ -232,7 +232,7 @@ describe('reportHtml — contenu', () => {
     expect(tables).toHaveLength(2);
     expect(tables[0]!.tBodies[0]!.rows).toHaveLength(6);
     expect(section.textContent).toContain("hors enveloppe : à ne pas saisir dans l'outil");
-    expect(cells(tables[1]!.tBodies[0]!.rows[0]!)).toEqual(['Mur mitoyen ouest', 'Mur extérieur', '1,00', '8,00', '2,80', 'West', 'local chauffé (mitoyen)', 'plan']);
+    expect(cells(tables[1]!.tBodies[0]!.rows[0]!)).toEqual(['Mur mitoyen ouest', 'Mur extérieur', '1,00', '8,00', '2,80', 'West', 'local chauffé (mitoyen)', 'lu']);
     expect(report('fr')).not.toContain('hors enveloppe');
   });
 
@@ -244,19 +244,19 @@ describe('reportHtml — contenu', () => {
       expect(rows).toEqual(
         lang === 'fr'
           ? [
-              ['plan', 'lu sur le plan'],
+              ['lu', 'lu sur le plan'],
               ['calculé', 'calculé'],
-              ['défaut', 'valeur par défaut — à confirmer'],
+              ['hypothèse', "hypothèse de l'outil — à confirmer"],
               ['estimé', 'estimation — à remplacer'],
-              ['expert', "saisi ou confirmé par l'expert"],
+              ['vous', "saisi ou confirmé par vous"],
               ['à saisir', 'non renseigné — à saisir par vous'],
             ]
           : [
-              ['Plan', 'aus dem Plan gelesen'],
+              ['gelesen', 'aus dem Plan gelesen'],
               ['berechnet', 'berechnet'],
-              ['Standard', 'Standardwert — zu bestätigen'],
+              ['Annahme', 'Annahme des Tools — zu bestätigen'],
               ['geschätzt', 'Schätzung — zu ersetzen'],
-              ['Experte', 'vom Experten eingegeben oder bestätigt'],
+              ['Sie', 'von Ihnen eingegeben oder bestätigt'],
               ['offen', 'keine Angabe — von Ihnen einzutragen'],
             ],
       );
@@ -430,12 +430,12 @@ describe('reportHtml — injection HTML', () => {
       new Set([
         'lu sur le plan',
         'calculé',
-        'valeur par défaut — à confirmer',
+        "hypothèse de l'outil — à confirmer",
         'estimation — à remplacer',
-        "saisi ou confirmé par l'expert",
+        "saisi ou confirmé par vous",
         'non renseigné — à saisir par vous',
       ]),
     );
-    expect(html).toContain('title="saisi ou confirmé par l&#39;expert"');
+    expect(html).toContain('title="hypothèse de l&#39;outil — à confirmer"');
   });
 });

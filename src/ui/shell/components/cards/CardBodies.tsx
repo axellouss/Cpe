@@ -14,8 +14,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MaterialKey } from '../../../../core/reading';
 import type { Airtightness } from '../../../../core/cpe';
 import type { HeatEmission, HotWater, Project, ProjectAnswers } from '../../../../core/types';
-import { AIR_VOLUME_HEIGHT, applyDoubtAnswer, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY, pickVentilationUnit, VENTILATION_UNITS, ventilationRangeWarning, ventilationUnitById, ventilationUnitName } from '../../../../engine';
-import type { Doubt, VentilationCardAnswer, VentilationUnit } from '../../../../engine';
+import { AIR_VOLUME_HEIGHT, applyDoubtAnswer, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY, pickVentilationUnit, VENTILATION_UNITS, isClearedByUser, ventilationRangeWarning, ventilationUnitByName, ventilationUnitName } from '../../../../engine';
+import type { Doubt, DoubtAnswerContext, HeatingCardAnswer, VentilationCardAnswer, VentilationUnit, WindowsCardAnswer } from '../../../../engine';
 import { formatNumber } from '../../../../i18n';
 import { choicesOf, ventilationUnitOf } from '../../auto';
 import type { Trust } from '../../auto';
@@ -24,7 +24,7 @@ import '../../messages-cards';
 import { thicknessCm } from '../../numbers';
 import { selectProject, selectProjectDocuments, selectReading, useShell } from '../../store';
 import { useT } from '../common';
-import { answerTrust, applyBayHeights, applyLayerEdits, applyWindowValues, clearOwnAnswers, guessedBays, layerKey, materialChoices, materialWalls, parseDecimal, validBayHeight, WINDOW_BOUNDS, windowValues, withUserAnswers } from './edits';
+import { answerTrust, applyBayHeights, applyLayerEdits, clearOwnAnswers, guessedBays, layerKey, materialChoices, materialWalls, parseDecimal, validBayHeight, WINDOW_BOUNDS, windowValues, withUserAnswers } from './edits';
 import type { GuessedBay, LayerEdits, WindowValues } from './edits';
 
 export interface Pending {
@@ -36,18 +36,43 @@ export interface Pending {
    * moteur (applyDoubtAnswer, contexte `ventilation`) : clé absente = non touché, null = vidé, valeur = saisie.
    */
   ventilation?: VentilationCardAnswer;
+  /** Carte du chauffage : même contrat (contexte `heating` du moteur) pour émission, températures, eau chaude, ballon. */
+  heating?: HeatingCardAnswer;
+  /** Carte des menuiseries : même contrat (contexte `windows` du moteur) pour Ug, Uf, g, cadre et U des portes. */
+  windows?: WindowsCardAnswer;
 }
+
+/** Ce que la carte transmet au moteur avec sa réponse (contextes champ par champ), pris d'une réponse en attente. */
+export function cardContext(p: Pick<Pending, 'ventilation' | 'heating' | 'windows'>): CardContext | undefined {
+  const out: CardContext = {};
+  if (p.ventilation) out.ventilation = p.ventilation;
+  if (p.heating) out.heating = p.heating;
+  if (p.windows) out.windows = p.windows;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export type CardContext = Pick<DoubtAnswerContext, 'ventilation' | 'heating' | 'windows'>;
 
 /** Étiquette d'une valeur de la carte : lu (sur la planche), vous, hypothèse (supposée par l'outil), à saisir. */
 type CardTrust = Exclude<Trust, 'crossChecked'>;
 const asCardTrust = (t: Trust): CardTrust => (t === 'crossChecked' ? 'read' : t);
 
-function TrustTag({ trust, field }: { trust: Trust; field: string }) {
+function TrustTag({ trust, field, also = [] }: { trust: Trust; field: string; also?: readonly Trust[] }) {
   const tr = useT();
   const t = asCardTrust(trust);
+  // Base mixte (une valeur lue sur un type de fenêtre, supposée sur un autre) : toutes les bases, « lu + hypothèse ».
+  const others = [...new Set(also.map(asCardTrust))].filter((x) => x !== t);
+  const bases = [t, ...others];
   return (
-    <span className={`trust trust--${t} card-trust`} title={tr(`cards.trust.${t}.title`)} data-testid="card-trust" data-field={field} data-trust={t}>
-      {tr(`cards.trust.${t}`)}
+    <span
+      className={`trust trust--${t} card-trust`}
+      title={bases.map((b) => tr(`cards.trust.${b}.title`)).join(' · ')}
+      data-testid="card-trust"
+      data-field={field}
+      data-trust={t}
+      data-also={others.length > 0 ? others.join(' ') : undefined}
+    >
+      {bases.map((b) => tr(`cards.trust.${b}`)).join(' + ')}
     </span>
   );
 }
@@ -257,7 +282,7 @@ function WindowsBody({ doubt, onPending }: BodyProps) {
 
   useEffect(() => {
     const { values, doorU } = JSON.parse(sent) as { values: Partial<WindowValues>; doorU: Record<string, number | null> };
-    onPending({ value: DOUBT_CONFIRM, edit: (p) => applyWindowValues(p, values, doorU), ok: !bad });
+    onPending({ value: DOUBT_CONFIRM, ok: !bad, windows: { ...values, doors: doorU } });
   }, [sent, bad, onPending]);
 
   const trustOf = (k: keyof WindowValues): Trust => (changed(k) ? (vals[k].trim() === '' ? 'missing' : 'user') : vals[k].trim() === '' ? 'missing' : start.trusts[k]);
@@ -267,7 +292,7 @@ function WindowsBody({ doubt, onPending }: BodyProps) {
   const field = (k: keyof WindowValues, label: string, unit: string) => (
     <label className="kv" key={k}>
       <span className="kv__label">
-        {label} <TrustTag trust={trustOf(k)} field={`windows-${k}`} />
+        {label} <TrustTag trust={trustOf(k)} field={`windows-${k}`} also={changed(k) ? [] : start.also[k]} />
       </span>
       <span className="kv__input">
         <input className="input input--small input--num" inputMode="decimal" value={vals[k]} placeholder="?" aria-invalid={badKeys.includes(k)} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} data-testid={`windows-${k}`} />
@@ -293,7 +318,8 @@ function WindowsBody({ doubt, onPending }: BodyProps) {
         {field('ug', 'Ug', 'W/(m²K)')}
         {field('uf', 'Uf', 'W/(m²K)')}
         {field('g', 'g', '')}
-        {field('frame', tr('shell.doubt.windows.frame'), 'm')}
+        {/* Types sans géométrie (parcours guidé) : aucune largeur de cadre n'y est gardée ; le champ n'est pas offert. */}
+        {start.frameable ? field('frame', tr('shell.doubt.windows.frame'), 'm') : null}
       </div>
       {start.doors.length > 0 ? (
         <div className="kvs__grid">
@@ -362,6 +388,8 @@ type Tight = Airtightness | 'later';
 /** Bornes des valeurs de l'appareil saisies sur la carte (au-delà : saisie refusée, jamais retenue). */
 const FLOW_MAX = 5000;
 const RECOVERY_MAX = 100;
+/** Rendement saisi en % : en dessous, c'est une fraction tapée par erreur (« 0,88 » pour 88 %). */
+const RECOVERY_MIN = 1;
 const POWER_MAX = 3;
 const N50_MAX = 20;
 
@@ -405,14 +433,9 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
   const design = designAirFlow(an);
   const [unitPick, setUnitPick] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
-  // Une valeur que l'utilisateur a déjà vidée (double flux déjà tranchée par lui, valeur vide sans proposition) reste
-  // vide : la carte la renvoie vide, sinon le moteur la remplirait de nouveau (il ne garde pas la marque « vidé »
-  // d'un nombre). Choisir un autre appareil la rend à l'outil (valeurs du certificat du nouvel appareil, hypothèses).
-  const [nums, setNums] = useState<Record<VentNum, NumField>>(() => {
-    const emptiedByYou = (k: VentNum): boolean => a.ventilation === 'balanced-hr' && a.resolvedDoubts?.ventilation === 'user' && (a[k] === null || a[k] === undefined) && !a.proposed?.[k];
-    const start = (k: VentNum): NumField => (emptiedByYou(k) ? { mode: 'typed', text: '' } : KEEP);
-    return { ventilationFlow: start('ventilationFlow'), heatRecovery: start('heatRecovery'), fanPower: start('fanPower') };
-  });
+  // Un champ déjà vidé par l'utilisateur reste vide : le moteur en garde la marque durable (clearedByUser) et ne le
+  // remplit plus ; la carte n'a rien à renvoyer pour cela.
+  const [nums, setNums] = useState<Record<VentNum, NumField>>({ ventilationFlow: KEEP, heatRecovery: KEEP, fanPower: KEEP });
   const [tightPick, setTightPick] = useState<Tight | null>(null);
   const [n50Text, setN50Text] = useState<string | null>(null);
   const balanced = kind === 'balanced-hr';
@@ -423,6 +446,8 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
     if (k === 'ventilationFlow') return bounded(text, flowMax);
     if (k === 'heatRecovery') {
       const v = bounded(text, RECOVERY_MAX, true);
+      // Saisi en % : « 0,88 » est une fraction tapée par erreur (0,88 % n'existe pas) : refusé, « en %, par exemple 88 ».
+      if (typeof v === 'number' && v < RECOVERY_MIN) return 'bad';
       return typeof v === 'number' ? Math.round(v * 10) / 1000 : v;
     }
     return bounded(text, POWER_MAX);
@@ -443,7 +468,7 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
     const tightPatch: Partial<ProjectAnswers> = {};
     let bad = false;
     if (withRange && unitPick !== null) {
-      const u = ventilationUnitById(unitPick);
+      const u = ventilationUnitByName(unitPick);
       answer.ventilationUnit = u ? ventilationUnitName(u) : nameText.trim();
     } else if (withRange && name !== null && storedFree) answer.ventilationUnit = nameText.trim();
     for (const k of ['ventilationFlow', 'heatRecovery', 'fanPower'] as const) {
@@ -490,7 +515,7 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
 
   // Appareil affiché : celui choisi, sinon celui que le moteur retient (rien si l'appareil est vidé, '').
   const shownUnit: string | null = unitPick ?? (ventilationUnitOf(pa.ventilationUnit)?.id ?? ((pa.ventilationUnit ?? '').trim() !== '' ? 'other' : null));
-  const unit = ventilationUnitById(shownUnit);
+  const unit = ventilationUnitByName(shownUnit);
   const shownName = unitPick === 'other' ? nameText : unitPick === null && shownUnit === 'other' ? (pa.ventilationUnit ?? '').trim() : '';
   const nameMissing = balanced && withRange && shownUnit === 'other' && shownName.trim() === '';
   const tight: Tight = tightPick ?? pa.airtightness ?? 'later';
@@ -501,7 +526,8 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
   useEffect(() => {
     const p = JSON.parse(planKey) as typeof plan;
     if (kind === 'balanced-hr') onPending({ value: kind, edit: (pr) => clearOwnAnswers(pr, p.resets), ok: !bad, ventilation: p.answer });
-    else onPending({ value: kind ?? '', edit: (pr) => withUserAnswers(pr, p.tightPatch), ok: kind !== null && !bad });
+    // Réponse champ par champ (contexte vide) : un système lu ou supposé, validé sans changement, garde sa base.
+    else onPending({ value: kind ?? '', edit: (pr) => withUserAnswers(pr, p.tightPatch), ok: kind !== null && !bad, ventilation: {} });
   }, [kind, planKey, bad, onPending]);
 
   /** Valeur affichée d'un champ, et son étiquette. */
@@ -592,7 +618,7 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
               </span>
             </label>
           </fieldset>
-          {shownUnit === null && (pa.ventilationUnit ?? null) === '' ? (
+          {shownUnit === null && isClearedByUser(pa, 'ventilationUnit') ? (
             <p className="dcard__info" data-testid="vent-unit-empty">
               {tr('cards.vent.unitEmpty')}
             </p>
@@ -649,7 +675,8 @@ function VentilationBody({ doubt, onPending }: BodyProps) {
         <p className="dcard__info dcard__warn" data-testid="vent-beyond">
           {tr('shell.vent.beyond')}
         </p>
-      ) : balanced && withRange && warning ? (
+      ) : null}
+      {balanced && withRange && warning ? (
         <p className="dcard__info dcard__warn" data-testid="vent-out-of-range" data-range={warning.range}>
           {tr('shell.vent.outOfRange', { range: range(warning.unit) })} {tr(`cards.vent.range.${warning.range}`, { flow: formatNumber(warning.flow, 0), min: formatNumber(warning.unit.minFlow, 0), max: formatNumber(warning.unit.maxFlow, 0) })}
         </p>
@@ -707,7 +734,11 @@ type Tank = 'yes' | 'no';
  */
 function HeatingBody({ doubt, onPending }: BodyProps) {
   const tr = useT();
+  const lang = useShell((s) => s.lang);
   const project = useShell(selectProject);
+  const { reading } = useShell(selectReading);
+  const documents = useShell(selectProjectDocuments);
+  const sheets = useMemo(() => documents.flatMap((d) => d.doc.sheets), [documents]);
   const a = project.answers;
   const choices = choicesOf(doubt);
   const [gen, setGen] = useState<string | null>(a.heatGenerator ?? doubt.proposal?.value ?? null);
@@ -716,24 +747,41 @@ function HeatingBody({ doubt, onPending }: BodyProps) {
   const [temps, setTemps] = useState<string | null>(null);
   const [water, setWater] = useState<HotWater | Later | null>(null);
   const [inside, setInside] = useState<Tank | Later | null>(null);
+  // Seulement ce qui a changé ; « à choisir dans LuxEeB-Tool » = vidé.
+  const patchKey = JSON.stringify({ emission, temps, water, inside });
+  const patch = useMemo((): HeatingCardAnswer => {
+    const p: HeatingCardAnswer = {};
+    if (emission !== null) p.heatEmission = emission === 'later' ? null : emission;
+    if (temps !== null) p.emissionTemps = temps === 'later' ? null : temps;
+    if (water !== null) p.hotWater = water === 'later' ? null : water;
+    if (inside !== null) p.hotWaterStorageInside = inside === 'later' ? null : inside === 'yes';
+    return p;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patchKey]);
+  // Ce que le moteur retiendra : le même calcul que l'enregistrement, fait à l'avance. La carte montre donc les valeurs
+  // d'usage qui seront écrites (plancher chauffant 35/28 d'une pompe à chaleur, ballon…) avec leur étiquette, et jamais
+  // « à choisir » pour une valeur que le dossier remplira.
+  const preview = useMemo(() => {
+    if (gen === null) return null;
+    try {
+      return applyDoubtAnswer(project, doubt, gen, lang, { reading, sheets, heating: patch }).answers;
+    } catch {
+      return null;
+    }
+  }, [gen, patch, project, doubt, lang, reading, sheets]);
+  const pa = preview ?? a;
   const stored = {
-    emission: (a.heatEmission ?? 'later') as HeatEmission | Later,
-    temps: a.emissionTemps ?? 'later',
-    water: (a.hotWater ?? 'later') as HotWater | Later,
-    inside: (a.hotWaterStorageInside === true ? 'yes' : a.hotWaterStorageInside === false ? 'no' : 'later') as Tank | Later,
+    emission: (pa.heatEmission ?? 'later') as HeatEmission | Later,
+    temps: pa.emissionTemps ?? 'later',
+    water: (pa.hotWater ?? 'later') as HotWater | Later,
+    inside: (pa.hotWaterStorageInside === true ? 'yes' : pa.hotWaterStorageInside === false ? 'no' : 'later') as Tank | Later,
   };
 
   useEffect(() => {
-    // Seulement ce qui a changé ; « à choisir dans LuxEeB-Tool » = vidé.
-    const patch: Partial<ProjectAnswers> = {};
-    if (emission !== null) patch.heatEmission = emission === 'later' ? null : emission;
-    if (temps !== null) patch.emissionTemps = temps === 'later' ? null : temps;
-    if (water !== null) patch.hotWater = water === 'later' ? null : water;
-    if (inside !== null) patch.hotWaterStorageInside = inside === 'later' ? null : inside === 'yes';
-    onPending({ value: gen ?? '', edit: (p) => withUserAnswers(p, patch), ok: gen !== null });
-  }, [gen, emission, temps, water, inside, onPending]);
+    onPending({ value: gen ?? '', ok: gen !== null, heating: patch });
+  }, [gen, patch, onPending]);
 
-  const trustOf = (picked: string | null, key: keyof ProjectAnswers): Trust => (picked !== null ? (picked === 'later' ? 'missing' : 'user') : answerTrust(a, key));
+  const trustOf = (picked: string | null, key: keyof ProjectAnswers): Trust => (picked !== null ? (picked === 'later' ? 'missing' : 'user') : answerTrust(pa, key));
   const later = { value: 'later' as const, label: tr('shell.doubt.later') };
   const shownEmission = emission ?? stored.emission;
   const shownTemps = temps ?? stored.temps;

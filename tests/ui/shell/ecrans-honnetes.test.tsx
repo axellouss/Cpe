@@ -11,8 +11,8 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanDocument, Project } from '../../../src/core/types';
-import { DOUBT_CONFIRM, DOUBT_UNKNOWN, isNewBuildAssumed } from '../../../src/engine';
-import { buildDossier, buildGuide } from '../../../src/export';
+import { DOUBT_CONFIRM, DOUBT_UNKNOWN, isNewBuildAssumed, newBuildSettled } from '../../../src/engine';
+import { buildDossier, buildGuide, sheetsToCsv } from '../../../src/export';
 import { deriveSheets } from '../../../src/engine';
 import { App } from '../../../src/ui/shell';
 import { copyOfValue, stampOfValue } from '../../../src/ui/shell/components/DossierExtras';
@@ -526,8 +526,10 @@ describe('parcours guidé, bâtiment neuf : la même règle', () => {
     const vent = document.querySelector<HTMLElement>('[data-testid="guided-assumption"][data-field="ventilation"]');
     expect(vent).not.toBeNull();
     expect(has('guided-assumption-edit', vent!)).toBe(true);
-    // L'appareil, le débit, le rendement et la puissance restent supposés : la ligne n'est pas « vous ».
-    expect(trustOf(vent!)).toBe('assumption');
+    // L'appareil, le débit, le rendement et la puissance restent supposés : la ligne n'est pas « vous » seule, elle dit
+    // ses deux bases (« vous + hypothèse »).
+    expect(trustOf(vent!)).toBe('user');
+    expect(q('trust', vent!).getAttribute('data-also')).toBe('assumption');
   });
 
   it('autre générateur répondu sur la note : l’eau chaude et le ballon restent supposés, montrés et modifiables ; le générateur est « vous »', async () => {
@@ -579,8 +581,12 @@ describe('parcours guidé, bâtiment neuf : la même règle', () => {
     const a = selectProject(m.store.getState()).answers;
     expect(a.occasion).toBe('new');
     expect(a.proposed?.['occasion']).toBeDefined();
-    expect(a.windowGeneration).toBe('triple');
-    expect(isNewBuildAssumed(a, 'ventilation')).toBe(true);
+    // UNE règle pour les deux parcours (engine `newBuildSettled`) : sur cette planche, le parcours automatique poserait
+    // la question « neuf ou existant » ; le parcours guidé n'applique donc pas encore la règle, il montre la réponse
+    // lue, à confirmer.
+    const s = m.store.getState();
+    expect(newBuildSettled(selectReading(s).reading, selectProject(s), selectProjectDocuments(s).flatMap((d) => d.doc.sheets), 'fr')).toBe(false);
+    expect(a.windowGeneration ?? null).toBeNull();
     // Sur l'écran de la question indispensable, la réponse lue est montrée et se confirme d'un geste : elle devient la vôtre.
     act(() => m.store.getState().openQuestion('closure'));
     expect(q('q-closure-occasion').querySelector('[data-value="new"]')!.getAttribute('aria-pressed')).toBe('true');
@@ -599,5 +605,100 @@ describe('parcours guidé, bâtiment neuf : la même règle', () => {
     expect(selectAssumptionCards(m.store.getState())).toEqual([]);
     act(() => m.store.getState().goTo('result'));
     expect(has('guided-assumptions')).toBe(false);
+  });
+});
+
+// ───────────────────────────── Raccords du parcours guidé (construction neuve) ─────────────────────────────
+
+describe('parcours guidé, construction neuve : raccords avec le moteur', () => {
+  const answersOf = (m: Mounted) => selectProject(m.store.getState()).answers;
+
+  it('« Bâtiment neuf » répondu avant que An soit connue : appareil et débit supposés dès que An l’est', async () => {
+    const m = await mount();
+    await drop(m, await plancheDoc('planche_sans_titres'));
+    act(() => m.store.getState().answer({ occasion: 'new' }));
+    expect(answersOf(m).ventilationUnit ?? null).toBeNull();
+    act(() => m.store.getState().setProposalMode('replace'));
+    act(() => m.store.getState().acceptProposal());
+    const p = selectProject(m.store.getState());
+    expect(deriveSheets(p, 'fr').totals.an).toBeGreaterThan(0);
+    const a = p.answers;
+    expect(a.ventilation).toBe('balanced-hr');
+    expect(a.ventilationUnit).toMatch(/^Zehnder ComfoAir Q\d+$/);
+    expect(a.ventilationFlow).toBeGreaterThan(0);
+    for (const k of ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower']) expect(isNewBuildAssumed(a, k), k).toBe(true);
+  });
+
+  it('les types de fenêtres reçoivent les valeurs d’usage du triple vitrage ; le guide ne dit plus « à traduire »', async () => {
+    const m = await guided();
+    act(() => m.store.getState().answer({ occasion: 'new' }));
+    const p = selectProject(m.store.getState());
+    expect(p.model.windowTypes.length).toBeGreaterThan(0);
+    for (const w of p.model.windowTypes) {
+      expect(w.ug).toMatchObject({ value: 0.5, from: 'default', assumption: 'new-build' });
+      expect(w.uf).toMatchObject({ value: 1, from: 'default' });
+      expect(w.g).toMatchObject({ value: 0.5, from: 'default' });
+    }
+    const guide = buildGuide(deriveSheets(p, 'fr'), p, 'fr');
+    const gen = guide.flatMap((s) => s.items).find((i) => i.key === 'windows.generation')!;
+    expect(gen.note).not.toMatch(/À traduire/);
+    expect(gen.assumption).toBe('new-build');
+  });
+
+  it('neuf → existant : les valeurs posées par la règle quittent les fenêtres, la question du vitrage revient', async () => {
+    const m = await guided();
+    act(() => m.store.getState().answer({ occasion: 'new' }));
+    act(() => m.store.getState().changeOccasion('existing'));
+    const p = selectProject(m.store.getState());
+    for (const w of p.model.windowTypes) {
+      expect(w.ug ?? null).toBeNull();
+      expect(w.g ?? null).toBeNull();
+    }
+    expect(selectOpenDoubts(m.store.getState()).some((d) => d.id === 'windows')).toBe(true);
+  });
+
+  it('résultat du parcours guidé : les hypothèses de construction neuve sont dites « hypothèse · construction neuve », jamais « défaut »', async () => {
+    const m = await guided();
+    act(() => m.store.getState().answer({ occasion: 'new' }));
+    act(() => m.store.getState().goTo('result'));
+    for (const key of ['remaining.heating', 'remaining.ventilationUnit', 'remaining.heatRecovery', 'remaining.hotWater']) {
+      const it = document.querySelector<HTMLElement>(`[data-testid="guide-item"][data-key="${key}"]`);
+      expect(it, key).not.toBeNull();
+      expect(it!.querySelector('[data-testid="tag-newbuild"]'), key).not.toBeNull();
+      expect(txt(it!)).toMatch(/hypothèse · construction neuve/);
+      expect(txt(it!)).toMatch(/Hypothèse de construction neuve|certificat/);
+    }
+  });
+});
+
+describe('parcours guidé, bâtiment neuf : les valeurs du vitrage arrivent dans le guide et le relevé', () => {
+  it('Ug saisi sur la note « Fenêtres » : Ug « vous », Uf et g supposés, dans le guide et le CSV ; la note garde son hypothèse', async () => {
+    const m = await guided();
+    act(() => m.store.getState().answer({ occasion: 'new' }));
+    act(() => m.store.getState().openQuestion('windows'));
+    await click('q-assumed-edit');
+    // Types sans géométrie : aucune largeur de cadre n'y serait gardée, le champ n'est pas offert.
+    expect(has('windows-frame')).toBe(false);
+    const ug = q('windows-ug') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(ug, '0,7');
+      ug.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click('assumption-save');
+    const p = selectProject(m.store.getState());
+    const sheets = deriveSheets(p, 'fr');
+    const windows = buildGuide(sheets, p, 'fr').find((s) => s.key === 'windows')!;
+    const rows = windows.tables.flatMap((t) => t.rows);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) {
+      expect(r.note).toContain('Ug 0,70 (vous)');
+      expect(r.note).toMatch(/Uf 1,00 \(hypothèse\)/);
+      expect(r.note).toMatch(/g 0,50 \(hypothèse\)/);
+    }
+    expect(sheetsToCsv(sheets, p, 'fr')).toContain('Ug 0,70 (vous)');
+    // La note de visite garde son hypothèse (Uf, g, triple vitrage) et son « Modifier ».
+    act(() => m.store.getState().openQuestion('windows'));
+    expect(q('q-assumed').getAttribute('data-assumption')).toBe('windows');
   });
 });

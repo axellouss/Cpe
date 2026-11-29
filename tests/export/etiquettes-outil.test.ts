@@ -100,9 +100,15 @@ describe('hypothèse de l’outil : jamais « proposé par la lecture »', () =>
   });
 
   it('une vraie lecture peu sûre garde son étiquette de lecture', () => {
-    const { doc, p } = setup(A1, 'fr', ['Chaudière gaz']);
-    // « Boiler » lu avec deux générateurs : eau chaude par le générateur, lue à 60 %.
+    const { doc, p } = setup(A1, 'fr', ['Chauffe-eau électrique']);
+    // Chauffe-eau électrique ÉCRIT : lu, à 60 %.
     expect(assumptionSource(doc, p, 'fr', 'hotWater')).toMatch(/^Lu, mais peu sûr/);
+  });
+
+  it('une valeur DÉDUITE n’est pas une lecture : eau chaude « par le générateur » d’après un ballon écrit', () => {
+    const { doc, p } = setup(A1, 'fr', ['Chaudière gaz']);
+    // « Boiler » écrit, deux générateurs : comment l'eau est chauffée n'est écrit nulle part.
+    expect(assumptionSource(doc, p, 'fr', 'hotWater')).toMatch(TOOL_LABEL.fr);
   });
 });
 

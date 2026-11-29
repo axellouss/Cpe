@@ -14,6 +14,8 @@
  * ici les valeurs certifiées par un tiers, plus prudentes.
  */
 
+import { NOT_FLOW_AFTER } from '../semantics/labels';
+
 export interface VentilationUnit {
   id: string;
   maker: string;
@@ -102,7 +104,7 @@ function foldName(text: string): string {
  * nommés : aucun (on ne choisit pas). `bareCode: false` : le code seul ne suffit pas (ligne d'une planche).
  * UNE seule règle pour le moteur, l'interface et les exports. null : aucun appareil de la gamme.
  */
-export function ventilationUnitNamedIn(text: string | null | undefined, options: { bareCode?: boolean } = {}): VentilationUnit | null {
+export function ventilationUnitNamedIn(text: string | null | undefined, options: { bareCode?: boolean; codeWithWord?: boolean } = {}): VentilationUnit | null {
   const f = foldName(text ?? '').trim();
   const flat = f.replace(/[^a-z0-9]/g, '');
   if (!flat) return null;
@@ -118,9 +120,11 @@ export function ventilationUnitNamedIn(text: string | null | undefined, options:
     const words = foldName(u.model).split(/\s+/);
     const code = /^([a-z]+)(\d+)$/.exec(words[words.length - 1] ?? '');
     if (!code) return false;
-    if (!new RegExp(`(?:^|[^a-z0-9])${code[1]}[\\s_-]?${code[2]}(?![0-9])`).test(f)) return false;
+    // Un code suivi d'une unité de débit (« Q 450 m3/h ») est un débit, pas ce modèle.
+    if (!new RegExp(`(?:^|[^a-z0-9])${code[1]}[\\s_-]?${code[2]}(?![0-9])${NOT_FLOW_AFTER}`).test(f)) return false;
     const range = words.slice(0, -1).join('');
-    return flat.includes(foldName(u.maker).replace(/[^a-z0-9]/g, '')) || (range !== '' && flat.includes(range)) || (bareCode && flat === `${code[1]}${code[2]}`);
+    // `codeWithWord` : l'appelant a vu un mot de ventilation sur la ligne (« VMC Q350 ») et aucun autre fabricant.
+    return flat.includes(foldName(u.maker).replace(/[^a-z0-9]/g, '')) || (range !== '' && flat.includes(range)) || (bareCode && flat === `${code[1]}${code[2]}`) || options.codeWithWord === true;
   });
   return found.length === 1 ? found[0]! : null;
 }

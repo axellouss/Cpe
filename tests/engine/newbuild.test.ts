@@ -102,7 +102,9 @@ describe('construction neuve : hypothèses appliquées sans question', () => {
     const a = p.answers.proposed!;
     expect(a['heatGenerator']!.confidence).toBeGreaterThan(0);
     expect(a['heatGenerator']!.source).toMatch(/confirmée par la planche : « PAC »/);
-    expect(a['windowGeneration']!.source).toMatch(/confirmée par la planche : « Triple vitrage »/);
+    // « Triple vitrage » écrit tel quel : la génération des fenêtres est lue, et sa source le dit.
+    expect(a['windowGeneration']!.source).toMatch(/^Lu sur la planche : « Triple vitrage »/);
+    expect(a['windowGeneration']!.read).toBe(true);
     expect(a['ventilation']!.source).toMatch(/« VMC double flux »/);
     const vent = cards(doc, p, 'fr').find((d) => d.id === 'ventilation')!;
     expect(vent.details.join(' ')).toMatch(/Confirmé par la planche/);

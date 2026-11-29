@@ -10,6 +10,13 @@ import type { ReadGlazingBox, ReadView } from '../core/reading';
 import type { BBox, DetectedRoom, Lang, PlanText, Vec2 } from '../core/types';
 import { registerMessages, t, type Dictionary } from '../i18n';
 
+/**
+ * Ce qui suit un nombre et en fait un DÉBIT (« 450 m3/h », « 350 m³/h », « 120 cbm/h », « 40 l/s ») : jamais le code
+ * d'un modèle (« Q 450 m3/h » est la notation d'un débit, pas le ComfoAir Q450). Fragment d'expression régulière
+ * (anticipation négative) pour le texte replié, à placer juste après le nombre.
+ */
+export const NOT_FLOW_AFTER = String.raw`(?!\s*(?:m\s*[3³]|m\^3|cbm|l\s*\/\s*s\b))`;
+
 /** Supprime accents et casse pour comparer des libellés. */
 export function fold(text: string): string {
   return text

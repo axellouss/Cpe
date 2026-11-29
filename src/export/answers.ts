@@ -61,7 +61,8 @@ export function answerProvenance(answers: ProjectAnswers, ...keys: string[]): An
   const weakest = hows.reduce((x, y) => (y.confidence < x.confidence ? y : x));
   // Hypothèse de construction neuve : toujours une hypothèse, même confirmée par une mention de la planche (sa
   // confiance le dit) — jamais présentée comme lue.
-  const assumed = hows.some((h) => h.assumption === 'new-build');
+  // Sauf si la planche ÉCRIT la valeur supposée (`read`) : elle est alors lue.
+  const assumed = hows.some((h) => h.assumption === 'new-build' && h.read !== true);
   // Absence déduite (« pas de panneaux » faute d'en voir) : rien n'est écrit sur la planche, c'est une hypothèse.
   if (keys.some((k) => inferredAbsence(answers, k))) return { from: 'default', confidence: 0, source: weakest.source };
   // Supposé par l'outil (« je ne sais pas », valeur d'usage) : une hypothèse, jamais une lecture.

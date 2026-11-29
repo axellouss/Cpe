@@ -262,8 +262,11 @@ describe.each([
     expect(a.ventilationUnit).toBe('Zehnder ComfoAir Q450');
     expect(a.heatRecovery).toBeCloseTo(0.88, 6);
     expect(a.resolvedDoubts?.ventilation).toBe('user');
-    // Seul l'appareil est choisi : débit, rendement et puissance restent supposés, donc la ligne ne dit pas « vous ».
-    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('assumption');
+    // Seul l'appareil est choisi : débit, rendement et puissance restent supposés ; la ligne dit ses deux bases
+    // (« vous + hypothèse »), jamais « vous » seul.
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(q('trust', field('ventilation')).getAttribute('data-also')).toBe('assumption');
+    expect(q('trust', field('ventilation')).getAttribute('data-assumed')).toBe('new-build');
     expect(txt(field('ventilation'))).toContain(`Zehnder ComfoAir Q450 · ${flow} m³/h · 88 %`);
     // Les questions n'ont pas bougé ; les autres hypothèses restent des hypothèses.
     expect(selectOpenDoubts(m.store.getState()).map((d) => d.id)).toEqual(open);
@@ -298,11 +301,11 @@ describe.each([
     expect(all('newbuild-edit')).toHaveLength(3);
     expect(q('trust', entry('windows')).getAttribute('data-trust')).toBe('assumption');
     expect(q('trust', entry('heating')).getAttribute('data-trust')).toBe('assumption');
-    // Seuls l'appareil, son rendement et sa puissance ont été saisis : le débit (qui suit An) et l'étanchéité, non
-    // touchés, restent des hypothèses — l'entrée reste donc « hypothèse », avec exactement ces deux valeurs.
+    // Seuls l'appareil, son rendement et sa puissance ont été saisis : le système (double flux), le débit (qui suit An)
+    // et l'étanchéité, non touchés, restent des hypothèses — l'entrée reste donc « hypothèse », avec ces trois valeurs.
     expect(q('trust', entry('ventilation')).getAttribute('data-trust')).toBe('assumption');
     expect(entry('ventilation').textContent).toContain('Centrale Exemple 200');
-    expect(all('assumption', entry('ventilation'))).toHaveLength(2);
+    expect(all('assumption', entry('ventilation'))).toHaveLength(3);
     expect(all('assumption', entry('ventilation')).map((x) => x.textContent ?? '').join(' ')).not.toMatch(/Centrale|85|0,3/);
     // Les valeurs supposées du groupe viennent du dossier du moteur, chacune une fois, jamais aussi par feuille.
     const listed = all('assumption').map((x) => x.textContent ?? '');
@@ -346,7 +349,9 @@ describe.each([
     const again = await mount(testStore({}, saved));
     expect(again.store.getState().step).toBe('overview');
     expect(selectProject(again.store.getState()).answers.ventilationUnit).toBe('Centrale Exemple 200');
-    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('assumption');
+    // Appareil saisi, débit supposé : « vous + hypothèse ».
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(q('trust', field('ventilation')).getAttribute('data-also')).toBe('assumption');
     expect(has('field-assumption', field('ventilation'))).toBe(true);
     expect(q('trust', field('heating')).getAttribute('data-assumed')).toBe('new-build');
     expect(selectAssumptionCards(again.store.getState()).find((d) => d.id === 'ventilation')?.confirmed).toBe(true);
@@ -365,7 +370,8 @@ describe.each([
     expect(selectProject(other.store.getState()).answers.ventilationUnit).toBe('Centrale Exemple 200');
     act(() => other.store.getState().goTo('overview'));
     expect(has('field')).toBe(true);
-    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('assumption');
+    expect(q('trust', field('ventilation')).getAttribute('data-trust')).toBe('user');
+    expect(q('trust', field('ventilation')).getAttribute('data-also')).toBe('assumption');
     expect(has('field-assumption', field('ventilation'))).toBe(true);
     expect(q('trust', field('glazing')).getAttribute('data-assumed')).toBe('new-build');
     expect(selectAssumptionCards(other.store.getState()).map((d) => d.id).sort()).toEqual(['heating', 'ventilation', 'windows']);
@@ -423,7 +429,8 @@ describe('modifier une hypothèse (vrai moteur)', () => {
     await read('planche_A1_archicad');
     await click(q('field-assumption', field('ventilation')));
     await type(q('vent-recovery'), '120');
-    expect(q('vent-recovery-invalid').textContent).toContain('100 %');
+    // Message du rendement en % (« de 1 à moins de 100 : par exemple 88 »).
+    expect(q('vent-recovery-invalid').textContent).toContain('moins de 100');
     expect(saveButton().disabled).toBe(true);
     await type(q('vent-recovery'), '90');
     await type(q('vent-flow'), '0');

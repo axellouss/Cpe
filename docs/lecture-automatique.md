@@ -348,6 +348,31 @@ ponts thermiques, convention des hauteurs de baies (si plan et façade diffèren
 quand la planche n'a pas de plan de toiture (rien ne dit alors s'il y a des panneaux) : un doute réel, pas une
 hypothèse de construction neuve.
 
+**Raccords moteur ↔ interface.**
+
+- *Qualificatifs* (`src/semantics/equipment.ts`, `qualifiersOf`) : chaque mot « existant / à démonter / conservé »
+  (« Bestand / entfernen / bleibt ») s'attache au nom le plus proche du même morceau ; un adjectif allemand décliné
+  (« vorhandener ») au nom qui le suit. Il ne vaut pour l'équipement que si ce nom en fait partie (combustible, type
+  compris). « avec », « mit », « plus » séparent deux équipements d'un même morceau.
+- *Uw* (`engine/uvalue.ts`, `refreshedUw`) : une seule règle, pour la carte, le moteur et les exports. Un Uw lu ou
+  saisi reste ; seul un Uw absent ou pré-calculé est refait, ou vidé s'il ne peut plus l'être.
+- *Cartes champ par champ* (`engine/doubtAnswer.ts`) : `applyDoubtAnswer` prend un contexte `ventilation`, `heating`
+  ou `windows`. Clé absente = non touché (l'hypothèse reste une hypothèse, la lecture reste lue) ; null = vidé
+  (marque durable `clearedByUser`) ; valeur = saisie (« vous »). Sans contexte : comportement d'avant.
+- *Parcours guidé* : `applyNewBuildAssumptions` suppose la double flux même sans An ; `followNewBuildAssumptions`
+  pose débit et appareil dès que An est connue. `tripleUsageOnTypes` pose les valeurs d'usage du triple vitrage sur
+  les types sans valeurs (marque `assumption: 'new-build'` sur la valeur) ; `removeNewBuildAssumptions` les retire.
+  Une seule décision « neuf » pour les deux parcours : `newBuildSettled`.
+- *Choix principal* (`engine/doubtAnswer.ts`, `setMainChoice`) : dans une réponse champ par champ, un générateur ou un
+  système inchangé et seulement proposé garde sa base ; `mainChosen` (note du parcours guidé) le rend « vous ».
+- *Types refaits* (`retypeExpertWindows`) : chaque nouveau type reprend, champ par champ, les valeurs de l'ancien type
+  de ses baies. La carte des menuiseries lit les types que les baies utilisent (`windowTypesInUse`).
+- *Débit écrit* (`semantics/equipment.ts`, `writtenAirFlow`) : lu, jamais un code de modèle (`NOT_FLOW_AFTER`) ;
+  autre que le dimensionnement : question. Code de modèle avec un mot de ventilation : `namesUnitByCode`.
+- *Déduit ou écrit* (`readingSystemProposals`) : air/eau d'une « PAC » sans type, eau chaude par le générateur, double
+  flux d'après « VMC » seul, absence de panneaux : propositions `tool` (hypothèse). Hypothèse neuve écrite telle
+  quelle : `read` (lu). Provenance de A : `envelopeAreaProvenance` (parois non déduites).
+
 ### 10. Dossier — `src/export/dossier.ts`
 
 Une section par feuille de LuxEeB-Tool 6.25 (`SHEETS_625` dans `src/core/cpe.ts`), colonnes aux intitulés de l'outil,

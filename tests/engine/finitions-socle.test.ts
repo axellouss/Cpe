@@ -80,13 +80,20 @@ describe('valeur vidée par l’utilisateur : jamais remplie de nouveau', () => 
     expect(ventilationSheet(c, again)['recovery']).toBe('');
   });
 
-  it.each([A1, A2])('%s : puissance vidée, puis l’appareil changé sur la carte : la puissance reste vide', (name) => {
+  // Décision de raccord : la marque « vidé » de la puissance valait pour l'ancien appareil ; un AUTRE appareil de la
+  // gamme choisi la lève, et la puissance de son certificat s'applique comme hypothèse (jamais « vous »).
+  it.each([A1, A2])('%s : puissance vidée, puis un autre appareil de la gamme choisi : la puissance de son certificat revient, en hypothèse', (name) => {
     const c = written(name);
     const cleared = answerCard(c, { fanPower: null });
+    expect(cleared.answers.fanPower ?? null).toBeNull();
     const changed = answerCard(c, { ventilationUnit: 'Zehnder ComfoAir Q450' }, cleared);
     expect(changed.answers.ventilationUnit).toBe('Zehnder ComfoAir Q450');
     expect(changed.answers.heatRecovery).toBe(0.88); // non vidé : celui du certificat du nouvel appareil
-    expect(changed.answers.fanPower ?? null).toBeNull();
+    expect(changed.answers.fanPower).toBe(0.21);
+    expect(assumed(changed, 'fanPower')).toBe(true);
+    // Le même appareil choisi de nouveau ne lève rien : la puissance vidée reste vide.
+    const again = answerCard(c, { fanPower: null }, changed);
+    expect(answerCard(c, { ventilationUnit: 'Zehnder ComfoAir Q450' }, again).answers.fanPower ?? null).toBeNull();
   });
 
   it('appareil vidé, débit encore supposé : aucun appareil ne revient, à l’écran, dans le dossier ni après réouverture', () => {

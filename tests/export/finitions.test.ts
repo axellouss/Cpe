@@ -89,21 +89,21 @@ describe('exports : la provenance suit les réponses, comme à l’écran', () =
     const anLine = (p: Project): string => csvLine(sheetsToCsv(deriveSheets(p, 'fr'), p, 'fr'), /^Energiebezugsfläche An/);
     expect(anLine(project)).toMatch(/lu sur le plan$/);
     const next = answer(doc, project, 'an-unlabelled', 'include');
-    expect(anLine(next)).toMatch(/saisi ou confirmé par l'expert$/);
+    expect(anLine(next)).toMatch(/saisi ou confirmé par vous$/);
     // « Je ne sais pas » : la surface reste une hypothèse, jamais « vous ».
     expect(anLine(answer(doc, project, 'an-unlabelled', DOUBT_UNKNOWN))).not.toMatch(/expert$/);
     const html = reportHtml(deriveSheets(next, 'fr'), next, 'fr');
     expect(html).toContain('Questions tranchées');
   });
 
-  it('réponse seulement proposée (émission, températures) : « valeur par défaut » dans le CSV, jamais « confirmé par l’expert »', () => {
+  it('réponse seulement proposée (émission, températures) : « hypothèse » dans le CSV, jamais « confirmé par vous »', () => {
     // La QUESTION du chauffage (et non la carte d'hypothèse) : posée parce que la planche écrit un chauffe-eau électrique.
     const doc = writeOnPlan(documentFromTruth(truth), { topic: 'hot-water', value: 'electric', raw: 'Chauffe-eau électrique' });
     const project = buildAutoProject(doc, createEmptyProject('fr'), 'fr').project;
     const next = answer(doc, project, 'heating', DOUBT_CONFIRM);
     const csv = sheetsToCsv(deriveSheets(next, 'fr'), next, 'fr');
-    expect(csvLine(csv, /^Installation de chauffage;/)).toMatch(/confirmé par l'expert$/);
-    expect(csvLine(csv, /^Émission de chaleur;/)).toMatch(/valeur par défaut — à confirmer$/);
+    expect(csvLine(csv, /^Installation de chauffage;/)).toMatch(/confirmé par vous$/);
+    expect(csvLine(csv, /^Émission de chaleur;/)).toMatch(/hypothèse de l'outil — à confirmer$/);
     // Réponses et hypothèses restantes : dans le CSV et dans le rapport.
     expect(csv).toContain('Questions tranchées');
     expect(csv).toMatch(/Émission[^\r\n]*Plancher chauffant/);

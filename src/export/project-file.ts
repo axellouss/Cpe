@@ -242,6 +242,7 @@ function readSourced<T>(valueReader: Reader<T>): Reader<Sourced<T>> {
     if (source !== undefined) sourced.source = source;
     // Valeur pré-calculée (Uw) : la marque est gardée, pour la refaire quand ses entrées changent.
     if (o.precalculated === true) sourced.precalculated = true;
+    if (o.assumption === 'new-build') sourced.assumption = 'new-build';
     return sourced;
   };
 }

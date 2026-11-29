@@ -122,11 +122,11 @@ describe('sheetsToCsv — contenu', () => {
   it('contient les données du projet avec leur provenance', () => {
     const tb = tableAfter(rowsOf(csv()), 'Données du projet');
     expect(tb[0]).toEqual(['Champ', 'Valeur', 'Provenance']);
-    expect(tb).toContainEqual(['Bezeichnung — désignation', 'Maison Schmit', "saisi ou confirmé par l'expert"]);
-    expect(tb).toContainEqual(['Straße, Nr. — rue et numéro', "12, rue de l'Église", "saisi ou confirmé par l'expert"]);
-    expect(tb).toContainEqual(['Installation de chauffage', 'Chaudière gaz à condensation (installée en 2012)', "saisi ou confirmé par l'expert"]);
+    expect(tb).toContainEqual(['Bezeichnung — désignation', 'Maison Schmit', "saisi ou confirmé par vous"]);
+    expect(tb).toContainEqual(['Straße, Nr. — rue et numéro', "12, rue de l'Église", "saisi ou confirmé par vous"]);
+    expect(tb).toContainEqual(['Installation de chauffage', 'Chaudière gaz à condensation (installée en 2012)', "saisi ou confirmé par vous"]);
     expect(tb).toContainEqual(['Isolation ajoutée après coup — plancher bas', 'non renseigné', 'non renseigné — à saisir par vous']);
-    expect(tb).toContainEqual(["Étanchéité à l'air n50", "pas de test d'étanchéité", 'valeur par défaut — à confirmer']);
+    expect(tb).toContainEqual(["Étanchéité à l'air n50", "pas de test d'étanchéité", "hypothèse de l'outil — à confirmer"]);
   });
 
   it('contient les grandeurs principales avec unité et provenance', () => {
@@ -136,8 +136,8 @@ describe('sheetsToCsv — contenu', () => {
       ['68,40', 'm²', 'estimation — à remplacer'],
       ['171,00', 'm³', 'estimation — à remplacer'],
       ['224,00', 'm³', 'lu sur le plan'],
-      ['238,40', 'm²', 'valeur par défaut — à confirmer'],
-      ['1,06', '1/m', 'valeur par défaut — à confirmer'],
+      ['238,40', 'm²', "hypothèse de l'outil — à confirmer"],
+      ['1,06', '1/m', "hypothèse de l'outil — à confirmer"],
       ['80,00', 'm²', 'calculé'],
       ['3,24', 'm²', 'lu sur le plan'],
       ['78,40', 'm²', 'lu sur le plan'],
@@ -203,7 +203,7 @@ describe('sheetsToCsv — contenu', () => {
     const tb = tableAfter(rows, 'Flächeneingabe der Gebäudehülle — Flächen der Gebäudehülle');
     expect(tb[0]!.slice(0, 3)).toEqual(['Nr.', 'Bauteil — in der Auswahlliste wählen', 'Anzahl']);
     expect(tb[3]!.slice(5, 12)).toEqual(['Ost', '', '22,40', 'Mur extérieur – Est (RDC)', 'Ost (90°)', 'Außenluft', 'aus dem Plan gelesen']);
-    expect(tableAfter(rows, 'Projektdaten')).toContainEqual(['Heizungsanlage', 'Gas-Brennwertkessel (Baujahr 2012)', 'vom Experten eingegeben oder bestätigt']);
+    expect(tableAfter(rows, 'Projektdaten')).toContainEqual(['Heizungsanlage', 'Gas-Brennwertkessel (Baujahr 2012)', 'von Ihnen eingegeben oder bestätigt']);
   });
 
   it('traduit les contrôles par la clé « finding.<code> » et se replie proprement si elle manque', () => {
@@ -268,7 +268,7 @@ describe('sheetsToCsv — textes hostiles', () => {
     expect(tableAfter(rowsOf(text), 'Données du projet')).toContainEqual([
       'Bezeichnung — désignation',
       'Maison "Les Tilleuls"; lot 3',
-      "saisi ou confirmé par l'expert",
+      "saisi ou confirmé par vous",
     ]);
   });
 
@@ -285,7 +285,7 @@ describe('sheetsToCsv — textes hostiles', () => {
     expect(wall[1]).toBe("'+Mur");
     expect(wall[8]).toBe('Mur nord; est');
     expect(wall).toHaveLength(13);
-    expect(tableAfter(rows, 'Données du projet')).toContainEqual(['Straße, Nr. — rue et numéro', "'@rue", "saisi ou confirmé par l'expert"]);
+    expect(tableAfter(rows, 'Données du projet')).toContainEqual(['Straße, Nr. — rue et numéro', "'@rue", "saisi ou confirmé par vous"]);
     // aucune cellule ne commence par un caractère de formule, hormis les nombres négatifs
     for (const r of rows) {
       for (const c of r) {

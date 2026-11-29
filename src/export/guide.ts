@@ -15,10 +15,12 @@
 import { LUXEEB_COLUMNS } from '../core/cpe';
 import type { ConstructionSummary, EnvelopeRow, Lang, LuxeebSheets, Project, Provenance, Sourced, WindowSummary, WindowType } from '../core/types';
 import { VENTILATION_HOURS_PER_DAY } from '../engine/ventilation';
+import { isNewBuildAssumed } from '../engine/newbuild';
 import { t } from '../i18n';
 import { answerProvenance, enumText, generatorText, insulationText, integerText, yesNoText } from './answers';
 import {
   cleanText,
+  envelopeAreaProvenance,
   excelSafeText,
   luxeebNumber,
   luxeebOrientation,
@@ -26,6 +28,7 @@ import {
   orientationLabel,
   rowOrientation,
   provenanceLabel,
+  provenanceTag,
   termLabel,
   weakestProvenance,
 } from './format';
@@ -320,9 +323,34 @@ function opaqueSection(sheets: LuxeebSheets, project: Project, lang: Lang): Guid
 
 // ───────────────────────────── 3. Fenêtres ─────────────────────────────
 
-function windowRow(w: WindowSummary, lang: Lang, contributing: readonly Provenance[] = []): RowDraft {
+/**
+ * Valeurs du vitrage et du cadre d'un type de fenêtre, chacune avec son étiquette (« Ug 0,70 (vous) · Uf 1,00
+ * (hypothèse) ») : celles que l'utilisateur reporte quand le Uw n'est pas pré-calculé. Vide : aucune valeur.
+ */
+function glazingValuesText(type: WindowType | undefined, lang: Lang): string {
+  if (!type) return '';
+  const parts: string[] = [];
+  const add = (label: string, x: Sourced<number> | null | undefined, digits: number, unit = ''): void => {
+    if (x) parts.push(`${label} ${luxeebNumber(x.value, digits)}${unit} (${provenanceTag(x.from, lang)})`);
+  };
+  add('Ug', type.ug, 2);
+  add('Uf', type.uf, 2);
+  add('Ψg', type.psiG, 3);
+  add('g', type.g, 2);
+  add(t(lang, 'export.note.glazing.frame'), type.geometry?.frameWidth, 3, ' m');
+  return parts.join(' · ');
+}
+
+function windowRow(w: WindowSummary, lang: Lang, contributing: readonly Provenance[] = [], type?: WindowType): RowDraft {
   const notes: string[] = [];
+  const glazing = glazingValuesText(type, lang);
   if (w.uw) notes.push(uNote(lang, w.uw));
+  // Pas de Uw pré-calculé (type sans géométrie : parcours guidé) : les valeurs connues du vitrage et du cadre sont
+  // données, avec leur étiquette, jamais tues.
+  else if (glazing && (type?.ug || type?.uf)) {
+    notes.push(t(lang, 'export.note.windowGlazing', { values: glazing }));
+    if (!type.psiG) notes.push(t(lang, 'export.note.psiDefault', { psi: LUXEEB_WINDOWS.psiDefault }));
+  }
   else notes.push(t(lang, 'export.note.windowValues', { psi: LUXEEB_WINDOWS.psiDefault }));
   if (w.g) notes.push(sourcedNote(lang, 'export.note.gFrom', w.g));
   return {
@@ -356,7 +384,9 @@ function windowsSection(sheets: LuxeebSheets, project: Project, lang: Lang): Gui
   const items: GuideItem[] = [];
   const generation = enumText(lang, 'windowGeneration', project.answers.windowGeneration);
   if (generation !== null) {
-    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', answerProvenance(project.answers, 'windowGeneration').from, originNote(lang, project, ['windowGeneration'], t(lang, 'export.note.windowGeneration'))));
+    // Types de fenêtres qui portent déjà leurs valeurs U et g (d'usage, lues ou saisies) : rien à « traduire ».
+    const valued = project.model.windowTypes.some((w) => w.g && (w.ug || w.uw));
+    items.push(item('windows.generation', t(lang, 'export.label.windowGeneration'), generation, '', answerProvenance(project.answers, 'windowGeneration').from, originNote(lang, project, ['windowGeneration'], t(lang, valued ? 'export.note.windowGeneration.values' : 'export.note.windowGeneration'))));
   }
   const table = guideTable(
     'windowTypes',
@@ -370,7 +400,14 @@ function windowsSection(sheets: LuxeebSheets, project: Project, lang: Lang): Gui
       termLabel(lang, W.uWindow, 'export.tr.uWindow', 'W/(m²K)'),
     ],
     [...GUIDE_ASIDE_COLUMNS.windowTypes],
-    sheets.windows.map((w) => windowRow(withCurrentUw(w, project.model.windowTypes), lang, sheets.envelope.filter((r) => r.windowTypeId === w.windowTypeId).map((r) => r.from))),
+    sheets.windows.map((w) =>
+      windowRow(
+        withCurrentUw(w, project.model.windowTypes),
+        lang,
+        sheets.envelope.filter((r) => r.windowTypeId === w.windowTypeId).map((r) => r.from),
+        project.model.windowTypes.find((x) => x.id === w.windowTypeId),
+      ),
+    ),
     '',
     t(lang, sheets.windows.length > 0 ? 'export.paste.none' : 'export.paste.empty'),
   );
@@ -566,12 +603,14 @@ function areasSection(sheets: LuxeebSheets, envelope: readonly EnvelopeRow[], pr
 // ───────────────────────────── 6. Contrôle ─────────────────────────────
 
 /**
- * Provenance des totaux de l'enveloppe : la plus faible des lignes qui les composent. Partagée par les valeurs de
- * contrôle du guide et par tous les écrans qui affichent A, la surface des fenêtres ou A/Ve — pour qu'une enveloppe
- * calculée sur des hauteurs par défaut ne passe nulle part pour un fait.
+ * Provenance des totaux de l'enveloppe : la plus faible des lignes qui les COMPOSENT. Partagée par les valeurs de
+ * contrôle du guide, le relevé, le rapport, le dossier et tous les écrans qui affichent A, la surface des fenêtres ou
+ * A/Ve — pour qu'une enveloppe calculée sur des hauteurs par défaut ne passe nulle part pour un fait. A est la somme
+ * des parois NON déduites (une fenêtre déduite est comptée dans sa paroi) : la hauteur supposée d'une fenêtre ne
+ * change pas A, elle ne change que la surface des fenêtres.
  */
 export function envelopeProvenance(sheets: LuxeebSheets, rows: readonly EnvelopeRow[] = luxeebEnvelopeRows(sheets.envelope)): { envelope: Provenance; windows: Provenance; aOverVe: Provenance } {
-  const envelope = weakestProvenance(rows.map((r) => r.from));
+  const envelope = envelopeAreaProvenance(rows);
   const windows = weakestProvenance(rows.filter((r) => r.kind === 'window').map((r) => r.from));
   return { envelope, windows, aOverVe: weakestProvenance([envelope, sheets.totals.veFrom]) };
 }
@@ -635,9 +674,11 @@ function ventilationItems(project: Project, lang: Lang): GuideItem[] {
       : missingItem(lang, 'remaining.ventilationFlow', flowLabel),
   );
   const hours = String(VENTILATION_HOURS_PER_DAY);
-  items.push(
-    item('remaining.ventilationHours', termLabel(lang, bareTerm(VT.hours), 'export.label.ventHours', 'h/d'), t(lang, 'export.value.hours', { value: hours }), hours, answerProvenance(a, 'ventilation').from, note(['ventilation'], VT.hours)),
-  );
+  // 24 h/j : une constante fixée par l'outil, jamais « vous » ni « lu », quelle que soit la provenance de la ventilation.
+  items.push({
+    ...item('remaining.ventilationHours', termLabel(lang, bareTerm(VT.hours), 'export.label.ventHours', 'h/d'), t(lang, 'export.value.hours', { value: hours }), hours, 'calc', t(lang, 'export.dossier.hoursTool')),
+    tool: true,
+  });
   if (a.ventilation === 'balanced-hr') {
     const recoveryLabel = termLabel(lang, VT.recovery.de, 'export.dossier.proposed.heatRecovery', '%');
     const r = a.heatRecovery;
@@ -837,7 +878,7 @@ export function buildGuide(sheets: LuxeebSheets, input: Project, lang: Lang): Gu
   // Même projet que le dossier : ventilation supposée recalée sur An, sources honnêtes (export/presented).
   const project = presentedProject(input, lang);
   const envelope = luxeebEnvelopeRows(sheets.envelope);
-  return [
+  const sections = [
     projectSection(project, lang),
     opaqueSection(sheets, project, lang),
     windowsSection(sheets, project, lang),
@@ -846,7 +887,33 @@ export function buildGuide(sheets: LuxeebSheets, input: Project, lang: Lang): Gu
     checkSection(sheets, envelope, project, lang),
     remainingSection(project, lang),
   ];
+  // Hypothèses de construction neuve : marquées comme telles (jamais « défaut »), la source déjà dans la note.
+  const a = project.answers;
+  for (const s of sections) {
+    for (const it of s.items) {
+      if (it.tool || it.from === 'user' || it.from === null) continue;
+      if ((GUIDE_ANSWERS[it.key] ?? []).some((k) => isNewBuildAssumed(a, k))) it.assumption = 'new-build';
+    }
+  }
+  return sections;
 }
+
+/** Réponses du projet que montre chaque valeur isolée du guide (pour la marque « hypothèse · construction neuve »). */
+const GUIDE_ANSWERS: Readonly<Record<string, readonly string[]>> = {
+  'windows.generation': ['windowGeneration'],
+  'remaining.heating': ['heatGenerator'],
+  'remaining.emission': ['heatEmission'],
+  'remaining.emissionTemps': ['emissionTemps'],
+  'remaining.hotWater': ['hotWater'],
+  'remaining.hotWaterStorage': ['hotWaterStorageInside'],
+  'remaining.ventilation': ['ventilation'],
+  'remaining.ventilationUnit': ['ventilationUnit'],
+  'remaining.ventilationFlow': ['ventilationFlow'],
+  'remaining.heatRecovery': ['heatRecovery'],
+  'remaining.fanPower': ['fanPower'],
+  'remaining.airtightness': ['airtightness'],
+  'remaining.n50': ['airtightness'],
+};
 
 /** Avertissement à afficher avec le guide : origine des noms, aucune transmission automatique, responsabilité. */
 export function guideDisclaimer(lang: Lang): string {

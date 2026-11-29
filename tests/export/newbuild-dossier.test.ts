@@ -35,7 +35,8 @@ describe('dossier d’une construction neuve', () => {
       expect(field(d, 'ventilation', 'unit').source).toMatch(lang === 'fr' ? /certificat Passive House Institute/ : /Zertifikat des Passive House Institute/);
       expect(field(d, 'ventilation', 'flow')).toMatchObject({ number: a.ventilationFlow, from: 'default' });
       expect(field(d, 'ventilation', 'flow').source).toMatch(lang === 'fr' ? /renouvellement d’air de 0,35 par heure × An/ : /Luftwechsel 0,35 pro Stunde × An/);
-      expect(field(d, 'ventilation', 'hours')).toMatchObject({ text: '24', from: 'default' });
+      // 24 h/j : constante fixée par l'outil (« outil »), pas une hypothèse.
+      expect(field(d, 'ventilation', 'hours')).toMatchObject({ text: '24', from: 'calc', basis: 'tool' });
       expect(field(d, 'ventilation', 'recovery')).toMatchObject({ number: a.heatRecovery, from: 'default' });
       expect(field(d, 'ventilation', 'power')).toMatchObject({ number: a.fanPower, from: 'default' });
       for (const [sheet, key] of [['heating', 'generator'], ['heating', 'emission'], ['hotWater', 'hotWater'], ['hotWater', 'storageInside']] as const) {
@@ -70,7 +71,9 @@ describe('dossier d’une construction neuve', () => {
     for (const c of collectAssumptionCards(doc.reading, p, doc.sheets, 'fr')) p = applyDoubtAnswer(p, c, DOUBT_CONFIRM, 'fr');
     const d = dossierOf(doc, p);
     expect(d.assumptions.filter((x) => x.group === 'new-build')).toEqual([]);
-    for (const key of ['unit', 'flow', 'hours', 'recovery', 'power']) expect(field(d, 'ventilation', key).from, key).toBe('user');
+    for (const key of ['unit', 'flow', 'recovery', 'power']) expect(field(d, 'ventilation', key).from, key).toBe('user');
+    // 24 h/j : constante de l'outil, jamais « vous », même cartes confirmées.
+    expect(field(d, 'ventilation', 'hours').basis).toBe('tool');
   });
 
   it('CSV et rapport : intitulé « Hypothèses de construction neuve », appareil et débit ; guide : jamais « vous »', () => {

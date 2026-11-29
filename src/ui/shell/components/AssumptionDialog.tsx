@@ -9,7 +9,7 @@
  */
 import { useCallback, useState } from 'react';
 import { selectAssumptionCards, useShell, useShellStore } from '../store';
-import { CardBody, hasOwnBody } from './cards/CardBodies';
+import { CardBody, cardContext, hasOwnBody } from './cards/CardBodies';
 import type { Pending } from './cards/CardBodies';
 import { useT } from './common';
 import { Dialog } from './Dialog';
@@ -34,7 +34,7 @@ function AssumptionCard({ card }: { card: NonNullable<ReturnType<typeof selectAs
   const close = (): void => store.getState().openAssumption(null);
   const save = (): void => {
     if (!canSave || !pending) return;
-    store.getState().saveAssumption(card, pending.value, pending.edit, pending.ventilation ? { ventilation: pending.ventilation } : undefined);
+    store.getState().saveAssumption(card, pending.value, pending.edit, cardContext(pending));
   };
   return (
     <Dialog

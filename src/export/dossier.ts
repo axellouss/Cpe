@@ -39,7 +39,7 @@ import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project,
 import { collectDoubts, deriveSheets, VENTILATION_HOURS_PER_DAY } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
-import { computeU, meanU } from '../engine/uvalue';
+import { computeU, isPrecalculatedUw, meanU } from '../engine/uvalue';
 import { t } from '../i18n';
 import { answerProvenance, enumText, inferredAbsence, integerText, isToolGuess, toolGuessText, yesNoText } from './answers';
 import { cleanText, excelSafeText, luxeebNumber, luxeebOrientation, luxeebUValue } from './format';
@@ -96,6 +96,9 @@ function fxValue(fx: number | undefined, lang: Lang): DossierValue {
   if (fx === 1) return num(1, 'calc', 2, { confidence: 1, basis: 'tool', source: t(lang, 'export.dossier.fxTool') });
   return num(fx, 'default', 2, { source: t(lang, 'export.dossier.fxObserved') });
 }
+
+/** « Anzahl » d'une zone ou d'un volume : une par niveau, convention fixée par l'outil (ni lue, ni saisie). */
+const ONE_PER_STOREY: DossierValue = num(1, 'calc', 0, { confidence: 1, basis: 'tool' });
 
 /** Nombre d'hypothèses à vérifier d'un dossier : LE compte, le même pour l'écran, le CSV et le rapport. */
 export function countAssumptions(dossier: Pick<Dossier, 'assumptions'>): number {
@@ -342,14 +345,14 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
       const clearCell = clear
         ? num(z.clearHeight, weakestOf([z.from, clear.from]) ?? z.from, 2, { ...(clear.confidence !== undefined ? { confidence: clear.confidence } : {}), ...(clear.note ? { source: clear.note } : {}) })
         : num(z.clearHeight, z.from);
-      return { id: z.id, cells: [text(z.label, 'plan'), num(1, 'calc', 0), EMPTY, num(z.area, z.from), clearCell, answerText(a.ventilationUnit ?? null, 'ventilationUnit')] };
+      return { id: z.id, cells: [text(z.label, 'plan'), ONE_PER_STOREY, EMPTY, num(z.area, z.from), clearCell, answerText(a.ventilationUnit ?? null, 'ventilationUnit')] };
     }),
   });
   const V = LUXEEB_COLUMNS.volumes;
   S('volumes').tables.push({
     key: 'volumes',
     columns: [idCol('name', V.name), col('count', V.count), col('length', V.length), col('widthOrArea', V.widthOrArea), col('height', V.height)],
-    rows: derived.volumes.map((v) => ({ id: v.id, cells: [text(v.label, 'plan'), num(1, 'calc', 0), EMPTY, num(v.area, v.from), num(v.height, v.from)] })),
+    rows: derived.volumes.map((v) => ({ id: v.id, cells: [text(v.label, 'plan'), ONE_PER_STOREY, EMPTY, num(v.area, v.from), num(v.height, v.from)] })),
   });
 
   // ── Ventilation, autres paramètres, installations ──
@@ -364,8 +367,9 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
     // Débit hors de la plage certifiée de l'appareil : dit à côté de l'appareil et du débit.
     field('unit', VT.unit, withDoubt(answerText(a.ventilationUnit ?? null, 'ventilationUnit'), outOfRange?.text)),
     field('flow', VT.flow, withDoubt(answerNumber(a.ventilationFlow, a.ventilationFlow === null || a.ventilationFlow === undefined ? 0 : flowDigits(a.ventilationFlow), 'ventilationFlow'), outOfRange?.text)),
-    // Durée de fonctionnement d'une ventilation mécanique de logement : 24 h/j, avec la provenance du choix.
-    field('hours', VT.hours, a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust' ? answerNumber(VENTILATION_HOURS_PER_DAY, 0, 'ventilation') : EMPTY),
+    // Durée de fonctionnement d'une ventilation mécanique de logement : 24 h/j, une constante FIXÉE par l'outil (ni lue,
+    // ni saisie, ni supposée), quelle que soit la provenance du choix de la ventilation.
+    field('hours', VT.hours, a.ventilation === 'balanced-hr' || a.ventilation === 'exhaust' ? num(VENTILATION_HOURS_PER_DAY, 'calc', 0, { confidence: 1, basis: 'tool', source: t(lang, 'export.dossier.hoursTool') }) : EMPTY),
     // Rendement en pourcentage, comme LuxEeB-Tool l'affiche (« 90 % ») ; la valeur brute reste 0..1.
     field('recovery', VT.recovery, percentOf(answerNumber(a.heatRecovery, 2, 'heatRecovery'))),
     field('power', VT.power, answerNumber(a.fanPower, 2, 'fanPower')),
@@ -460,11 +464,13 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
     airtightness: 'ventilation',
   };
   for (const [key, how] of Object.entries(a.proposed ?? {})) {
-    // Une hypothèse de construction neuve reste listée même confirmée par une mention de la planche.
-    const newBuild = how.assumption === 'new-build';
+    // Une hypothèse de construction neuve reste listée même confirmée par une mention de la planche — sauf si la
+    // planche écrit la valeur elle-même (`read` : « Triple vitrage », « PAC air/eau ») : c'est alors une lecture.
+    const newBuild = how.assumption === 'new-build' && how.read !== true;
     // Absence déduite (« pas de panneaux ») : une hypothèse, listée comme telle quelle que soit sa confiance.
     const absence = inferredAbsence(a, key);
-    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE && !newBuild && !absence) continue;
+    // Une valeur supposée par l'outil (déduite, pas écrite) est listée quelle que soit sa confiance.
+    if (how.confidence >= CONFIDENCE_SINGLE_SOURCE && !newBuild && !absence && !isToolGuess(how)) continue;
     const value = (a as unknown as Record<string, unknown>)[key];
     if (value === null || value === undefined || value === '') continue;
     const labelKey = PROPOSED_LABEL_KEY[key];
@@ -564,7 +570,13 @@ function windowRow(
   for (const [k, s] of [['ug', w.ug], ['uf', w.uf], ['psi', w.psiG], ['g', w.g]] as const) {
     assume(`window:${w.id}:${k}`, 'windows', `${w.name}${sep}${WINDOW_VALUE_LABEL[k]} ${s ? (k === 'psi' ? luxeebNumber(s.value, 3) : luxeebNumber(s.value, 2)) : '?'}`, s);
   }
-  if (g) assume(`window:${w.id}:type`, 'windows', `${w.name}${sep}${g.fensterTyp.value}`, g.fensterTyp);
+  // Type de fenêtre (einfach / mehrfach) et nombre de champs vitrés : écrits s'ils sont lus ou choisis, ou, supposés
+  // d'après la largeur (hypothèse dite comme telle), tant que le vitrage du type est connu (Ug, ou Uw pré-calculé).
+  // Vitrage contredit par la planche (valeurs d'usage retirées, rien d'écrit) : rien d'inventé, à saisir dans
+  // LuxEeB-Tool — un « einfach 1 » à côté d'un « double vitrage » écrit tromperait.
+  const typeKnown = !!g && (g.fensterTyp.from === 'plan' || g.fensterTyp.from === 'user' || !!w.ug || (!!uw && isPrecalculatedUw({ geometry: g, uw })));
+  const typeDoubt = g && g.fensterTyp.from !== 'plan' && g.fensterTyp.from !== 'user' ? t(lang, 'export.dossier.fensterTypGuess') : null;
+  if (g && typeKnown) assume(`window:${w.id}:type`, 'windows', `${w.name}${sep}${g.fensterTyp.value}`, { ...g.fensterTyp, ...(typeDoubt ? { source: typeDoubt } : {}) });
   return {
     id: w.id,
     cells: [
@@ -573,8 +585,8 @@ function windowRow(
       num(g?.width ?? summary?.typicalWidth, sizeFrom),
       num(g?.height ?? summary?.typicalHeight, sizeFrom),
       g ? sourced(g.frameWidth, 3) : EMPTY,
-      g ? val(g.fensterTyp.value, g.fensterTyp.from, { ...(g.fensterTyp.confidence !== undefined ? { confidence: g.fensterTyp.confidence } : {}), doubt: g.fensterTyp.doubt ?? null }) : EMPTY,
-      g ? num(g.panes, g.fensterTyp.from, 0) : EMPTY,
+      g && typeKnown ? val(g.fensterTyp.value, g.fensterTyp.from, { ...(g.fensterTyp.confidence !== undefined ? { confidence: g.fensterTyp.confidence } : {}), doubt: typeDoubt }) : g ? val('', null, { doubt: t(lang, 'export.dossier.fensterTypToEnter') }) : EMPTY,
+      g && typeKnown ? num(g.panes, g.fensterTyp.from, 0, typeDoubt ? { doubt: typeDoubt } : {}) : EMPTY,
       sourced(w.ug),
       sourced(w.uf),
       sourced(w.psiG, 3),

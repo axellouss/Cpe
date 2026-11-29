@@ -30,7 +30,7 @@ export const CARD_MESSAGES: Dictionary = {
     'cards.vent.unitEmpty': 'Appareil vidé : à saisir dans LuxEeB-Tool.',
     'cards.vent.range.below': '{flow} m³/h, c’est moins que son minimum de {min} m³/h : ses valeurs certifiées ne valent pas ici.',
     'cards.vent.range.above': '{flow} m³/h, c’est plus que son maximum de {max} m³/h : appareil trop petit.',
-    'cards.vent.invalid.recovery': 'Rendement attendu : plus de 0 et moins de 100 %.',
+    'cards.vent.invalid.recovery': 'Rendement en %, de 1 à moins de 100 : par exemple 88.',
     'cards.vent.invalid.n50': 'n50 attendu : plus de 0 et au plus 20 1/h.',
     // ── Menuiseries ──
     'cards.windows.contradicted': 'La planche ne dit pas triple vitrage : rien n’est supposé pour Ug et g. Saisissez les valeurs de la fiche des menuiseries, ou laissez vide.',
@@ -62,7 +62,7 @@ export const CARD_MESSAGES: Dictionary = {
     'cards.vent.unitEmpty': 'Gerät geleert: in LuxEeB-Tool einzugeben.',
     'cards.vent.range.below': '{flow} m³/h liegt unter seinem Minimum von {min} m³/h: Seine zertifizierten Werte gelten hier nicht.',
     'cards.vent.range.above': '{flow} m³/h liegt über seinem Maximum von {max} m³/h: Gerät zu klein.',
-    'cards.vent.invalid.recovery': 'Erwarteter Wirkungsgrad: mehr als 0 und weniger als 100 %.',
+    'cards.vent.invalid.recovery': 'Wirkungsgrad in %, von 1 bis unter 100: zum Beispiel 88.',
     'cards.vent.invalid.n50': 'Erwarteter n50-Wert: mehr als 0 und höchstens 20 1/h.',
     'cards.windows.contradicted': 'Das Planblatt nennt keine Dreifachverglasung: Für Ug und g wird nichts angenommen. Geben Sie die Werte des Fensterdatenblatts ein oder lassen Sie die Felder leer.',
     'cards.windows.empty': 'Leer gelassen: in LuxEeB-Tool einzugeben. Das Uw wird nicht berechnet.',

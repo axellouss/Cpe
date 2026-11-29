@@ -153,10 +153,11 @@ describe('carte de ventilation : le contrat champ par champ', () => {
     expect(stair(doc, done).answers.ventilationFlow).toBe(150);
   });
 
-  it('valider sans rien toucher : le type est à vous, le reste reste supposé (le débit suit An)', () => {
+  it('valider sans rien toucher : rien ne devient « vous », le système compris (le débit suit An)', () => {
     const { doc, p, card } = setup();
     const done = applyDoubtAnswer(p, card, 'balanced-hr', 'fr', { ventilation: {} });
-    expect(done.answers.proposed?.['ventilation']).toBeUndefined();
+    // Le système non touché garde sa base : hypothèse (seul ce que l'utilisateur change devient « vous »).
+    expect(assumed(done, 'ventilation')).toBe(true);
     for (const k of ['ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness']) expect(assumed(done, k), k).toBe(true);
     expect(cardOf(doc, done, 'fr', 'ventilation', true)?.confirmed).toBe(true);
     const later = stair(doc, done);
