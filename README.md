@@ -301,8 +301,9 @@ mais un appoint n'efface pas le générateur écrit à côté (« Wärmepumpe mi
 (« Pas de radiateurs », « Fußbodenheizung optional ») n'est pas lu, sans effacer le reste de la ligne (« Chaudière gaz,
 PV en option ») ; si la planche nie l'hypothèse elle-même (« Pas de triple vitrage », « Keine Wärmepumpe », « Triple
 vitrage : non », « PAC non prévue »), la question est posée et rien n'est prérempli — mais seulement si la négation
-porte sur la chose elle-même (« Pas d'unité extérieure PAC en façade », « Pas de VMC dans le garage » laissent
-l'hypothèse) ; un titre d'option en tête de ligne (« Option chauffage : … », « Variante 2: … ») met toute la ligne
+porte sur la chose elle-même, pour tout le projet (« Pas de PAC dans ce projet », « Pas de triple vitrage pour
+raisons de coût » nient ; « Pas d'unité extérieure PAC en façade », « Pas de VMC dans le garage », « Garage non
+chauffé, sans VMC » laissent l'hypothèse) ; un titre d'option en tête de ligne (« Option chauffage : … », « Variante 2: … ») met toute la ligne
 en option ; un accessoire de salle de bains (« Heizkörper im
 Bad ») n'est pas l'émission du logement, mais n'efface pas le reste de la ligne (« Heizkörper (außer Bad) ») ; un débit en m³/h n'est celui
 de l'installation que si la ligne le dit (pas une bouche, une pièce, une hotte, une fourchette ni la capacité d'un

@@ -15,7 +15,7 @@ import type { EquipmentKind, Read, ReadEquipment, ReadSystemMention, ReadSystems
 import type { HeatGenerator, HotWater, Lang, Ventilation } from '../core/types';
 import { registerMessages, t, type Dictionary } from '../i18n';
 import { isCompositionHeader, parseLayer } from './compositions';
-import { fold as foldText, inBox, lineCenter, NOT_FLOW_AFTER, viewAt, type SheetLine } from './labels';
+import { fold as foldText, inBox, lineCenter, NOT_FLOW_AFTER, viewAt, type SheetLine, looksLikeRoomName } from './labels';
 
 /**
  * Umlaut écrit en deux lettres (« Waermepumpe », « Heizkoerper », « Lueftungsgeraet », « Oelkessel ») : ramené à la
@@ -94,7 +94,7 @@ registerMessages(MESSAGES);
 /** Pompe à chaleur, quel qu'en soit le type (le chauffe-eau thermodynamique est écarté plus loin). */
 const HEAT_PUMP = /\bpac\b|pompe a chaleur|warmepumpe|\bwp\b|\blwwp\b|\bswwp\b|\bwwwp\b|aerotherm|luft[/ -]?wasser|\bair[/ -]eau\b|\bsol[/ -]eau\b|geotherm/;
 /** Source enterrée ou nappe, écrite explicitement (sondes, capteurs enterrés, eau/eau). */
-const GROUND_SOURCE = /\bsol[/ -]eau\b|\beau[/ -]eau\b|wasser[/ -]wasser|grundwasser|geotherm|erdwarme(?!-?tauscher|-?ubertrager)|erdsonde|erdkollektor|tiefenbohrung|\bswwp\b|\bwwwp\b/;
+const GROUND_SOURCE = /\bsol[/ -]eau\b|\beau[/ -]eau\b|wasser[/ -]wasser|grundwasser|geotherm|erdwarme(?!-?tauscher|-?ubertrager)|erdreich-?(?:warmepumpe|wp\b)|erdsonde|erdkollektor|tiefenbohrung|\bswwp\b|\bwwwp\b/;
 /**
  * Fluide d'un captage (« eau glycolée », « Sole ») : il ne dit une pompe à chaleur sol/eau QUE si la ligne parle d'une
  * pompe à chaleur ou d'un captage (règle de prudence P7) ; un puits canadien hydraulique, un circuit solaire, un
@@ -160,20 +160,26 @@ const REMOVED =
  * seulement en option (« en option », « optional », « evtl. »). Rien n'est lu d'un tel équipement ; l'hypothèse reste.
  */
 /** Nié après le nom (« non prévu », « nicht vorgesehen ») : la planche dit que la chose n'est PAS dans le projet. */
-const NOT_PLANNED = /\bnon prevue?s?\b|\bpas prevue?s?\b|\bnicht (?:vorgesehen|geplant|vorhanden)\b/;
+const NOT_PLANNED = /\bnon prevue?s?\b|\bpas prevue?s?\b|\bnon retenue?s?\b|\bpas retenue?s?\b|\bnicht (?:vorgesehen|geplant|vorhanden|gewahlt|ausgefuhrt)\b/;
 /**
  * En option, en variante ou en plus-value (« en option », « Options : », « optional », « evtl. », « Variante 2: »,
  * « Alternative: », « Mehrpreis: », « Plus-value : », « Sonderwunsch ») : ni lu, ni nié.
  */
-const OPTIONAL =
-  /\ben options?\b|\boption(?:s|en|nel(?:le)?s?)?\b|\boptional(?:e[nrsm]?)?\b|\bevtl\b|\beventuell\b|\beventuel(?:le)?s?\b|\bggf\b|\bvarianten?\b|\balternativ(?:e|en)?\b|\bmehrpreis\b|\baufpreis\b|\bplus[- ]value\b|\bsonderwunsch\b/;
+const OPTIONAL = new RegExp(
+  // L'option RETENUE est le projet (« Option retenue : chaudière gaz », « Gewählte Variante ») ; « Alternative Energien »
+  // sont les énergies renouvelables, pas une variante.
+  String.raw`(?<!\b(?:gewahlte[nrsm]?|ausgefuhrte[nrsm]?) )(?:\ben options?\b|\boption(?:s|en|nel(?:le)?s?)?\b|\bvarianten?\b(?! (?!(?:chauffage|heizung|vitrages?|verglasung|fenster|fenetres?|ventilation|luftung|warmwasser|ecs)\b)[a-z]{3,})|\balternativ(?:e|en)?\b(?! energie))(?!(?: [a-z0-9]{1,2})? (?:retenue?s?|choisie?s?|gewahlt|ausgefuhrt)\b)` +
+    String.raw`|\boptional(?:e[nrsm]?)?\b|\bevtl\b|\beventuell\b|\beventuel(?:le)?s?\b|\bggf\b|\bmehrpreis\b|\baufpreis\b|\bplus[- ]value\b|\bsonderwunsch\b`,
+);
+/** Adverbe d'option allemand, qui se dit AVANT ce qu'il qualifie (« optional mit Solar », « ggf. mit PV »). */
+const OPTION_BEFORE = /\b(?:optional|ggf|evtl|eventuell)\b/;
 const ABSENT = new RegExp(`${NOT_PLANNED.source}|${OPTIONAL.source}`);
 /** Titre d'option en tête de ligne (« Option WP: … », « Variante Heizung: … », « Optional Lüftung: … »). */
 const OPTIONAL_START = /^(?:en )?(?:option(?:s|en)?|optional\w*|evtl|eventuell\w*|ggf|varianten?|alternativ\w*|mehrpreis|aufpreis|plus[- ]value|sonderwunsch)\b/;
 /** Rubrique (« Chauffage », « Heizung », « Fenster », « Vitrage », « Lüftung ») : un titre, pas un équipement. */
 const CATEGORY = /\b(?:chauffage|heizung|vitrages?|verglasung|fenster|fenetres?|menuiseries?|ventilation|luftung|eau chaude(?: sanitaire)?|ecs|warmwasser|generateur|warmeerzeuger|emission|warmeabgabe)\b/g;
 /** Réponse négative d'une liste (« Triple vitrage : non », « Wärmepumpe: nein », « VMC double flux : sans objet »). */
-const ANSWER_NO = /^(?:non|nein|neant|sans objet|aucune?|keine?[nrs]?|entfallt|nicht vorhanden|nicht vorgesehen|non prevue?s?)$/;
+const ANSWER_NO = /^(?:non|nein|neant|sans objet|aucune?|keine?[nrs]?|entfallt|nicht vorhanden|nicht vorgesehen|non prevue?s?|non retenue?s?|pas retenue?s?)$/;
 /**
  * Autre équipement qu'une option peut viser après « avec » / « mit » (« Gasbrennwertkessel optional mit Solar »,
  * « PAC air/eau en option avec géocooling »). Un accessoire de la chose elle-même (« … optional mit
@@ -215,9 +221,9 @@ type Found = { kind: EquipmentKind; generator?: HeatGenerator };
 
 /** Générateur autre qu'une pompe à chaleur que nomme une ligne repliée ; null : aucun. */
 function otherGenerator(f: string): Found | null {
-  // « Chaufferie : chaudière à granulés », « Heizraum: Pelletkessel » : le local en titre, l'équipement après.
-  const colon = f.indexOf(':');
-  if (colon > 0 && GENERATOR_ROOM.test(f.slice(0, colon)) && !GENERATOR_ROOM.test(f.slice(colon + 1))) return otherGenerator(f.slice(colon + 1));
+  // « Chaufferie : chaudière à granulés », « Heizraum – Pelletkessel » : le local en titre, l'équipement après.
+  const title = /:| [–-] /.exec(f);
+  if (title && title.index > 0 && GENERATOR_ROOM.test(f.slice(0, title.index)) && !GENERATOR_ROOM.test(f.slice(title.index + title[0].length))) return otherGenerator(f.slice(title.index + title[0].length));
   if (GENERATOR_ROOM.test(f)) return null;
   if (PELLET_STOVE.test(f) && !MAIN_HEATING.test(f)) return null;
   if (DISTRICT.test(f)) return { kind: 'district-heating', generator: 'district-heating' };
@@ -306,7 +312,7 @@ const RADIATOR_PART =
 const WET_ROOM = String.raw`(?:bad|badezimmer|bader|gastebad|dusche|duschbad|gaste-?wc|wc|toilettes?|salles? de bains?|salles? d'eau|sdb|sde)`;
 const IN_ROOM = String.raw`(?:(?:nur|uniquement|seulement)\s+)?(?:(?:im|in|furs?|de la|de|du|des|dans la|dans les|dans le|pour la|pour|en|aux?)\s+)?`;
 /** Émetteur électrique d'appoint (« E-Heizkörper », « radiateur électrique », « sèche-serviettes ») écrit APRÈS la pièce. */
-const BATH_EXTRA = String.raw`(?:e-heizk(?:o|oe)rpern?|elektro-?heizk(?:o|oe)rpern?|elektrische[rnsm]? heizk(?:o|oe)rpern?|elektro-?heizung|(?:radiateurs?|convecteurs?) (?:electriques?|elec\b)|(?:radiateurs?\s+(?:electriques?\s+)?)?seche[- ]?serviettes?(?:\s+electriques?)?|(?:elektro-?|elektrische[rnsm]?\s+)?handtuch-?[a-z]*)`;
+const BATH_EXTRA = String.raw`(?:infrarot-?[a-z]*heiz[a-z]*|infrarot-?[a-z]*paneele?n?|panneaux? rayonnants?(?: electriques?)?|elektrische[rnsm]? fussbodenheizung|elektro-?fussbodenheizung|plancher (?:chauffant|rayonnant) electrique|e-heizk(?:o|oe)rpern?|elektro-?heizk(?:o|oe)rpern?|elektrische[rnsm]? heizk(?:o|oe)rpern?|elektro-?heizung|(?:radiateurs?|convecteurs?) (?:electriques?|elec\b)|(?:radiateurs?\s+(?:electriques?\s+)?)?seche[- ]?serviettes?(?:\s+electriques?)?|(?:elektro-?|elektrische[rnsm]?\s+)?handtuch-?[a-z]*)`;
 /**
  * L'accessoire de salle de bains, et lui SEUL (règle P1 bis) : un radiateur nommé d'après elle (« Badheizkörper »,
  * « Handtuchheizkörper », « sèche-serviettes »), ou un émetteur suivi de la pièce où il est (« Heizkörper im Bad »,
@@ -346,7 +352,7 @@ const EMISSION_WORD = /^(?:radiateurs?|[a-z-]*heizk(?:o|oe)rpern?|[a-z]*radiator
 
 /** Mot (replié) qui nomme un équipement ou un générateur. */
 function isEquipmentWord(w: string): boolean {
-  return GENERATOR_WORD.test(w) || HEAT_PUMP.test(w) || EMISSION_WORD.test(w) || /^(?:wrg|warmeruckgewinnung)$/.test(w) || equipmentOf(w).length > 0;
+  return GENERATOR_WORD.test(w) || HEAT_PUMP.test(w) || EMISSION_WORD.test(w) || /^(?:wrg|warmeruckgewinnung|[a-z-]*abluft[a-z]*|[a-z-]*zuluft[a-z]*)$/.test(w) || equipmentOf(w).length > 0;
 }
 
 /** Mot (replié) qui fait partie du nom d'un équipement : le nom lui-même, ou ce qui le précise (combustible, type). */
@@ -452,15 +458,22 @@ interface ProjectPart {
   negated: string[];
 }
 
-/** Le bâtiment entier : « Logement sans VMC », « Haus ohne Lüftungsanlage » nient la chose pour tout le projet. */
-const WHOLE_BUILDING = /^(?:logements?|maisons?|habitations?|batiments?|immeubles?|projet|construction|haus|gebaude|wohnhaus|wohnung(?:en)?|neubau|efh|einfamilienhaus|objekt)$/;
+/** Partie du bâtiment qui n'est pas une pièce (« façade nord », « étage », « OG », « Anbau », « porte de garage »). */
+const PART_WORD = /^(?:facades?|toitures?|toit|etages?|niveaux?|rez|rdc|sous-sol|annexes?|extension|portes?|verandas?|fassaden?|dach|geschoss|anbau|turen?|og|eg|ug|kg|dg)$/;
+/** Vrai si un mot replié nomme une pièce ou une partie du bâtiment. */
+function isPartWord(w: string): boolean {
+  return PART_WORD.test(w) || looksLikeRoomName(w);
+}
 /**
- * Vrai si « X sans Y », « X ohne Y » nie Y pour tout le projet : X ne nomme que des équipements (« PAC air/eau sans
- * plancher chauffant », « KWL ohne WRG ») ou le bâtiment entier. Après une pièce ou un autre nom (« Garage sans
- * VMC », « Keller ohne Fußbodenheizung »), la négation ne vaut que pour ce lieu.
+ * Vrai si un morceau ne nomme qu'un LIEU (« Garage non chauffé », « Keller », « Cellier », « Abri de jardin ») et aucun
+ * équipement : la négation qui le suit ne vaut que pour ce lieu (« Garage sans VMC », « Garage non chauffé, sans VMC »,
+ * « Keller (ohne Fußbodenheizung) », « Keller – keine Lüftungsanlage »). Après un équipement ou le bâtiment entier
+ * (« PAC air/eau sans plancher chauffant », « Maison sans VMC »), elle vaut pour le projet.
  */
-function negatesForProject(lead: string): boolean {
-  return !lead.split(/[^a-z0-9/]+/).some((w) => w.length >= 3 && /[a-z]/.test(w) && !FUNCTION_WORD.test(w) && !isEquipmentToken(w) && !WHOLE_BUILDING.test(w));
+function namesPlaceOnly(f: string): boolean {
+  const words = f.split(/[^a-z0-9/-]+/).filter((w) => w.length >= 2);
+  // « Garage double » : « double » précise un équipement ailleurs, mais n'en nomme aucun ici.
+  return (words.some(isPartWord) || looksLikeRoomName(f)) && !words.some(isEquipmentWord);
 }
 
 /**
@@ -488,7 +501,10 @@ function projectPart(text: string): ProjectPart {
     // rubrique ; TOUTE la ligne est en option, rien n'en est lu. De même un titre de démontage (« Rückbau: Öltank und
     // Ölkessel », « Démontage : chaudière fioul, cuve ») : toute la liste part.
     const title = fold(i === 0 ? clause.replace(/:(?:\s|$)[^]*$/, '') : split.slice(0, i).filter((_, k) => k % 2 === 0).join(' '));
-    const opens = i === 0 ? /:(?:\s|$)/.test(clause) : clause.startsWith(':');
+    // Le titre s'ouvre par des deux-points, ou, pour un titre d'option seul en tête, par un tiret (« Option - chaudière
+    // gaz », « Variante A – chaudière gaz »).
+    const dash = i === 0 && /^[–-]$/.test((split[1] ?? '').trim()) && OPTIONAL_START.test(title) && qualifierOnly(title.replace(/\b[a-z0-9]\b/g, ' '));
+    const opens = dash || (i === 0 ? /:(?:\s|$)/.test(clause) : clause.startsWith(':'));
     // Un remplacement ou un élément dit nouveau sur la ligne (« Ersetzt: Ölkessel durch Wärmepumpe », « Démontage :
     // chaudière fioul, nouvelle PAC ») : la ligne dit aussi ce qui vient ; elle est lue morceau par morceau.
     const alsoNew = (): boolean => / (?:par|durch|gegen) /.test(fold(text)) || NEW_ONE.test(fold(text));
@@ -505,6 +521,25 @@ function projectPart(text: string): ProjectPart {
       dropped = true;
       continue;
     }
+    const equals = clause.search(/\s=\s/);
+    if (equals > 0 && ANSWER_NO.test(fold(clause.slice(equals + 2)).replace(/[.\s]+$/, '').trim())) {
+      negatedParts.push(fold(clause.slice(0, equals)));
+      dropped = true;
+      continue;
+    }
+    if (head && NEGATED_START.test(`${fold(clause.slice(colon + 1)).trim()} `)) {
+      // « Ventilation : pas de double flux », « Heizung: keine Wärmepumpe » : la rubrique en titre, la négation après.
+      if (qualifierOnly(head.replace(CATEGORY, ' ')) && !ABSENT.test(head) && !REMOVED.test(head) && !EXISTING.test(head)) {
+        clauses.push({ text: clause.slice(colon + 1).trim(), sep: ':' });
+        dropped = true;
+        continue;
+      }
+      // « Garage : pas de plancher chauffant », « Abstellraum: keine FBH » : nié pour ce local seulement ; rien n'est lu.
+      if (namesPlaceOnly(head)) {
+        dropped = true;
+        continue;
+      }
+    }
     if (head && !qualifierOnly(head) && (NEGATED_START.test(`${head} `) || REPLACE_START.test(head) || ABSENT.test(head) || /\b(?:sans|ohne)\b/.test(head))) {
       if (!REPLACE_START.test(head)) negatedParts.push(head);
       dropped = true;
@@ -519,7 +554,11 @@ function projectPart(text: string): ProjectPart {
     let sep = clause.sep;
     let cur: string[] = [];
     for (const [at, w] of words.entries()) {
-      if ((LINK_WORD.test(fold(w)) || NEGATION_LINK.test(fold(w))) && cur.length > 0 && !qualifierOnly(fold(cur.join(' ')))) {
+      // « Pas de ventilation avec récupération de chaleur », « Keine Fenster mit Dreifachverglasung » : après une
+      // rubrique niée, le lien ne coupe pas ; la négation vaut pour l'ensemble.
+      const sofar = fold(cur.join(' '));
+      const title = NEGATED_START.test(`${sofar} `) && qualifierOnly(sofar.replace(NEGATED_START, '').replace(CATEGORY, ' '));
+      if ((LINK_WORD.test(fold(w)) || NEGATION_LINK.test(fold(w))) && cur.length > 0 && !qualifierOnly(sofar) && !title) {
         // « Wärmepumpe Luft/Wasser ggf. mit PV », « Gasbrennwertkessel optional mit Solar » : l'option dite juste avant
         // le lien vaut pour ce qui SUIT quand c'est un AUTRE équipement ; elle passe alors dans le morceau suivant.
         // Devant un accessoire de la chose elle-même (« Fußbodenheizung optional mit Einzelraumregelung », « VMC
@@ -528,7 +567,8 @@ function projectPart(text: string): ProjectPart {
         for (let k = 1; k < cur.length; k++) {
           const tail = fold(cur.slice(-k).join(' '));
           if (!qualifierOnly(tail)) break;
-          if (ABSENT.test(tail)) carry = k;
+          // En français l'option suit son nom (« PAC air/eau en option avec géocooling » : la PAC est en option).
+          if (OPTION_BEFORE.test(tail)) carry = k;
         }
         const next = fold(words.slice(at + 1).join(' '));
         const other = OTHER_THING.test(next) || equipmentOf(next).length > 0;
@@ -577,11 +617,19 @@ function projectPart(text: string): ProjectPart {
     const q = qualifiersOf(f);
     const kept = q.kept;
     // Nié (« Pas de radiateurs », « KWL ohne WRG ») : ce morceau ne nomme rien du projet.
-    const byLink = NEGATION_LINK.test(piece.sep);
-    const negated = byLink || NEGATED_START.test(f);
+    const negated = NEGATION_LINK.test(piece.sep) || NEGATED_START.test(f);
     const prev = segs[segs.length - 1];
-    // « Garage sans VMC », « Keller ohne Fußbodenheizung » : nié pour ce lieu seulement, pas pour le projet.
-    if (negated && (!byLink || !prev || negatesForProject(prev.f))) negatedParts.push(f);
+    // « Triple vitrage – non », « PAC air/eau (non) », « Dreifachverglasung - nein » : la réponse d'une liste, dite
+    // après un tiret ou entre parenthèses, nie le nom qui précède.
+    if (prev && ANSWER_NO.test(f.replace(/[.\s]+$/, ''))) {
+      prev.removed = true;
+      negatedParts.push(prev.f);
+      continue;
+    }
+    // « Garage sans VMC », « Garage non chauffé, sans VMC », « Keller (ohne Fußbodenheizung) » : nié pour ce lieu
+    // seulement, pas pour le projet.
+    const placeBefore = segs.some((x) => namesPlaceOnly(x.f)) && !segs.some((x) => x.f.split(/[^a-z0-9/-]+/).some((w) => w.length >= 2 && isEquipmentWord(w)));
+    if (negated && !placeBefore) negatedParts.push(f);
     // « Triple vitrage non prévu », « Fußbodenheizung nicht vorgesehen » : nié après le nom.
     else if (q.removed && NOT_PLANNED.test(f)) negatedParts.push(f);
     const seg: Seg = { raw, f, removed: q.removed || negated, existing: q.existing && !kept, kept, backup: q.backup };
@@ -626,14 +674,25 @@ function projectPart(text: string): ProjectPart {
  * simple repère (« local voisin de la cuisine », « commune avec la maison voisine », « Abstand zum Nachbarn »,
  * « zum Nachbargrundstück », « côté voisin ») laisse la ligne au projet.
  */
-const NOT_PROJECT = new RegExp(
-  String.raw`(?<!\bm )(?<!\b(?:distance|recul|limite|vue) )\b(?:de l'|du |de la |des |d'une? |chez (?:le |la |les )?)(?:(?:immeuble|maison|batiment|logement|habitation|propriete|lot|bien)s? )?(?:voisine?s?|mitoyen(?:ne)?s?)\b(?! d[eu]\b| des\b)` +
+const OTHER_BUILDING = new RegExp(
+  String.raw`\b(?:de l'|du |de la |des |d'une? |chez (?:le |la |les )?)(?:immeuble|maison|batiment|logement|habitation|propriete|lot|bien)s? (?:voisine?s?|mitoyen(?:ne)?s?)\b(?! d[eu]\b| des\b)` +
     String.raw`|(?<!\b(?:zum|zur|zu|gegen|richtung|an|am|ans) )(?<!\babstand vom )\bnachbar-?(?:haus|hauses|gebaude|gebaudes|wohnung|bebauung|objekt)\w*` +
-    String.raw`|\b(?:des|beim) nachbarn?\b` +
     // En titre (« Maison voisine : chaudière fioul », « Doppelhaushälfte Nachbar: Gastherme ») : la ligne décrit l'autre bâtiment.
     String.raw`|(?:^|\b(?:immeuble|maison|batiment|logement|habitation|propriete|lot)s? )(?:voisine?s?|mitoyen(?:ne)?s?)\s*:|(?<!\b(?:zum|zur|zu|gegen|richtung|an|am|ans) )\bnachbar\w*\s*:` +
     String.raw`|\bhors projet\b|\bhors (?:du )?perimetre\b|nicht (?:teil|bestandteil) des projekt`,
 );
+/** « du voisin », « des Nachbarn » : l'équipement d'un autre seulement juste après un nom d'équipement (« chaudière gaz du voisin »). */
+const OF_NEIGHBOUR = /(\S+)\s+(?:(?:du|des|chez le|chez la|chez les) voisine?s?|(?:des|beim|vom) nachbarn?)\b/g;
+/**
+ * Vrai si la ligne repliée parle d'un AUTRE bâtiment. « rejet éloigné du voisin », « à l'opposé du voisin », « mur du
+ * voisin isolé », « vis-à-vis du voisin », « côté du voisin », « Grenze des Nachbarn » ne citent le voisin que comme
+ * repère : la ligne reste au projet.
+ */
+function notProject(f: string): boolean {
+  if (OTHER_BUILDING.test(f)) return true;
+  for (const m of f.matchAll(OF_NEIGHBOUR)) if (isEquipmentToken(m[1]!)) return true;
+  return false;
+}
 /** Vues où un mot n'est pas un équipement dessiné (cartouche, tableau, légende, notes). */
 const NOT_DRAWING: readonly string[] = ['title-block', 'table', 'legend', 'photo'];
 
@@ -642,7 +701,7 @@ export function equipmentMentions(lines: readonly SheetLine[], views: readonly R
   const out: ReadEquipment[] = [];
   for (const l of lines) {
     if (fold(l.text).length > 60) continue; // une phrase de mentions générales n'est pas un équipement
-    if (NOT_PROJECT.test(fold(l.text))) continue;
+    if (notProject(fold(l.text))) continue;
     // Une couche de paroi (« Hinterlüftung », « Isolation ») ou un titre de composition n'est pas un équipement.
     if (parseLayer(l.text) || isCompositionHeader(l.text)) continue;
     // Ce qui part (« chaudière existante à démonter ») est écarté ; le reste de la ligne compte.
@@ -827,7 +886,7 @@ const NO_HEAT_RECOVERY = /(?:\bsans|\bohne|\bpas de|\bpas d'|\bkeine?[nr]?) ?(?:
 /** Soufflage ET extraction écrits (« double flux », « Zu- und Abluftanlage ») : sans récupération, ce n'est pas une extraction. */
 const DOUBLE_FLUX = /double[- ]flux|\bvmc[ -]?df\b/;
 /** Ventilation mécanique nommée (pour une négation : « Sans VMC », « Keine KWL »). */
-const VENT_SYSTEM = /\bvmc\b|\bkwl\b|ventilation mecanique|luftungsanlage|wohnraumluftung|komfortluftung|mechanische luftung/;
+const VENT_SYSTEM = /\bvmc\b|\bkwl\b|ventilation (?:mecanique|controlee)|luftungsanlage|wohnraumluftung|komfortluftung|(?:mechanische|kontrollierte) luftung/;
 
 /** Soufflage ET extraction (« Zu- und Abluftanlage », « Zu-/Abluftanlage ») : pas une simple flux (règle P6 bis). */
 const SUPPLY_AND_EXHAUST = /\bzu(?:luft)?\s*-?\s*(?:\/|und|u\.)\s*-?\s*abluft/;
@@ -960,15 +1019,15 @@ export function writtenAirFlow(text: string): number | null {
   return Number.isFinite(value) && value >= 20 && value <= 3000 ? value : null;
 }
 
-const TRIPLE = /triple[- ]vitrage|vitrage\s*:?\s*(?:isolant )?triple|\btpl\.?[- ]?vitrage|dreifach|\b3-?fach\b|3-scheiben|dreischeiben/;
+const TRIPLE = /triple[- ]vitrage|vitrages?\s*:?\s*(?:isolants? )?triples?|\bverres? triples?\b|\btpl\.?[- ]?vitrage|dreifach|\b3-?fach\b|3-scheiben|dreischeiben/;
 const FLOOR_HEATING = /plancher chauffant|chauffage (?:au|par le) sol|fussbodenheizung|flachenheizung|\bfbh\b/;
 /** Vocabulaire replié, mots entiers ; une ligne peut porter plusieurs mentions (vitrage ET ventilation). */
 const MENTIONS: { topic: ReadSystemMention['topic']; value: string; test: (f: string) => boolean }[] = [
   { topic: 'glazing', value: 'triple', test: (f) => TRIPLE.test(f) },
-  { topic: 'glazing', value: 'double', test: (f) => /double[- ]vitrage|vitrage\s*:?\s*(?:isolant )?double(?![- ]flux)|\bdbl\.?[- ]?vitrage|vitrage dbl\b|zweifach|\b2-?fach\b|2-scheiben|zweischeiben|doppelverglasung/.test(f) },
+  { topic: 'glazing', value: 'double', test: (f) => /double[- ]vitrage|vitrages?\s*:?\s*(?:isolants? )?doubles?(?![- ]flux)|\bdbl\.?[- ]?vitrage|vitrage dbl\b|zweifach|\b2-?fach\b|2-scheiben|zweischeiben|doppelverglasung/.test(f) },
   { topic: 'glazing', value: 'single', test: (f) => /simple[- ]vitrage|vitrage simple|einfachverglasung|einscheibenverglasung|\b1-?fach-?verglasung/.test(f) },
   { topic: 'ventilation', value: 'exhaust', test: isExhaust },
-  { topic: 'ventilation', value: 'windows', test: (f) => /ventilation naturelle|aeration naturelle|fensterluftung|freie luftung|naturliche luftung|manuelle luftung/.test(f) },
+  { topic: 'ventilation', value: 'windows', test: (f) => /ventilation\s*:?\s*naturelle|aeration naturelle|fensterluftung|freie luftung|naturliche luftung|manuelle luftung/.test(f) },
   { topic: 'ventilation', value: 'balanced-hr', test: (f) => BALANCED.test(f) && !isExhaust(f) },
   { topic: 'heating', value: 'heat-pump-ground', test: (f) => isGround(f) || /sondes? geotherm/.test(f) },
   // Émission écrite : un plancher chauffant à eau (un plancher chauffant électrique est un générateur ; celui d'une salle
@@ -986,6 +1045,14 @@ const MENTIONS: { topic: ReadSystemMention['topic']; value: string; test: (f: st
 const VENT_DENIABLE = new RegExp(`${VENT_SYSTEM.source}|${BALANCED_WORD.source}`);
 const VENT_FILLER = /\b(?:mecanique|controlee|centralisee|zentrale[nrsm]?|kontrollierte[nrsm]?|mechanische[nrsm]?|luftung|avec|mit)\b/;
 const GLAZING_FILLER = /[a-z-]*verglasung(?:en)?\b|[a-z-]*vitrages?\b|\bfenster\b|\bfenetres?\b|\bisolant\b|\bscheiben\b/;
+/** Nom générique dit avec la chose (« Pas de système double flux », « Kein Dreifachglas », « Pas de verre triple »). */
+const DENIAL_NOUN = /\b(?:systemes?|system|anlagen?|installations?|verres?|type|art)\b|[a-z-]*glas\b/g;
+/** Préposition de lieu ou de destination : ce qui la suit dit OÙ la chose est niée. */
+const PLACE_PREPOSITION = /^(?:dans|au|aux|en|sur|sous|pour|a|chez|cote|vers|devant|derriere|depuis|contre|pres|im|in|am|an|auf|fur|furs|uber|unter|bei|beim|neben|vor|hinter|zum|zur|gegen)$/;
+const PLACE_SKIP = /^(?:le|la|les|l|un|une|ce|cet|cette|ces|tout|toute|tous|toutes|der|die|das|den|dem|des|ein|eine|einem|einer|diesem|dieser|ganzen|gesamten|ganze)$/;
+/** Le projet entier, ou une raison : « dans le logement », « im Projekt », « pour raisons de coût », « aus Kostengründen ». */
+const WHOLE_OR_REASON = /^(?:logements?|maisons?|habitations?|batiments?|immeubles?|projets?|projekte?s?|constructions?|haus|hauses|gebaude|wohnhaus|wohnung(?:en)?|neubau|efh|einfamilienhaus|objekt|bauvorhaben|vorhaben|raisons?|budget[a-z]*|couts?|economies?|prix|kosten[a-z]*|grund|grunden|wunsch|bauherr[a-z]*|clients?|demande)$/;
+const REASON_START = /^(?:aus|wegen|mangels|car|faute|vu|suite|selon|laut|gemass)$/;
 /** Ce qui dit seulement que la chose n'est pas prévue (« Pas de PAC prévue », « Keine Wärmepumpe vorgesehen »). */
 const PLANNED = /\b(?:prevue?s?|vorgesehen|geplant|projetee?s?)\b/;
 /**
@@ -996,10 +1063,41 @@ const PLANNED = /\b(?:prevue?s?|vorgesehen|geplant|projetee?s?)\b/;
  * accessoire, une fonction, ou la chose dans une seule pièce : l'hypothèse reste.
  */
 function deniesOnly(n: string, things: RegExp, also?: RegExp): boolean {
-  if (!things.test(n)) return false;
-  let rest = n.replace(NEGATED_START, ' ').replace(WORDS_OF(things), ' ').replace(WORDS_OF(ABSENT), ' ').replace(WORDS_OF(PLANNED), ' ');
-  if (also) rest = rest.replace(WORDS_OF(also), ' ');
-  return !rest.split(/[^a-z0-9]+/).some((w) => w.length >= 2 && /[a-z]/.test(w) && !FUNCTION_WORD.test(w));
+  const s = n.replace(NEGATED_START, ' ');
+  const m = things.exec(s);
+  if (!m) return false;
+  const strip = (t: string): string => {
+    let r = t.replace(WORDS_OF(things), ' ').replace(WORDS_OF(ABSENT), ' ').replace(WORDS_OF(PLANNED), ' ').replace(CATEGORY, ' ').replace(DENIAL_NOUN, ' ');
+    if (also) r = r.replace(WORDS_OF(also), ' ');
+    return r;
+  };
+  // AVANT la chose : seulement une rubrique ou un lien (« Pas de ventilation à double flux », « Keine Fenster mit
+  // Dreifachverglasung »). Un autre nom (« unité extérieure PAC », « Heizstab in der Wärmepumpe », « reversible
+  // Wärmepumpe ») : c'est lui qui est nié.
+  const head = strip(s.slice(0, m.index));
+  if (head.split(/[^a-z0-9]+/).some((w) => w.length >= 2 && /[a-z]/.test(w) && !FUNCTION_WORD.test(w) && !LINK_WORD.test(w))) return false;
+  // APRÈS la chose : un mot composé (« KWL-Leitungen ») nie autre chose ; un lieu précis (« dans le garage », « im
+  // Keller », « pour la porte de garage », « à l'étage ») limite la négation à ce lieu. Le projet entier ou une raison
+  // (« dans le logement », « im ganzen Haus », « pour raisons de coût », « aus Kostengründen ») la laissent entière.
+  const tail = strip(s.slice(m.index + m[0].length));
+  if (/^\s*-\s*[a-z]{3,}/.test(tail)) return false;
+  const words = tail.split(/[^a-z0-9-]+/).filter(Boolean);
+  // Une raison (« aus Kostengründen », « wegen Budget », « car trop cher ») : la négation reste entière.
+  if (words[0] !== undefined && REASON_START.test(words[0])) return true;
+  // Un adjectif ou un autre mot collé à la chose (« Pas de PAC réversible », « VMC simple flux », « Pas de triple vitrage
+  // partout ») : seule cette variante est niée.
+  if (words[0] !== undefined && words[0].length >= 3 && !PLACE_PREPOSITION.test(words[0]) && !FUNCTION_WORD.test(words[0]) && !WHOLE_OR_REASON.test(words[0])) return false;
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i]!;
+    if (PLACE_PREPOSITION.test(w)) {
+      let j = i + 1;
+      while (j < words.length && PLACE_SKIP.test(words[j]!)) j += 1;
+      const next = words[j];
+      if (next !== undefined && !WHOLE_OR_REASON.test(next)) return false;
+      i = j;
+    } else if (w.length >= 3 && isPartWord(w)) return false;
+  }
+  return true;
 }
 
 /** Vues où un texte ne dit rien du projet (cartouche, photo) ; une légende ou des notes, elles, le disent. */
@@ -1042,7 +1140,7 @@ export function systemMentions(lines: readonly SheetLine[], views: readonly Read
     const f = fold(l.text);
     if (f.length > 120 || f.length < 2) continue;
     if (parseLayer(l.text) || isCompositionHeader(l.text)) continue;
-    if (NOT_PROJECT.test(f)) continue;
+    if (notProject(f)) continue;
     const at = lineCenter(l);
     const view = viewAt(views, l.page, at);
     if (view && NOT_PROJECT_TEXT.includes(view.kind)) continue;

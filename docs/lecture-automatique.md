@@ -186,9 +186,11 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   « Plancher chauffant dans la salle de bains et radiateurs », « Elektro-Direktheizung (Bad + Wohnräume) » nomment
   l'équipement du logement. De même quand la pièce est dite d'abord (« FBH, im Bad zusätzlich E-Heizkörper »,
   « Plancher chauffant ; SdB : radiateur électrique », « Heizkörper (im Bad elektrisch) ») ou que l'émetteur n'est
-  que là (« Heizkörper nur im Bad », « Radiateur électrique uniquement dans la salle de bains »). Un « Öltank » est un
+  que là (« Heizkörper nur im Bad », « Radiateur électrique uniquement dans la salle de bains »), panneau infrarouge
+  ou plancher chauffant électrique compris (« Bad: Infrarotheizung », « Heizkörper; Bad: elektrische
+  Fußbodenheizung »). Un « Öltank » est un
   réservoir, pas une chaudière ; un « Kollektor FBH » est la nourrice d'un plancher chauffant, pas un capteur solaire.
-  Un local en titre laisse lire ce qui suit (« Chaufferie : chaudière à granulés », « Heizraum: Pelletkessel »).
+  Un local en titre laisse lire ce qui suit (« Chaufferie : chaudière à granulés », « Heizraum – Pelletkessel »).
 - *Ce qui est nié ou en option n'est pas du projet* : « Pas de radiateurs », « Radiateurs non prévus », « Plancher
   chauffant en option », « Fußbodenheizung optional », « nicht vorgesehen » : rien n'est lu de la chose niée. La
   négation et l'option ne valent que pour ce qu'elles qualifient : « Chaudière gaz, PV en option », « Gas-Brennwertkessel,
@@ -204,19 +206,33 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   chaudière fioul, radiateurs »), sauf si la ligne dit aussi ce qui vient (« Démontage : chaudière fioul, nouvelle PAC
   air/eau »). L'option dite juste avant « avec » / « mit » ne passe à ce qui suit que si c'est un AUTRE équipement
   (« Gasbrennwertkessel optional mit Solar », « Wärmepumpe Luft/Wasser ggf. mit PV ») ; devant un accessoire de la
-  chose elle-même (« Fußbodenheizung optional mit Einzelraumregelung », « VMC double flux en option avec by-pass »,
-  « Kaminofen optional mit Sichtscheibe »), elle reste sur le nom qui précède.
+  chose elle-même (« Fußbodenheizung optional mit Einzelraumregelung », « Kaminofen optional mit Sichtscheibe »),
+  elle reste sur le nom qui précède. En français l'option suit toujours son nom : « PAC air/eau en option avec
+  géocooling », « Chaudière gaz en option avec ballon solaire » mettent la pompe à chaleur ou la chaudière en option.
+  Un titre d'option peut aussi s'ouvrir par un tiret (« Option - chaudière gaz », « Variante A – chaudière gaz »).
+  L'option RETENUE est le projet (« Option retenue : chaudière gaz », « Variante 1 ausgeführt: Gas-Brennwerttherme »,
+  « Gewählte Variante: Pelletkessel ») ; « Alternative Energien » n'est pas une variante.
 - *La planche nie l'hypothèse elle-même* (« Pas de triple vitrage », « Keine Wärmepumpe », « Pas de plancher
   chauffant », « Sans VMC », « Keine KWL ») : c'est une contradiction. La question est posée en citant la mention, et
   RIEN n'est prérempli (ni lu, ni supposé) pour ce qui est nié ; avec une pompe à chaleur choisie ensuite, le plancher
   chauffant nié n'est plus proposé, et le dossier dit que c'est la planche qui l'écarte. Valent aussi négation : après
-  le nom (« Triple vitrage non prévu », « PAC non prévue », « Fußbodenheizung nicht vorgesehen ») et la réponse d'une
-  liste (« Triple vitrage : non », « Wärmepumpe: nein », « VMC double flux : sans objet »). La négation ne vaut que si
-  elle porte sur la chose ELLE-MÊME, pour tout le projet : « Pas d'unité extérieure PAC en façade principale », « Pas
-  d'appoint électrique sur la PAC », « Keine Kühlung über Wärmepumpe », « Keine reversible Wärmepumpe », « Pas de VMC
-  dans le garage », « Keine FBH im Keller », « Pas de triple vitrage pour la porte de garage », « Garage sans VMC »
-  nient un accessoire, une fonction, ou la chose dans une seule pièce : l'hypothèse reste, sans question (« Maison
-  sans VMC », « PAC air/eau sans plancher chauffant » nient bien pour le projet).
+  le nom (« Triple vitrage non prévu », « non retenu », « PAC non prévue », « Fußbodenheizung nicht vorgesehen ») et
+  la réponse d'une liste, quel que soit le séparateur (« Triple vitrage : non », « Triple vitrage – non », « Triple
+  vitrage (non) », « Triple vitrage = non », « Wärmepumpe: nein », « VMC double flux : sans objet »). La négation ne
+  vaut que si elle porte sur la chose ELLE-MÊME, pour tout le projet. Ce qui la PRÉCÈDE ne peut être qu'une rubrique
+  ou un lien (« Pas de ventilation à double flux », « Pas de système double flux », « Keine Fenster mit
+  Dreifachverglasung », « Pas de ventilation avec récupération de chaleur », « Ventilation : pas de double flux ») :
+  un autre nom (« Pas d'unité extérieure PAC en façade principale », « Pas d'appoint électrique sur la PAC », « Keine
+  Kühlung über Wärmepumpe », « Keine reversible Wärmepumpe ») est ce qui est nié, et l'hypothèse reste. Ce qui la
+  SUIT ne la limite pas quand c'est le projet entier ou une raison (« dans le logement », « dans ce projet », « im
+  ganzen Haus », « im Projekt », « pour raisons de coût », « aus Kostengründen », « car … », « wegen … ») ; un lieu
+  précis (« dans le garage », « im Keller », « à l'étage », « côté rue », « pour la porte de garage »), un mot
+  composé (« KWL-Leitungen ») ou un adjectif collé à la chose (« Pas de PAC réversible », « VMC simple flux : non »)
+  la limitent : l'hypothèse reste, sans question. Après un lieu, même séparé par une virgule, un tiret, une
+  parenthèse ou des deux-points (« Garage sans VMC », « Garage non chauffé, sans VMC », « Keller (ohne
+  Fußbodenheizung) », « Garage : pas de plancher chauffant »), la négation ne vaut que pour ce lieu, et rien n'est
+  lu ; après un équipement ou le bâtiment entier (« PAC air/eau sans plancher chauffant », « Maison sans VMC »), elle
+  vaut pour le projet.
 - *Récupération de chaleur niée* : « KWL ohne WRG », « VMC sans récupération de chaleur » disent une extraction (lue,
   question posée) ; avec un soufflage ET une extraction écrits (« VMC double flux sans récupération de chaleur »,
   « Zu- und Abluftanlage ohne WRG », « VMC DF sans récup. », « Double flux sans échangeur »), ce n'est ni une
@@ -239,7 +255,9 @@ dessinée sur la planche ; dans le doute, l'outil ne lit rien et l'hypothèse re
   AUTRE bâtiment (« Chaudière de l'immeuble voisin », « chaudière gaz du voisin », « maison mitoyenne », « des
   Nachbargebäudes », « Ölkessel des Nachbarn », « Maison voisine : chaudière fioul », « hors projet ») ne dit rien du
   projet ; le voisin comme simple repère (« local voisin de la cuisine », « commune avec la maison voisine », « à 3 m
-  du voisin », « Abstand zum Nachbarn », « zum Nachbargrundstück », « côté voisin ») laisse la ligne au projet. Un
+  du voisin », « rejet éloigné du voisin », « mur du voisin isolé », « Abstand zum Nachbarn », « zum
+  Nachbargrundstück », « côté voisin ») laisse la ligne au projet : « du voisin », « des Nachbarn » ne désignent
+  l'équipement d'un autre que juste après un nom d'équipement. Un
   équipement d'un bâtiment existant à côté (« Bestandsgebäude: Ölkessel », « Altbau: Ölkessel ») est existant : pour
   un projet neuf, ce n'est pas son générateur.
 - *Un appoint n'est pas le générateur* (« d'appoint », « Zusatz- », « Heizstab ») : pas de question « deux
@@ -280,7 +298,7 @@ Une ligne d'équipement est lue jusqu'à 60 caractères ; au-delà, c'est une ph
 chaudière à pellets, ancienne chaudière fioul à démonter », 65 caractères, n'est donc pas lue : limite connue).
 
 Le vocabulaire est fini : une mention qu'il ne sait pas lire laisse l'hypothèse (étiquetée telle), c'est une limite
-annoncée. Toutes les mentions essayées (2237, dont 18 limites connues, visibles comme tests attendus en échec) sont
+annoncée. Toutes les mentions essayées (2969, dont 20 limites connues, visibles comme tests attendus en échec) sont
 gardées dans un corpus figé (`tests/semantics/corpus/mentions.ts`), jugé
 par `tests/engine/corpus-mentions.test.ts` d'après cette règle : une correction de vocabulaire qui casse un cas voisin
 y échoue. Pour les mentions qui nient l'hypothèse, le corpus exige aussi que rien ne soit prérempli.
