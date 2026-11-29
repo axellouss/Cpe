@@ -4,7 +4,7 @@
  */
 import type { Lang, ProjectAnswers } from '../core/types';
 import { ventilationUnitByName } from '../engine/newbuild';
-import { flowRangeOf, VENTILATION_UNITS, type VentilationUnit } from '../engine/ventilation';
+import { flowRangeOf, type VentilationUnit } from '../engine/ventilation';
 import { t } from '../i18n';
 import { luxeebNumber } from './format';
 import './messages';
@@ -48,31 +48,14 @@ export interface FlowOutOfRange {
   text: string;
 }
 
-/** Nom réduit à ses lettres et chiffres, sans accents ni casse : « ComfoAir Q-350 » → « comfoairq350 ». */
-function compact(text: string): string {
-  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
 /**
- * Appareil de la gamme que nomme le projet : le nom exact (moteur), sinon le seul modèle de la gamme écrit dans le
- * texte, quels que soient la casse, les accents, les espaces, traits d'union et mots autour (« VMC double flux Zehnder
- * ComfoAir Q350 », « COMFOAIR Q 350 »). Un modèle suivi d'un autre chiffre (« Q3500 ») n'est pas reconnu ; plusieurs
+ * Appareil de la gamme que nomme le projet : la MÊME règle que le moteur (engine/ventilation
+ * `ventilationUnitNamedIn`, par `ventilationUnitByName`) : « VMC double flux Zehnder ComfoAir Q350 », « COMFOAIR Q 350 »,
+ * « Zehnder Q 350 », « Q350 » seul. Un modèle suivi d'un autre chiffre (« Q3500 ») n'est pas reconnu ; plusieurs
  * modèles nommés : aucun (on ne choisit pas).
  */
 export function unitNamedIn(name: string | null | undefined): VentilationUnit | null {
-  const exact = ventilationUnitByName(name);
-  if (exact || !name) return exact;
-  const text = compact(name);
-  const found = VENTILATION_UNITS.filter((u) => {
-    const model = compact(u.model);
-    let at = text.indexOf(model);
-    while (at >= 0) {
-      if (!/[0-9]/.test(text.charAt(at + model.length))) return true;
-      at = text.indexOf(model, at + 1);
-    }
-    return false;
-  });
-  return found.length === 1 ? found[0]! : null;
+  return ventilationUnitByName(name);
 }
 
 /**

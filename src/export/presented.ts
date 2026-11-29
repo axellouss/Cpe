@@ -11,10 +11,10 @@
  */
 import type { Lang, Project, ProjectAnswers, Sourced, WindowType } from '../core/types';
 import { followNewBuildAssumptions } from '../engine';
-import { precalculatedUw } from '../engine/uvalue';
+import { currentUw as engineCurrentUw } from '../engine/uvalue';
 import { ventilationUnitName } from '../engine/ventilation';
 import { t } from '../i18n';
-import { answerProvenance, inferredAbsence, type AnswerProvenance } from './answers';
+import { answerProvenance, inferredAbsence, isToolGuess, toolGuessText, type AnswerProvenance } from './answers';
 import './messages';
 import { flowOutOfRange, type FlowOutOfRange } from './ventilation-text';
 
@@ -81,6 +81,8 @@ export function answerOrigin(lang: Lang, answers: ProjectAnswers, ...keys: strin
   if (how.from === 'user') text = t(lang, 'export.origin.user');
   else if (keys.some((k) => inferredAbsence(answers, k))) text = t(lang, 'export.dossier.proposed.absence', { source: how.source ?? '' });
   else if (newBuild) text = how.source ?? t(lang, 'export.origin.newBuild');
+  // Supposé par l'outil (« je ne sais pas », valeur d'usage) : jamais « proposé par la lecture ».
+  else if (keys.some((k) => isToolGuess(answers.proposed?.[k]))) text = toolGuessText(lang, how.source ?? '');
   else text = t(lang, 'export.dossier.proposed.source', { source: how.source ?? '' });
   return { how, text };
 }
@@ -88,18 +90,13 @@ export function answerOrigin(lang: Lang, answers: ProjectAnswers, ...keys: strin
 // ───────────────────────────── Uw des fenêtres ─────────────────────────────
 
 /**
- * Uw d'un type de fenêtre tel que les exports le montrent. Un Uw PRÉ-CALCULÉ (le type porte sa géométrie, ses Ug,
- * Uf et Ψ) est refait sur les valeurs actuelles : un Uf effacé ne laisse jamais l'ancien Uw affiché ; s'il ne peut
- * plus être calculé, il manque (« à saisir »). Un Uw saisi tel quel par l'utilisateur est gardé.
+ * Uw d'un type de fenêtre tel que les exports le montrent : la règle du moteur (engine/uvalue `currentUw`). Un Uw
+ * PRÉ-CALCULÉ (marque `precalculated`) est refait sur les valeurs actuelles : un Ug ou un Uf effacé ou changé ne
+ * laisse jamais l'ancien Uw affiché ; s'il ne peut plus être calculé, il manque (« à saisir »). Un Uw lu sur la
+ * planche ou saisi tel quel par l'utilisateur est gardé.
  */
 export function currentUw(w: WindowType): Sourced<number> | null {
-  const pre = precalculatedUw(w);
-  const stored = w.uw;
-  const fresh = pre ? { value: pre.value, from: pre.from, confidence: pre.confidence ?? 0, ...(pre.note ? { note: pre.note } : {}) } : null;
-  if (!stored) return fresh;
-  const isPrecalc = !!w.geometry && (stored.from !== 'user' || /^Pré-calcul/.test(stored.note ?? ''));
-  if (!isPrecalc) return stored;
-  return fresh;
+  return engineCurrentUw(w);
 }
 
 /** Vrai si le Uw d'un type de fenêtre n'est plus calculable (une valeur d'entrée a été effacée). */

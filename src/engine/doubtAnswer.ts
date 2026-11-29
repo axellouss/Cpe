@@ -36,12 +36,15 @@ import type { Doubt, DoubtId } from './doubts';
 import './messages';
 import { heightFromOf, weakest, type OpeningHeights } from './provenance';
 import { doorHypothesis } from './materials';
-import { precalculatedU, precalculatedUw } from './uvalue';
+import { isConfirmedValue, isPrecalculatedUw, precalculatedU, precalculatedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
 import {
   applyNewBuildAssumptions,
   followNewBuildAssumptions,
+  isClearedByUser,
   isNewBuildAssumed,
+  markClearedByUser,
+  unmarkClearedByUser,
   NEW_BUILD_FIELDS,
   NEW_BUILD_IDS,
   NEW_BUILD_MARK,
@@ -195,7 +198,8 @@ function setAnswer<K extends keyof ProjectAnswers>(s: Step, key: K, value: Proje
   a[key] = value;
   const proposed = { ...(a.proposed ?? {}) };
   if (s.mode === 'user') delete proposed[key];
-  else proposed[key] = { confidence: 0, source: hypothesisSource(s.lang) };
+  else proposed[key] = { confidence: 0, source: hypothesisSource(s.lang), tool: true };
+  if (s.mode === 'user') unmarkClearedByUser(a, key);
   if (Object.keys(proposed).length > 0) a.proposed = proposed;
   else delete a.proposed;
 }
@@ -204,13 +208,20 @@ function setAnswer<K extends keyof ProjectAnswers>(s: Step, key: K, value: Proje
  * Valeur SUGGÉRÉE par la carte (et non donnée par l'utilisateur) : posée comme proposition, avec sa confiance et sa
  * source, jamais en provenance utilisateur ; une réponse déjà donnée par l'utilisateur n'est pas écrasée.
  */
-function suggestAnswer<K extends keyof ProjectAnswers>(s: Step, key: K, value: ProjectAnswers[K], confidence: number, source: string): void {
+function suggestAnswer<K extends keyof ProjectAnswers>(s: Step, key: K, value: ProjectAnswers[K], confidence: number, source: string, tool: boolean | 'read' = false): void {
   const a = s.project.answers;
   const current = a[key];
   // Déjà renseignée (par l'utilisateur, ou proposée par la lecture avec sa propre confiance) : gardée telle quelle.
   if (current !== null && current !== undefined && current !== '') return;
+  // Vidée par l'utilisateur : rien n'y revient.
+  if (isClearedByUser(a, key)) return;
   a[key] = value;
-  a.proposed = { ...(a.proposed ?? {}), [key]: { confidence: s.mode === 'user' ? confidence : 0, source } };
+  // `tool` : valeur d'usage supposée par l'outil (pas une lecture) ; elle le reste, étiquetée « hypothèse de l'outil ».
+  // 'read' : tirée de la planche (compositions) ; elle reste « proposée par la lecture », même de confiance nulle.
+  a.proposed = {
+    ...(a.proposed ?? {}),
+    [key]: { confidence: s.mode === 'user' ? confidence : 0, source, ...(tool === true ? { tool: true as const } : tool === 'read' ? { read: true as const } : {}) },
+  };
 }
 
 /** Provenance d'une valeur touchée : 'user', ou hypothèse étiquetée pour « je ne sais pas ». */
@@ -432,18 +443,26 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // Hypothèse de construction neuve (triple vitrage) confirmée : la génération des fenêtres l'est aussi.
     if (isNewBuildAssumed(s.project.answers, 'windowGeneration') && s.project.answers.windowGeneration) setAnswer(s, 'windowGeneration', s.project.answers.windowGeneration);
     const m = s.project.model;
-    const mine = <T>(x: Sourced<T> | null | undefined): Sourced<T> | null | undefined => (x ? { value: x.value, from: 'user' } : x);
+    // Valider confirme les valeurs : une valeur supposée devient « vous » ; une valeur LUE sur la planche reste lue
+    // (« Triple vitrage Uw 0,80 »), confirmée (confiance 1), jamais présentée comme saisie.
+    const mine = <T>(x: Sourced<T> | null | undefined): Sourced<T> | null | undefined =>
+      x ? (x.from === 'plan' ? { value: x.value, from: 'plan', confidence: 1, ...(x.source ? { source: x.source } : {}) } : { value: x.value, from: 'user' }) : x;
     m.windowTypes = m.windowTypes.map((w): WindowType => {
       const next: WindowType = { ...w, g: mine(w.g) ?? null };
       if (w.ug !== undefined) next.ug = mine(w.ug) ?? null;
       if (w.uf !== undefined) next.uf = mine(w.uf) ?? null;
       if (w.psiG !== undefined) next.psiG = mine(w.psiG) ?? null;
       if (w.geometry) next.geometry = { ...w.geometry, frameWidth: { value: w.geometry.frameWidth.value, from: 'user' }, fensterTyp: { value: w.geometry.fensterTyp.value, from: 'user' } };
-      const uw = precalculatedUw(next);
-      if (uw) {
+      // Un Uw lu sur la planche (« Triple vitrage Uw 0,80 ») ou saisi tel quel est confirmé avec SA valeur : jamais
+      // remplacé par un pré-calcul. Seul un Uw pré-calculé est refait sur les valeurs confirmées.
+      const uw = w.uw && !isPrecalculatedUw(w) ? null : precalculatedUw(next);
+      if (w.uw && !isPrecalculatedUw(w)) next.uw = mine(w.uw) ?? null;
+      else if (uw) {
         const { detail: _detail, ...value } = uw;
         next.uw = value;
-      } else if (w.uw) next.uw = { value: w.uw.value, from: 'user' };
+      }
+      // Un Uw pré-calculé avec un Ug ou un Uf qui manque maintenant n'est pas confirmé : il manque (« à saisir »).
+      else if (w.uw) next.uw = null;
       return next;
     });
     m.constructions = m.constructions.map((c) => (c.category === 'door' && c.u ? { ...c, u: { value: c.u.value, from: 'user' } } : c));
@@ -480,6 +499,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
           if (value === null || value === undefined || value === '') {
             const answers = s.project.answers;
             (answers as unknown as Record<string, unknown>)[k] = k === 'ventilationUnit' ? '' : null;
+            // Marque durable : l'outil ne remplira plus ce champ (ni hypothèse, ni valeur d'appareil).
+            markClearedByUser(answers, k);
             if (answers.proposed) {
               const proposed = { ...answers.proposed };
               delete proposed[k];
@@ -547,11 +568,11 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // données, elles restent des hypothèses (confiance 0) à confirmer dans le dossier.
     const usual = t(s.lang, 'doubt.suggested.source');
     if (g === 'heat-pump-air' || g === 'heat-pump-ground') {
-      suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual);
-      suggestAnswer(s, 'emissionTemps', '35/28', 0, usual);
+      suggestAnswer(s, 'heatEmission', 'floor-heating', 0, usual, true);
+      suggestAnswer(s, 'emissionTemps', '35/28', 0, usual, true);
     }
-    suggestAnswer(s, 'hotWater', 'with-heating', 0, usual);
-    suggestAnswer(s, 'hotWaterStorageInside', true, 0, usual);
+    suggestAnswer(s, 'hotWater', 'with-heating', 0, usual, true);
+    suggestAnswer(s, 'hotWaterStorageInside', true, 0, usual, true);
     return true;
   },
 
@@ -562,7 +583,7 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // Construction lourde : béton ou maçonnerie lus dans les compositions.
     const heavy = s.project.model.constructions.some((c) => (c.layers ?? []).some((l) => ['beton', 'beton-arme', 'bloc-beton', 'brique', 'silico-calcaire'].includes(l.material ?? '')));
     // Lue dans les compositions, pas donnée par l'utilisateur : une proposition, avec la confiance d'une source.
-    if (heavy) suggestAnswer(s, 'thermalMass', 'heavy', CONFIDENCE_SINGLE_SOURCE, t(s.lang, 'doubt.suggested.compositions'));
+    if (heavy) suggestAnswer(s, 'thermalMass', 'heavy', CONFIDENCE_SINGLE_SOURCE, t(s.lang, 'doubt.suggested.compositions'), 'read');
     return true;
   },
 
@@ -746,7 +767,7 @@ export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingM
     })),
   };
   const next = withExpertWindowTypes(reset, lang);
-  const confirmed = (w: WindowType | undefined): w is WindowType => !!w && (w.ug?.from === 'user' || w.uw?.from === 'user');
+  const confirmed = (w: WindowType | undefined): w is WindowType => !!w && (isConfirmedValue(w.ug) || isConfirmedValue(w.uw));
   const carried = new Map<string, WindowType>(); // nouveau type → ancien type confirmé d'une de ses baies
   for (const st of next.storeys) {
     for (const o of st.openings) {
@@ -785,7 +806,8 @@ export function retypeExpertWindows(model: BuildingModel, lang: Lang): BuildingM
       if (!old) return w;
       const out: WindowType = { ...old, id: w.id, name: w.name };
       if (w.geometry) out.geometry = { ...w.geometry, ...(old.geometry ? { frameWidth: old.geometry.frameWidth, fensterTyp: old.geometry.fensterTyp, panes: old.geometry.panes } : {}) };
-      const uw = precalculatedUw(out);
+      // Un Uw lu ou saisi tel quel est gardé ; seul un Uw pré-calculé est refait sur la nouvelle géométrie.
+      const uw = old.uw?.from === 'plan' || old.uw?.from === 'user' ? null : precalculatedUw(out);
       if (uw) {
         const { detail: _detail, ...value } = uw;
         out.uw = value;

@@ -221,7 +221,8 @@ describe('contradictions lues sur la planche : la question est posée, avec ce q
 
   it.each([
     ['planche_A1_archicad', 'ug', 1.1, 'Ug = 1,1 W/m²K', /Ug 1,10/],
-    ['planche_A2_de_titres_dessus', 'uw', 0.9, 'Uw = 0,90', /Uw 0,90/],
+    // Un Uw compatible avec un triple vitrage (0,90) le confirme désormais : seul un Uw qui en sort le contredit.
+    ['planche_A2_de_titres_dessus', 'uw', 1.4, 'Uw = 1,40', /Uw 1,40/],
   ] as const)('valeur écrite %s : %s', (name, value, number, raw, text) => {
     const { d } = contradicted('windows', name, (doc) => writeOnPlan(doc, { topic: 'glazing', value, number, raw }));
     expect(d.contradiction).toMatch(text);

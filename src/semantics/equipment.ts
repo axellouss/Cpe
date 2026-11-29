@@ -82,15 +82,36 @@ const GENERATOR_ROOM = /chaufferie|local (?:de la |du |de )?(?:chaudiere|chauffa
 const SUPPLY_WORD = /compteur|raccordement|branchement|arrivee|conduite|coffret|vanne|zahler|anschluss|leitung|absperr/;
 const GAS_COMPOUND = /\bgas-?(?:heizung|heizkessel|kessel|therme|wandtherme|brennwert\w*|brenner|zentralheizung)|\berdgas-?heizung/;
 const GAS_WORD = /\bgaz\b|\bgas\b|\berdgas\b/;
-const OIL = /mazout|fioul|heizol|heizoel|\boe?l-?(?:heizung|kessel|brennwert\w*|tank|feuerung)/;
+const OIL = /mazout|fioul|chaudiere (?:au )?fuel|heizol|heizoel|\boe?l[- ]?(?:heizung|kessel|heizkessel|brennwert\w*|tank|feuerung)/;
 const PELLET_STOVE = /poele a (?:granules|pellets)|pellet-?ofen|pelletkaminofen/;
 const MAIN_HEATING = /chauffage principal|generateur principal|hauptheizung|haupterzeuger/;
 const PELLETS = /pellet|granules|plaquettes (?:forestieres|de bois)|hackschnitzel/;
 const WOOD = /chaudiere (?:a |au )?(?:bois|buches)|chauffage (?:au )?bois|holz-?(?:heizung|kessel|vergaser)|stuckholz|scheitholz/;
 const DISTRICT = /reseau de chaleur|chauffage urbain|fernwarme|nahwarme|warmenetz/;
 const BOILER = /chaudiere|heizkessel|kessel\b|brennwert|\btherme\b|kombitherme|wandtherme/;
-/** Générateur existant qui part (« Chaudière existante à démonter », « Kessel Abbruch ») : pas celui du projet. */
-const REMOVED = /a (?:demonter|deposer|demolir|supprimer|enlever|retirer)|demontee?s?\b|deposee?s?\b|\babbruch|abzubrechen|ruckbau|zuruckgebaut|zu entfernen|wird entfernt|entfallt/;
+/**
+ * Équipement qui part (« Chaudière existante à démonter », « Dépose chaudière », « Kessel Abbruch », « Kessel
+ * rückbauen ») : pas celui du projet, quel que soit le bâtiment.
+ */
+const REMOVED =
+  /a (?:demonter|deposer|demolir|supprimer|enlever|retirer|remplacer)|demontee?s?\b|deposee?s?\b|\bdepose\b|\bdemontage\b|\bdemolition\b|\babbruch|abzubrechen|\babbau(?:en)?\b|ruckbau|ruckzubauen|zuruckgebaut|entfernen|wird entfernt|entfallt|demontiert/;
+/**
+ * Équipement EXISTANT (« Chaudière existante », « Kessel Bestand », « bestehende Gasheizung ») : celui du bâtiment
+ * existant. Il compte pour un bâtiment existant ; pour un projet NEUF, ce n'est pas son générateur (engine/newbuild).
+ */
+const EXISTING = /\bexistante?s?\b|\bbestand\b|\bbestehende?[nrsm]?\b|\bvorhandene?[nrsm]?\b/;
+/** Équipement existant qu'on GARDE (« Chaudière existante conservée », « Kessel bleibt ») : il fait partie du projet. */
+const KEPT = /\bconservee?s?\b|\bmaintenue?s?\b|\bgardee?s?\b|\bbleibt\b|\bbleiben\b|\bbeibehalten\b|\bweiter genutzt\b/;
+/**
+ * Remplacement : « Menuiseries à remplacer par double vitrage », « Kessel ersetzen durch Wärmepumpe » : ce qui suit
+ * « par » / « durch » est le NOUVEL élément, celui du projet.
+ */
+const REPLACED_BY = /(?:a remplacer|remplacee?s?|a changer|zu ersetzen|ersetzen|ersetzt)\s+(?:par|durch)\s+/;
+/** « Kessel durch Wärmepumpe ersetzen » : le nouvel élément est entre « durch » et « ersetzen ». */
+const REPLACED_BY_DE = /\bdurch\s+(.+?)\s+(?:zu\s+)?ersetz\w*/;
+/** Préposition (et article, et nom) devant le mot « existant » : il qualifie un AUTRE nom (« au conduit existant »). */
+const PREP_BEFORE =
+  /\b(?:sur|au|aux|du|des|dans|contre|avec|sous|vers|pres du|le long du|an|am|ans|auf|mit|zum|zur|im|in|vom|von|uber|unter|neben|bei|beim)\s+(?:(?:le|la|les|l'|un|une|der|die|das|den|dem|des|einen|einem|einer)\s+)?(?:(\S+)\s+)?$/;
 
 type Found = { kind: EquipmentKind; generator?: HeatGenerator };
 
@@ -142,6 +163,8 @@ const EQUIP: { kind: EquipmentKind; re: RegExp }[] = [
  * « PAC + chaudière gaz »), sinon un générateur, sinon le premier autre équipement reconnu.
  */
 function equipmentOf(f: string): Found[] {
+  // Un équipement qui part (« Ballon à déposer », « PAC existante à démonter ») n'est pas celui du projet.
+  if (REMOVED.test(f)) return [];
   if (HPWH.test(f)) return [{ kind: 'hot-water-tank' }];
   const hp = heatPumpOf(f);
   const other = otherGenerator(f);
@@ -151,6 +174,98 @@ function equipmentOf(f: string): Found[] {
   return rule ? [{ kind: rule.kind }] : [];
 }
 
+/** Mot (replié) qui nomme un équipement ou un générateur. */
+function isEquipmentWord(w: string): boolean {
+  return GENERATOR_WORD.test(w) || HEAT_PUMP.test(w) || equipmentOf(w).length > 0;
+}
+
+/**
+ * Vrai si le mot « existant » (« bestehend », « vorhanden », « Bestand ») d'un morceau replié qualifie l'équipement
+ * lui-même (« Chaudière gaz existante », « Kessel Bestand », « bestehende Gasheizung ») et non un autre nom
+ * (« raccordée au conduit existant », « sur mur existant », « an bestehenden Kamin »). Un équipement existant qu'on
+ * garde (« conservée », « bleibt ») n'est pas écarté : il fait partie du projet.
+ */
+function existingQualifiesEquipment(f: string): boolean {
+  const m = EXISTING.exec(f);
+  if (!m || KEPT.test(f)) return false;
+  const p = PREP_BEFORE.exec(f.slice(0, m.index));
+  if (!p) return true;
+  // « au conduit existant » : l'adjectif suit son nom (français) ; ce nom n'est pas un équipement.
+  if (p[1]) return isEquipmentWord(p[1]);
+  // « an bestehenden Kamin » : l'adjectif précède son nom (allemand) ; il qualifie le mot suivant.
+  const after = f.slice(m.index + m[0].length).trim().split(/\s+/)[0] ?? '';
+  return after !== '' && isEquipmentWord(after);
+}
+
+/** Morceaux d'une ligne (texte brut) : séparés par virgule, point-virgule, parenthèses, « + », « et », « und »… */
+// Une virgule décimale (« Ug 1,1 ») ne sépare rien.
+const CLAUSE_SPLIT = /(?<!\d),|,(?!\d)|[;()[\]+]|\s[/–-]\s|\s(?:et|und|puis|sowie)\s/i;
+const WORDS_OF = (re: RegExp): RegExp => new RegExp(re.source, 'g');
+/** Vrai si un morceau n'est qu'une qualification (« Bestand », « démontage », « conservée ») : il vaut pour le précédent. */
+function qualifierOnly(f: string): boolean {
+  const rest = f
+    .replace(WORDS_OF(REMOVED), ' ')
+    .replace(WORDS_OF(EXISTING), ' ')
+    .replace(WORDS_OF(KEPT), ' ')
+    .replace(/\b(?:a|au|de|la|le|les|du|zu|wird|werden|ist|sind|alte?[nrsm]?|ancien(?:ne)?s?|actuel(?:le)?s?)\b/g, ' ');
+  return !/[a-z]{3,}/.test(rest);
+}
+
+/** Ce qu'une ligne dit du PROJET : son texte sans les éléments qui partent, et si l'équipement restant est existant. */
+interface ProjectPart {
+  /** Texte replié de ce qui reste (la ligne repliée telle quelle quand rien ne part). */
+  f: string;
+  /** Texte brut de ce qui reste (la ligne telle quelle quand rien ne part). */
+  raw: string;
+  /** Vrai si un équipement restant est dit existant (et non conservé). */
+  existing: boolean;
+}
+
+/**
+ * Sépare une ligne en morceaux et écarte ceux qui partent (« PAC air/eau, chaudière existante à démonter » → « PAC
+ * air/eau » ; « Menuiseries à remplacer par double vitrage » → « double vitrage »). Un morceau qui n'est qu'une
+ * qualification (« (Bestand) », « - démontage ») vaut pour le morceau précédent. Seul ce qui part est écarté : une
+ * mention de vitrage ou un générateur neuf écrit sur la même ligne reste lu.
+ */
+function projectPart(text: string): ProjectPart {
+  type Seg = { raw: string; f: string; removed: boolean; existing: boolean; kept: boolean };
+  const segs: Seg[] = [];
+  let replaced = false;
+  for (const piece of text.split(CLAUSE_SPLIT)) {
+    let raw = (piece ?? '').trim();
+    if (!raw) continue;
+    let f = fold(raw);
+    const by = REPLACED_BY.exec(f);
+    const de = by ? null : REPLACED_BY_DE.exec(f);
+    if (by) {
+      // Le nouvel élément : la fin du morceau (même nombre de mots sur le texte brut).
+      f = f.slice(by.index + by[0].length).trim();
+      raw = raw.split(/\s+/).slice(-f.split(/\s+/).length).join(' ');
+      replaced = true;
+    } else if (de) {
+      const start = f.slice(0, de.index).split(/\s+/).filter(Boolean).length + 1;
+      f = de[1]!.trim();
+      raw = raw.split(/\s+/).slice(start, start + f.split(/\s+/).length).join(' ');
+      replaced = true;
+    }
+    const kept = KEPT.test(f);
+    const seg: Seg = { raw, f, removed: REMOVED.test(f), existing: existingQualifiesEquipment(f), kept };
+    const prev = segs[segs.length - 1];
+    if (prev && qualifierOnly(f)) {
+      // « Gaskessel (Bestand) », « Chaudière fioul - démontage », « Chaudière existante (conservée) ».
+      prev.removed ||= seg.removed;
+      prev.kept ||= kept;
+      prev.existing = (prev.existing || EXISTING.test(f)) && !prev.kept;
+      continue;
+    }
+    segs.push(seg);
+  }
+  const left = segs.filter((s) => !s.removed);
+  const existing = left.some((s) => s.existing && !s.kept && equipmentOf(s.f).length > 0);
+  if (!replaced && left.length === segs.length) return { f: fold(text), raw: text, existing };
+  return { f: left.map((s) => s.f).join(', '), raw: left.map((s) => s.raw).join(', '), existing };
+}
+
 /** Vues où un mot n'est pas un équipement dessiné (cartouche, tableau, légende, notes). */
 const NOT_DRAWING: readonly string[] = ['title-block', 'table', 'legend', 'photo'];
 
@@ -158,11 +273,12 @@ const NOT_DRAWING: readonly string[] = ['title-block', 'table', 'legend', 'photo
 export function equipmentMentions(lines: readonly SheetLine[], views: readonly ReadView[]): ReadEquipment[] {
   const out: ReadEquipment[] = [];
   for (const l of lines) {
-    const f = fold(l.text);
-    if (f.length > 60) continue; // une phrase de mentions générales n'est pas un équipement
+    if (fold(l.text).length > 60) continue; // une phrase de mentions générales n'est pas un équipement
     // Une couche de paroi (« Hinterlüftung », « Isolation ») ou un titre de composition n'est pas un équipement.
     if (parseLayer(l.text) || isCompositionHeader(l.text)) continue;
-    const found = equipmentOf(f);
+    // Ce qui part (« chaudière existante à démonter ») est écarté ; le reste de la ligne compte.
+    const part = projectPart(l.text);
+    const found = equipmentOf(part.f);
     if (found.length === 0) continue;
     const at = lineCenter(l);
     const view = viewAt(views, l.page, at);
@@ -173,7 +289,8 @@ export function equipmentMentions(lines: readonly SheetLine[], views: readonly R
       // Emprise rétrécie d'un demi-point : un texte posé sur le mur extérieur reste dedans.
       outside = !inBox(b, at, -0.5);
     }
-    for (const e of found) out.push({ kind: e.kind, raw: l.text, viewId: view?.id ?? null, outside, page: l.page, at, ...(e.generator ? { generator: e.generator } : {}) });
+    const existing = part.existing;
+    for (const e of found) out.push({ kind: e.kind, raw: l.text, viewId: view?.id ?? null, outside, page: l.page, at, ...(e.generator ? { generator: e.generator } : {}), ...(existing ? { existing: true as const } : {}) });
   }
   return out;
 }
@@ -188,9 +305,19 @@ export function generatorOfEquipment(e: Pick<ReadEquipment, 'kind' | 'generator'
   return byKind[e.kind] ?? null;
 }
 
-/** Chauffe-eau électrique écrit sur une ligne repliée (un chauffe-eau au gaz n'en est pas un). */
-const ELECTRIC_WATER =
-  /(?:chauffe[- ]eau|ballon|boiler|cumulus|\becs\b|eau chaude)(?:\s+\S+)?\s+electrique|chauffe[- ]eau instantane|\bcumulus\b|elektro-?(?:boiler|speicher|warmwasser\w*|durchlauf\w*)|\be-boiler\b|durchlauferhitzer|elektrische[rn]?\s+(?:warmwasser)?speicher|untertischspeicher|(?:boiler|warmwasserspeicher|speicher|warmwasserbereiter)\s+(?:\S+\s+){0,2}elektrisch\b/;
+/**
+ * Chauffe-eau électrique écrit sur une ligne repliée (un chauffe-eau au gaz n'en est pas un). L'adjectif doit
+ * qualifier le ballon : entre les deux, rien qu'un mot du ballon (« ECS », « sanitaire ») ou sa contenance (« 200 l ») ;
+ * jamais un autre nom (« Ballon ECS, tableau électrique », « Ballon ECS / local élec. »), ni suivi d'un autre nom
+ * (« Boiler, Elektr. Verteiler »).
+ */
+const WATER_BETWEEN = String.raw`(?:[\s(),:/-]+(?:ecs|sanitaire|\d+(?:[.,]\d+)?\s*(?:l|litres?|liter)?\b|l\b|litres?\b|liter\b))*[\s(),:/-]+`;
+const OTHER_ELECTRIC_NOUN = String.raw`(?![\s.,:-]*(?:tableau|coffret|armoire|local|compteur|panneau|installation|reseau|verteil|unterverteil|hauptverteil|schrank|anschluss|install|zahler|raum|leitung|kasten))`;
+const ELECTRIC_WATER = new RegExp(
+  String.raw`(?:chauffe[- ]eau|ballon|boiler|cumulus|\becs\b|eau chaude)${WATER_BETWEEN}(?:electrique|elec\b)${OTHER_ELECTRIC_NOUN}` +
+    String.raw`|chauffe[- ]eau instantane|\bcumulus\b|elektro-?(?:boiler|speicher|warmwasser\w*|durchlauf\w*)|\be-boiler\b|durchlauferhitzer|elektrische[rnsm]?\s+(?:warmwasser)?(?:speicher|boiler|bereiter)|untertischspeicher` +
+    String.raw`|(?:boiler|warmwasserspeicher|speicher|warmwasserbereiter)${WATER_BETWEEN}(?:elektrisch\b|elektr\b)${OTHER_ELECTRIC_NOUN}`,
+);
 
 /** Vrai si la ligne (texte brut) désigne un chauffe-eau électrique. */
 export function isElectricWaterHeater(text: string): boolean {
@@ -306,7 +433,7 @@ function isExhaust(f: string): boolean {
  * Fabricants (ou gammes) qui ne font que de la ventilation, au nom sans autre sens courant : leur nom suivi d'un
  * modèle chiffré (« Vallox MV 350 », « Pluggit Avent P310 ») désigne un appareil.
  */
-const VENT_ONLY_MAKERS = /\b(vallox|pluggit|vitovent|aldes|maico|komfovent|systemair|swegon|lunos|blauberg|comfoair|comfod)\b/;
+const VENT_ONLY_MAKERS = /\b(vallox|pluggit|vitovent|aldes|maico|komfovent|systemair|swegon|lunos|blauberg|comfoair|comfod|comfospot|recovair|logavent)\b/;
 /**
  * Fabricants de ventilation dont le nom est aussi un prénom, un nom de famille, de rue ou d'entreprise (« Paul »,
  * « Helios », « Brink ») : leur nom et un chiffre ne suffisent jamais ; il faut un mot de ventilation ou une de leurs
@@ -316,7 +443,13 @@ const NAME_MAKERS = /\b(paul|helios|brink|renson|ostberg)\b/;
 const NAME_MAKER_RANGES = /\b(novus|focus|climos|atmos|flair|renovent|endura)\b/;
 /** Fabricants qui font aussi des pompes à chaleur ou des radiateurs : il faut un mot de ventilation ou un modèle connu. */
 const MIXED_MAKERS = /\b(zehnder|stiebel|nilan|dantherm|viessmann|vaillant|buderus|wolf)\b/;
-const VENT_WORD = /\bvmc\b|ventilation|double[- ]flux|luftung|\bkwl\b|\bwrg\b|comfoair|comfod|recuperateur/;
+/**
+ * Gammes de ventilation de ces fabricants, au nom trop court ou trop courant pour valoir seul : avec leur fabricant
+ * seulement (« Wolf CWL-300 », « Dantherm HCV 400 », « Nilan Comfort 300 », « Stiebel Eltron LWZ 5 », appareil de
+ * ventilation à pompe à chaleur intégrée).
+ */
+const MIXED_RANGES = /\bwolf\b.*\bcwl\b|\bdantherm\b.*\bhcv\b|\bnilan\b.*\bcomfort\b|\bstiebel\b.*\blwz\b|\bzehnder\b.*\bcomfo(?:air|d|spot)\b/;
+const VENT_WORD = /\bvmc\b|ventilation|double[- ]flux|luftung|\bkwl\b|\bwrg\b|comfoair|comfod|comfospot|recovair|logavent|recuperateur/;
 /** Modèles de pompes à chaleur courants : jamais un appareil de ventilation. */
 const HEAT_PUMP_MODEL = /\bwp[lfec]\b|arotherm|altherma|vitocal|logatherm|aquarea|ecodan|flexotherm|warmepumpe|pompe a chaleur|\bpac\b|\bwp\b/;
 /** Adresse (rue, route, place…) : un nom de rue suivi d'un numéro n'est jamais un appareil. */
@@ -332,7 +465,7 @@ function modelAfter(f: string, maker: RegExp): boolean {
 /** Ligne repliée qui nomme un appareil de ventilation (fabricant et modèle chiffré). */
 function namesVentilationUnit(f: string): boolean {
   if (!/\d/.test(f)) return false;
-  const ventWord = VENT_WORD.test(f);
+  const ventWord = VENT_WORD.test(f) || MIXED_RANGES.test(f);
   if (HEAT_PUMP_MODEL.test(f) && !ventWord) return false;
   if (ADDRESS.test(f) && !ventWord) return false;
   if (VENT_ONLY_MAKERS.test(f)) return modelAfter(f, VENT_ONLY_MAKERS);
@@ -373,7 +506,9 @@ export function writtenGlazingValue(text: string): { kind: 'ug' | 'uw'; value: n
   const unit = /^\s*w\s*\/\s*\(?\s*m\s*(?:²|2)\s*\.?\s*k/.test(rest);
   if (!unit && /^\s*m\b/.test(rest)) return null; // « 2,45 m » : une hauteur
   // « UG » en capitales (Untergeschoss, « Fenster UG 1,20 », « LH UG: 2,45 ») : un Ug seulement avec son unité.
-  if (m[1] === 'G' && !unit) return null;
+  // Avec « -Wert » (« UG-Wert: 0,6 »), seulement une valeur de vitrage plausible : « UG Wert 2,45 » ou « LH UG-Wert
+  // 2,45 » restent une hauteur de sous-sol (un Ug au-delà de 1,6 sans unité n'est pas lu).
+  if (m[1] === 'G' && !unit && !(/-\s*wert/i.test(m[0]) && value <= 1.6)) return null;
   const glazingWord = /vitrage|fenetre|menuiserie|chassis|verglasung|fenster|\bglas/.test(f);
   if (!(m[2] || unit || glazingWord || /wert|value|valeur/i.test(m[0]))) return null;
   // Niveau ou hauteur d'étage sur la ligne, sans unité de vitrage : un sous-sol, pas un Ug.
@@ -395,11 +530,16 @@ export function systemMentions(lines: readonly SheetLine[], views: readonly Read
     const at = lineCenter(l);
     const view = viewAt(views, l.page, at);
     if (view && NOT_PROJECT_TEXT.includes(view.kind)) continue;
+    // Ce qui part (« Double vitrage à déposer », « Lüftungsgerät Abbruch ») ne dit rien du projet ; le reste de la
+    // ligne, si (« Menuiseries à remplacer par double vitrage » : double vitrage).
+    const part = projectPart(l.text);
+    const p = part.f;
+    if (p.length < 2) continue;
     const base = { raw: l.text.trim(), viewId: view?.id ?? null, page: l.page, at };
-    for (const m of MENTIONS) if (m.test(f)) out.push({ topic: m.topic, value: m.value, ...base });
-    const written = writtenGlazingValue(l.text);
+    for (const m of MENTIONS) if (m.test(p)) out.push({ topic: m.topic, value: m.value, ...base });
+    const written = writtenGlazingValue(part.raw);
     if (written) out.push({ topic: 'glazing', value: written.kind, number: written.value, ...base });
-    if (namesVentilationUnit(f)) out.push({ topic: 'ventilation', value: 'unit', ...base });
+    if (namesVentilationUnit(p)) out.push({ topic: 'ventilation', value: 'unit', ...base });
   }
   return out;
 }

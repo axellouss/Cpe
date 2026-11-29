@@ -21,17 +21,16 @@ import { formatNumber, registerMessages, t, type Dictionary } from '../i18n';
 import { GENERATOR_KINDS, generatorOfEquipment, isElectricWaterHeater, writtenHeatPumpType } from '../semantics/equipment';
 import { fold } from '../semantics/labels';
 import { deriveSheets } from './derive';
-import { WINDOW_USAGE } from './materials';
 import { precalculatedUw } from './uvalue';
 import {
   AIR_VOLUME_HEIGHT,
   MIN_AIR_CHANGE,
   VENTILATION_HOURS_PER_DAY,
-  VENTILATION_UNITS,
   designAirFlow,
   flowRangeOf,
   pickVentilationUnit,
   ventilationUnitName,
+  ventilationUnitNamedIn,
   type VentilationUnit,
 } from './ventilation';
 
@@ -202,6 +201,20 @@ export const NEW_BUILD_FIELDS: Readonly<Record<NewBuildId, readonly (keyof Proje
   ventilation: ['ventilation', 'ventilationUnit', 'ventilationFlow', 'heatRecovery', 'fanPower', 'airtightness'],
 };
 
+/**
+ * Seuils de RECONNAISSANCE (W/(m²K)) d'une valeur écrite compatible avec un triple vitrage — pas des valeurs
+ * réglementaires, et jamais posés dans le CPE : seule la valeur écrite l'est. Ordres de grandeur courants : un
+ * triple vitrage a un Ug d'environ 0,5 à 0,8 ; le meilleur double vitrage (argon, couche basse émissivité) ne descend
+ * guère sous 1,0 ; une fenêtre à triple vitrage a un Uw d'environ 0,7 à 1,0 (jusque vers 1,3 avec un cadre
+ * métallique), une fenêtre à double vitrage rarement moins de 1,1. Seuls : Ug ≤ 0,8 et Uw ≤ 0,9, que n'atteint pas
+ * un double vitrage ; avec « triple vitrage » écrit, Ug ≤ 1,0 et Uw ≤ 1,3. Au-delà, ou dans la zone où un bon double
+ * vitrage est possible, la question est posée (on ne tranche pas un doute).
+ */
+const GLAZING_COMPATIBLE = {
+  ug: { alone: 0.8, withTriple: 1.0 },
+  uw: { alone: 0.9, withTriple: 1.3 },
+} as const;
+
 const HPWH = /chauffe[- ]eau thermodynamique|ballon thermodynamique|warmwasser-?warmepumpe|brauchwasser-?warmepumpe/;
 const ELECTRIC_TANK = /electrique|elektro|durchlauf/;
 
@@ -223,16 +236,8 @@ function atText(views: readonly ReadView[], viewId: string | null, lang: Lang): 
  * modèle (« Zehnder Q350 »).
  */
 export function unitInText(text: string): VentilationUnit | null {
-  const f = fold(text);
-  const flat = f.replace(/[\s_-]+/g, '');
-  return (
-    VENTILATION_UNITS.find((u) => {
-      const model = fold(u.model).replace(/[\s_-]+/g, '');
-      if (flat.includes(model)) return true;
-      const code = /^([a-z]+)(\d+)$/.exec(fold(u.model).split(/\s+/).pop() ?? '');
-      return !!code && f.includes(fold(u.maker)) && new RegExp(`(?:^|[^a-z0-9])${code[1]}\\s?-?${code[2]}(?![0-9])`).test(f);
-    }) ?? null
-  );
+  // La même règle que pour un nom saisi, sauf le code seul : sur une planche, « Q350 » seul n'est pas un appareil.
+  return ventilationUnitNamedIn(text, { bareCode: false });
 }
 
 /** Source des valeurs d'un appareil, dans la langue demandée (la gamme la note en français). */
@@ -247,14 +252,12 @@ export function unitSourceText(unit: VentilationUnit, lang: Lang): string {
  * CONVENTION (moteur, interface, dossier, fichier de projet) : `answers.ventilationUnit` porte le NOM AFFICHÉ de
  * l'appareil (« Zehnder ComfoAir Q350 »), ou le nom libre d'un autre appareil tel que l'expert l'a écrit. C'est ce
  * que le dossier montre et ce que l'expert reporte dans LuxEeB-Tool. Pour rouvrir un projet écrit autrement, la
- * lecture accepte aussi l'identifiant de la gamme (« zehnder-comfoair-q350 ») et ignore la casse et les espaces en
- * trop, ainsi que le modèle sans le fabricant (« ComfoAir Q450 »). null : autre appareil (hors de la gamme) ou rien.
+ * lecture accepte aussi toute autre forme d'un nom de la gamme (identifiant, modèle sans le fabricant, « Zehnder Q 350 »,
+ * « Q350 » seul, casse, accents, traits d'union : engine/ventilation `ventilationUnitNamedIn`, la règle unique que
+ * suivent aussi les exports). null : autre appareil (hors de la gamme) ou rien.
  */
 export function ventilationUnitByName(name: string | null | undefined): VentilationUnit | null {
-  const d = (name ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
-  if (!d) return null;
-  // Le modèle seul (« ComfoAir Q450 ») désigne aussi l'appareil de la gamme.
-  return VENTILATION_UNITS.find((u) => u.id === d || ventilationUnitName(u).toLowerCase() === d || u.model.toLowerCase() === d) ?? null;
+  return ventilationUnitNamedIn(name);
 }
 
 /**
@@ -265,7 +268,9 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
   const out: NewBuildFindings = { windows: empty(), heating: empty(), ventilation: empty() };
   if (!reading) return out;
   const views = reading.views ?? [];
-  const eq = reading.equipment ?? [];
+  // Un équipement EXISTANT (« Chaudière existante », « Kessel Bestand ») n'est pas celui d'un projet neuf.
+  const eq = (reading.equipment ?? []).filter((e) => e.existing !== true);
+  const writtenGenerators = (reading.equipment ?? []).some((e) => GENERATOR_KINDS.includes(e.kind));
   const mentions: readonly ReadSystemMention[] = reading.systemMentions ?? [];
   const at = (m: { viewId: string | null }): string => atText(views, m.viewId, lang);
   const where = (m: { at: Vec2; page: number }): NewBuildWhere => boxAt(m.at, m.page);
@@ -281,12 +286,15 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       first ??= m;
       f.plan.windowGeneration = 'double-lowe';
     }
+    const triples = of('glazing', 'triple');
     for (const m of mentions.filter((x) => x.topic === 'glazing' && (x.value === 'ug' || x.value === 'uw') && x.number !== undefined)) {
-      // Ug écrit égal à la valeur d'usage : il la confirme ; tout autre Ug, ou un Uw écrit, est à reprendre.
+      // Une valeur écrite est la valeur, lue. Elle ne contredit le triple vitrage que si elle en sort manifestement
+      // (seuils de reconnaissance : GLAZING_COMPATIBLE) ; « Triple vitrage Uw 0,80 » le confirme.
       const kind = m.value as 'ug' | 'uw';
       f.written ??= {};
       f.written[kind] ??= { value: m.number!, raw: m.raw };
-      if (m.value === 'ug' && Math.abs(m.number! - WINDOW_USAGE.ug) < 1e-6) continue;
+      const withTriple = triples.some((x) => x.raw === m.raw) || (triples.length > 0 && of('glazing', 'double').length === 0);
+      if (m.number! <= GLAZING_COMPATIBLE[kind][withTriple ? 'withTriple' : 'alone']) continue;
       reasons.push(t(lang, m.value === 'ug' ? 'newbuild.contra.ug' : 'newbuild.contra.uw', { raw: m.raw, at: at(m), value: formatNumber(m.number!, 2) }));
       first ??= m;
     }
@@ -294,7 +302,7 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
       f.contradiction = [...new Set(reasons)].join(' ');
       f.where = where(first!);
     } else {
-      const ok = [...of('glazing', 'triple'), ...mentions.filter((x) => x.topic === 'glazing' && x.value === 'ug')];
+      const ok = [...triples, ...mentions.filter((x) => x.topic === 'glazing' && (x.value === 'ug' || x.value === 'uw') && x.number !== undefined)];
       const m = ok[0];
       if (m) {
         f.confirmation = { what: t(lang, 'newbuild.confirm.mention', { raw: m.raw, at: at(m) }), confidence: 0.7 };
@@ -330,7 +338,7 @@ export function analyzeNewBuild(reading: SheetReading | undefined, sheets: reado
     // « Chaudière » sans combustible à côté de « Chaudière gaz » : la même chaudière.
     if (claims.some((c) => c.generator !== null && c.generator !== 'heat-pump-ground')) for (let i = claims.length - 1; i >= 0; i--) if (claims[i]!.generator === null) claims.splice(i, 1);
     // Lecture sans équipements (texte non classé) : la proposition de la lecture vaut mention.
-    if (claims.length === 0 && gen && gen.value !== 'heat-pump-air' && !gen.value.startsWith('heat-pump')) claims.push({ generator: gen.value, raw: '', m: { at: { x: 0, y: 0 }, page: 0, viewId: null } });
+    if (claims.length === 0 && !writtenGenerators && gen && gen.value !== 'heat-pump-air' && !gen.value.startsWith('heat-pump')) claims.push({ generator: gen.value, raw: '', m: { at: { x: 0, y: 0 }, page: 0, viewId: null } });
     // Deux générateurs DIFFÉRENTS écrits (une pompe à chaleur air/eau et une chaudière, ou deux chaudières) : un vrai
     // doute, rien n'est proposé ; une pompe à chaleur sans type avec des sondes, c'est une pompe sol/eau.
     const two = claims.length >= 2 || (claims.length === 1 && (airPump !== undefined || (compatible.length > 0 && claims[0]!.generator !== 'heat-pump-ground')));
@@ -506,6 +514,31 @@ export function newBuildApplied(a: ProjectAnswers, id: NewBuildId): boolean {
   return true;
 }
 
+/**
+ * Vrai si l'utilisateur a lui-même VIDÉ cette réponse et qu'elle est encore vide : l'outil ne la remplit plus
+ * (`answers.clearedByUser`). Un appareil vidé porte aussi la désignation '' (convention d'avant la marque).
+ */
+export function isClearedByUser(a: Pick<ProjectAnswers, 'clearedByUser'>, key: string): boolean {
+  const v = (a as unknown as Record<string, unknown>)[key];
+  if (v !== null && v !== undefined && v !== '') return false;
+  return (a.clearedByUser ?? []).includes(key) || (key === 'ventilationUnit' && v === '');
+}
+
+/** Note que l'utilisateur a vidé ces réponses (marque durable, gardée dans le fichier de projet). Modifie `a`. */
+export function markClearedByUser(a: ProjectAnswers, ...keys: string[]): void {
+  const list = new Set(a.clearedByUser ?? []);
+  for (const k of keys) list.add(k);
+  if (list.size > 0) a.clearedByUser = [...list];
+}
+
+/** Retire la marque « vidé par l'utilisateur » (il a donné une valeur). Modifie `a`. */
+export function unmarkClearedByUser(a: ProjectAnswers, ...keys: string[]): void {
+  if (!a.clearedByUser) return;
+  const list = a.clearedByUser.filter((k) => !keys.includes(k));
+  if (list.length > 0) a.clearedByUser = list;
+  else delete a.clearedByUser;
+}
+
 /** Réponses posées par une hypothèse ou lues sur la planche, que le dossier et les cartes réutilisent. */
 interface Put {
   <K extends keyof ProjectAnswers>(key: K, value: ProjectAnswers[K] | null | undefined, how: ProposedAnswer): void;
@@ -513,7 +546,8 @@ interface Put {
 
 function writer(answers: ProjectAnswers): Put {
   return (key, value, how) => {
-    if (value === null || value === undefined || confirmedValue(answers, key)) return;
+    // Une valeur saisie, ou vidée par l'utilisateur, n'est jamais remplacée ni remplie de nouveau.
+    if (value === null || value === undefined || confirmedValue(answers, key) || isClearedByUser(answers, key)) return;
     answers[key] = value as never;
     answers.proposed = { ...(answers.proposed ?? {}), [key]: how };
   };
@@ -564,14 +598,22 @@ export function applyNewBuildAssumptions(project: Project, reading: SheetReading
       // Pas un triple vitrage : ses valeurs d'usage (Ug, g, Ψg) quittent les fenêtres ; un Ug ou un Uw écrit est la
       // valeur, lue sur la planche. Le cadre (Uf, largeur) et les portes restent des hypothèses à vérifier.
       model = glazingFromPlan(model, f.written, lang);
-    } else put('windowGeneration', 'triple', hypothesis(f, f.confirmation?.confidence ?? 0));
+    } else {
+      put('windowGeneration', 'triple', hypothesis(f, f.confirmation?.confidence ?? 0));
+      // Ug ou Uw écrits compatibles avec le triple vitrage : la valeur écrite est la valeur, lue ; le reste (Uf, g,
+      // Ψg, cadre) reste une hypothèse.
+      model = writtenGlazingOnTriple(model, f.written, lang);
+    }
   }
 
   // ── Chauffage et eau chaude ──
   if (!resolved.heating) {
     const f = findings.heating;
     const base = hypothesis(f);
-    const otherGenerator = readOther('heatGenerator', 'heat-pump-air');
+    // Un générateur que la lecture propose d'après un équipement EXISTANT seulement (« Kessel Bestand ») ne contredit
+    // pas l'hypothèse d'un projet neuf : c'est celui du bâtiment existant.
+    const fromExistingOnly = (reading?.equipment ?? []).some((e) => GENERATOR_KINDS.includes(e.kind)) && (reading?.equipment ?? []).every((e) => !GENERATOR_KINDS.includes(e.kind) || e.existing === true);
+    const otherGenerator = readOther('heatGenerator', 'heat-pump-air') && !fromExistingOnly;
     const otherWater = readOther('hotWater', 'with-heating');
     // La planche ne contredit que l'eau chaude ou le ballon : le générateur et l'émission gardent leur hypothèse.
     const partial = !!f.contradiction && f.scope === 'hot-water' && !otherGenerator;
@@ -674,6 +716,33 @@ export function glazingFromPlan(model: BuildingModel, written: NewBuildFinding['
   return changed ? { ...model, windowTypes, constructions } : model;
 }
 
+/**
+ * Triple vitrage retenu, Ug ou Uw écrits sur la planche (compatibles) : chaque type de fenêtre prend la valeur
+ * écrite à la place de la valeur d'usage, lue (provenance 'plan') ; le Uw pré-calculé est refait avec le Ug écrit,
+ * sauf si un Uw est écrit. Les autres valeurs d'usage (Uf, g, Ψg, cadre) restent des hypothèses. Une valeur lue ou
+ * saisie n'est jamais touchée. Rend le même modèle quand rien ne change.
+ */
+export function writtenGlazingOnTriple(model: BuildingModel, written: NewBuildFinding['written'], lang: Lang): BuildingModel {
+  if (!written?.ug && !written?.uw) return model;
+  const read = (w: { value: number; raw: string }): Sourced<number> => ({ value: w.value, from: 'plan', confidence: 0.6, source: t(lang, 'newbuild.source.ugPlan', { raw: w.raw }) });
+  let changed = false;
+  const windowTypes = model.windowTypes.map((w): WindowType => {
+    const next: WindowType = { ...w };
+    if (written.ug && isUsageValue(w.ug)) next.ug = read(written.ug);
+    if (written.uw && w.uw?.from !== 'user' && w.uw?.from !== 'plan') next.uw = read(written.uw);
+    else if (next.ug !== w.ug && w.uw?.from !== 'user' && w.uw?.from !== 'plan') {
+      const uw = precalculatedUw(next);
+      if (uw) {
+        const { detail: _detail, ...value } = uw;
+        next.uw = value;
+      } else next.uw = null;
+    }
+    if (next.ug !== w.ug || next.uw !== w.uw) changed = true;
+    return next;
+  });
+  return changed ? { ...model, windowTypes } : model;
+}
+
 // ───────────────────────────── Appareil de ventilation ─────────────────────────────
 
 /** D'où vient l'appareil : choisi par l'outil (« auto »), écrit sur la planche (« named »), choisi par l'utilisateur. */
@@ -767,7 +836,8 @@ export function settleVentilationAnswer(project: Project, touched: ReadonlySet<V
   ] as const) {
     if (touched.has(k)) continue;
     const mine = a[k] !== null && a[k] !== undefined && !a.proposed![k];
-    if (mine) continue;
+    // Saisi, ou vidé par l'utilisateur (même lors d'une réponse précédente) : rien n'y revient.
+    if (mine || isClearedByUser(a, k)) continue;
     if (unit && value !== undefined && isNew) {
       a[k] = value;
       a.proposed![k] = { confidence: 0, source: unitValuesSource(unit, flow, lang, origin), assumption: NEW_BUILD_MARK };
@@ -794,7 +864,8 @@ export function followNewBuildAssumptions(project: Project, lang: Lang): Project
   const an = netArea(project, lang);
   const flow = designAirFlow(an);
   if (!(flow > 0)) return project;
-  const unitFollows = a.ventilationUnit === null || a.ventilationUnit === undefined || isNewBuildAssumed(a, 'ventilationUnit');
+  // Un appareil vidé par l'utilisateur ne revient pas : il ne suit plus le débit.
+  const unitFollows = ((a.ventilationUnit === null || a.ventilationUnit === undefined) && !isClearedByUser(a, 'ventilationUnit')) || isNewBuildAssumed(a, 'ventilationUnit');
   const current = ventilationUnitByName(a.ventilationUnit);
   const next = unitFollows ? pickVentilationUnit(flow) : current;
   if (flow === a.ventilationFlow && (next?.id ?? null) === (current?.id ?? null)) return project;
@@ -806,6 +877,10 @@ export function followNewBuildAssumptions(project: Project, lang: Lang): Project
     const cleared = new Set<string>();
     for (const key of ['ventilationUnit', 'heatRecovery', 'fanPower'] as const) {
       // Gardé : une valeur saisie, ou un rendement vidé par l'utilisateur pour l'appareil présent.
+      if (isClearedByUser(a, key)) {
+        cleared.add(key);
+        continue;
+      }
       if (!isNewBuildAssumed(a, key) && ((a[key] !== null && a[key] !== undefined) || (key !== 'ventilationUnit' && a.ventilationUnit))) {
         if (a[key] === null || a[key] === undefined) cleared.add(key);
         continue;

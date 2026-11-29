@@ -65,6 +65,12 @@ export interface Sourced<T> {
    * déclarée du produit ». Jamais une valeur réglementaire inventée.
    */
   source?: string;
+  /**
+   * true : valeur PRÉ-CALCULÉE par l'outil à partir d'autres valeurs (Uw d'une fenêtre, tiré de ses Ug, Uf, Ψg et de
+   * sa géométrie) : elle ne vaut que pour ces valeurs-là, et se refait quand l'une d'elles change ou manque. Absent :
+   * valeur donnée telle quelle (lue, saisie) ou fichier plus ancien.
+   */
+  precalculated?: true;
 }
 
 // ───────────────────────────── Plans lus ─────────────────────────────
@@ -498,6 +504,17 @@ export interface ProposedAnswer {
    * ballon dans le volume chauffé, ventilation double flux par défaut ; engine/newbuild). Absent : autre proposition.
    */
   assumption?: 'new-build';
+  /**
+   * true : valeur SUPPOSÉE par l'outil hors de la règle de construction neuve (réponse « je ne sais pas », valeur
+   * d'usage proposée avec une réponse, comme l'émission d'une pompe à chaleur) : ni lue sur la planche, ni saisie.
+   * Absent : lecture (ou fichier plus ancien : une proposition de confiance nulle y vaut aussi hypothèse de l'outil).
+   */
+  tool?: true;
+  /**
+   * true : proposition tirée de la PLANCHE, même de confiance nulle (« je ne sais pas » laisse la masse thermique lue
+   * dans les compositions) : « proposé par la lecture », jamais « hypothèse de l'outil ».
+   */
+  read?: true;
 }
 
 export interface ProjectAnswers {
@@ -571,6 +588,12 @@ export interface ProjectAnswers {
    * une réponse ordinaire. Absent = aucune.
    */
   settledAssumptions?: string[];
+  /**
+   * Réponses que l'utilisateur a lui-même VIDÉES (« ventilationUnit », « heatRecovery »…) : tant qu'elles restent
+   * vides, l'outil ne les remplit plus jamais (ni hypothèse, ni valeur d'un appareil), à l'écran, dans les exports ni
+   * après réouverture. Une valeur donnée ensuite par l'utilisateur l'emporte. Absent = aucune.
+   */
+  clearedByUser?: string[];
 }
 
 

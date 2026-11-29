@@ -86,3 +86,41 @@ export function flowRangeOf(unit: Pick<VentilationUnit, 'minFlow' | 'maxFlow'>, 
   if (flow < unit.minFlow) return 'below';
   return flow > unit.maxFlow ? 'above' : 'within';
 }
+
+/** Texte réduit pour comparer des noms : minuscules, sans accents (« ComfoAir Q-350 » → « comfoair q-350 »). */
+function foldName(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/**
+ * Appareil de la gamme que nomme un texte (désignation saisie, nom enregistré, ligne de la planche), quelle qu'en
+ * soit la forme : nom affiché (« Zehnder ComfoAir Q350 »), identifiant (« zehnder-comfoair-q350 »), modèle seul
+ * (« comfoair q450 »), fabricant et code (« Zehnder Q 350 »), code seul quand il est tout le texte (« Q350 »), avec
+ * des mots autour (« VMC double flux Zehnder ComfoAir Q350 »), sans tenir compte de la casse, des accents, des
+ * espaces ni des traits d'union. Un code suivi d'un autre chiffre (« Q3500 ») ne compte pas ; un code sans le
+ * fabricant ni le nom de gamme, au milieu d'autres mots (« Brink Q350 »), non plus ; deux appareils de la gamme
+ * nommés : aucun (on ne choisit pas). `bareCode: false` : le code seul ne suffit pas (ligne d'une planche).
+ * UNE seule règle pour le moteur, l'interface et les exports. null : aucun appareil de la gamme.
+ */
+export function ventilationUnitNamedIn(text: string | null | undefined, options: { bareCode?: boolean } = {}): VentilationUnit | null {
+  const f = foldName(text ?? '').trim();
+  const flat = f.replace(/[^a-z0-9]/g, '');
+  if (!flat) return null;
+  const bareCode = options.bareCode ?? true;
+  // Variante d'un modèle (« ComfoAir Q350 ERV », enthalpique ; « Q350 TR ») : un autre certificat, que le catalogue
+  // n'a pas. Ses valeurs ne sont jamais celles du modèle de base : aucun appareil de la gamme (« à saisir »).
+  if (/[a-z][\s_-]?\d{3}[\s_-]*(?:erv|tr)(?![a-z0-9])|enthalp/.test(f)) return null;
+  const found = VENTILATION_UNITS.filter((u) => {
+    if (flat === u.id.replace(/[^a-z0-9]/g, '')) return true;
+    const model = foldName(u.model).replace(/[^a-z0-9]/g, '');
+    for (let at = flat.indexOf(model); at >= 0; at = flat.indexOf(model, at + 1)) if (!/[0-9]/.test(flat.charAt(at + model.length))) return true;
+    // Code du modèle (« q350 ») : avec le fabricant ou le nom de la gamme, ou tout seul.
+    const words = foldName(u.model).split(/\s+/);
+    const code = /^([a-z]+)(\d+)$/.exec(words[words.length - 1] ?? '');
+    if (!code) return false;
+    if (!new RegExp(`(?:^|[^a-z0-9])${code[1]}[\\s_-]?${code[2]}(?![0-9])`).test(f)) return false;
+    const range = words.slice(0, -1).join('');
+    return flat.includes(foldName(u.maker).replace(/[^a-z0-9]/g, '')) || (range !== '' && flat.includes(range)) || (bareCode && flat === `${code[1]}${code[2]}`);
+  });
+  return found.length === 1 ? found[0]! : null;
+}

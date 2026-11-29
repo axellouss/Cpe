@@ -91,7 +91,7 @@ export { FINDING_CODES, countedKey, countedText, findingText, type FindingCode }
 export { weakest } from './provenance';
 // Dossier CPE : ordre « expert », hauteurs d'enveloppe, pré-calcul U / Uw, matériaux, doutes.
 export { envelopeHeights, facadeViewsFromReading, withExpertWindowTypes, type EnvelopeHeights } from './derive';
-export { computeU, computeUw, precalculatedU, precalculatedUw, proposeFensterTyp, type UResult, type UwResult } from './uvalue';
+export { computeU, computeUw, currentUw, isConfirmedValue, isPrecalculatedUw, precalculatedU, precalculatedUw, proposeFensterTyp, type UResult, type UwResult } from './uvalue';
 export {
   MATERIAL_LIBRARY,
   constructionFromComposition,
@@ -132,8 +132,11 @@ export {
   analyzeNewBuild,
   applyNewBuildAssumptions,
   followNewBuildAssumptions,
+  isClearedByUser,
   isNewBuildAssumed,
+  markClearedByUser,
   newBuildApplied,
+  unmarkClearedByUser,
   NEW_BUILD_FIELDS,
   NEW_BUILD_IDS,
   NEW_BUILD_MARK,
@@ -160,6 +163,7 @@ export {
   pickVentilationUnit,
   ventilationUnitById,
   ventilationUnitName,
+  ventilationUnitNamedIn,
   type FlowRange,
   type VentilationUnit,
 } from './ventilation';

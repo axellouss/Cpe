@@ -28,7 +28,7 @@ import { constructionFromComposition, dominantInsulation, isEnvelopeComposition 
 import { countedText } from './messages';
 import { partyEvidence, readsDetached } from './party';
 import { heightFromOf, type OpeningHeights } from './provenance';
-import { computeU } from './uvalue';
+import { computeU, isConfirmedValue } from './uvalue';
 import { analyzeNewBuild, isNewBuildAssumed, newBuildApplied, NEW_BUILD_IDS, unitSourceText, ventilationRangeWarning, ventilationUnitByName, type NewBuildFinding, type NewBuildFindings, type NewBuildId } from './newbuild';
 import { designAirFlow, VENTILATION_HOURS_PER_DAY, VENTILATION_UNITS } from './ventilation';
 
@@ -951,7 +951,8 @@ const COLLECTORS: Record<DoubtId, Collector> = {
     const model = ctx.project.model;
     const types = model.windowTypes;
     const doors = model.constructions.filter((c) => c.category === 'door');
-    const typeOk = (w: (typeof types)[number]): boolean => w.uw?.from === 'user' || [w.ug, w.uf, w.psiG].every((x) => x?.from === 'user');
+    // Confirmée : saisie, ou lue et validée (la carte validée garde « lu » à une valeur écrite sur la planche).
+    const typeOk = (w: (typeof types)[number]): boolean => isConfirmedValue(w.uw) || [w.ug, w.uf, w.psiG].every(isConfirmedValue);
     const used = new Set(ctx.derived.envelope.map((r) => r.windowTypeId).filter((x): x is string => x !== null));
     const relevant = types.filter((w) => used.size === 0 || used.has(w.id));
     if (!ctx.nb?.confirmed && relevant.length > 0 && relevant.every(typeOk) && doors.every((d) => d.u?.from === 'user')) return ANSWERED;

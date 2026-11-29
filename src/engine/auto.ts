@@ -71,6 +71,7 @@ import { countedText } from './messages';
 import { isUnconfirmed, type OpeningHeights } from './provenance';
 import { basementSheetIds, createStorey, modelFromDocument, orderSheetsBottomUp, pickRoomArea } from './storey';
 import { proposeHeatedOutline } from './heatedOutline';
+import { isConfirmedValue } from './uvalue';
 import { partyEvidence, readsDetached } from './party';
 
 export { applyDoubtAnswer, DOUBT_CONFIRM, DOUBT_UNKNOWN, type DoubtAnswerContext, type VentilationCardAnswer } from './doubtAnswer';
@@ -191,7 +192,7 @@ export function buildAutoProject(doc: PlanDocument, base: Project, lang: Lang): 
   if (base.model.manualRows.length > 0) model.manualRows = base.model.manualRows.map((m) => ({ ...m }));
 
   let withTypes = withExpertWindowTypes(model, lang);
-  const confirmedTypes = base.model.windowTypes.filter((w) => w.uw?.from === 'user' || [w.ug, w.uf, w.psiG].every((x) => x?.from === 'user'));
+  const confirmedTypes = base.model.windowTypes.filter((w) => isConfirmedValue(w.uw) || [w.ug, w.uf, w.psiG].every(isConfirmedValue));
   if (confirmedTypes.length > 0) {
     withTypes = {
       ...withTypes,

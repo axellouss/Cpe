@@ -240,6 +240,8 @@ function readSourced<T>(valueReader: Reader<T>): Reader<Sourced<T>> {
     if (doubt !== undefined) sourced.doubt = doubt;
     const source = optional(o, 'source', path, asString);
     if (source !== undefined) sourced.source = source;
+    // Valeur pré-calculée (Uw) : la marque est gardée, pour la refaire quand ses entrées changent.
+    if (o.precalculated === true) sourced.precalculated = true;
     return sourced;
   };
 }
@@ -350,6 +352,10 @@ const readProposal: Reader<ProposedAnswer> = (value, path) => {
   const out: ProposedAnswer = { confidence: field(o, 'confidence', path, asNumber), source: field(o, 'source', path, asString) };
   // Hypothèse de construction neuve (champ facultatif) : gardée, pour qu'elle reste une hypothèse à la reprise.
   if (o.assumption === 'new-build') out.assumption = 'new-build';
+  // Hypothèse de l'outil (« je ne sais pas », valeur d'usage) : gardée, pour ne jamais devenir une lecture à la reprise.
+  if (o.tool === true) out.tool = true;
+  // Proposition tirée de la planche, même de confiance nulle : gardée, pour rester « proposée par la lecture ».
+  if (o.read === true) out.read = true;
   return out;
 };
 
@@ -590,6 +596,8 @@ const readAnswers: Reader<ProjectAnswers> = (value, path) => {
   extra('readSettled', listOf(asString));
   // Hypothèses de construction neuve tranchées depuis leur carte : elles restent modifiables à la reprise.
   extra('settledAssumptions', listOf(asString));
+  // Réponses vidées par l'utilisateur : l'outil ne les remplit plus, aussi à la reprise.
+  extra('clearedByUser', listOf(asString));
   return answers;
 };
 

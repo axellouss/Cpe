@@ -198,11 +198,51 @@ export function precalculatedUw(w: Pick<WindowType, 'geometry' | 'ug' | 'uf' | '
   const parts = [w.ug, w.uf, w.psiG, g.frameWidth, g.fensterTyp];
   return {
     value: Math.round(r.uw * 100) / 100,
-    from: weakest('calc', ...parts.map((p) => p.from)),
+    // Un pré-calcul n'est jamais « lu » : un Ug écrit sur la planche n'y écrit pas le Uw (calcul, ou hypothèse si une
+    // des valeurs en est une).
+    from: weakest('calc', ...parts.map((p) => (p.from === 'plan' ? 'calc' : p.from))),
     confidence: Math.min(...parts.map((p) => p.confidence ?? 1)),
-    note: 'Pré-calcul EN ISO 10077-1 — LuxEeB-Tool fait foi',
+    note: UW_PRECALC_NOTE,
+    precalculated: true,
     detail: r,
   };
+}
+
+/**
+ * Vrai si une valeur de menuiserie est CONFIRMÉE : saisie par l'utilisateur, ou lue sur la planche et validée (une
+ * carte validée garde « lu » à une valeur écrite, avec la confiance 1 ; une valeur lue non validée a 0,6).
+ */
+export function isConfirmedValue(x: Pick<Sourced<unknown>, 'from' | 'confidence'> | null | undefined): boolean {
+  return x?.from === 'user' || (x?.from === 'plan' && (x.confidence ?? 0) >= 0.85);
+}
+
+/** Note d'un Uw pré-calculé (écrite telle quelle dans les fichiers enregistrés avant la marque `precalculated`). */
+const UW_PRECALC_NOTE = 'Pré-calcul EN ISO 10077-1 — LuxEeB-Tool fait foi';
+
+/**
+ * Vrai si le Uw enregistré d'un type de fenêtre est un PRÉ-CALCUL de l'outil (marque `precalculated`), et non une
+ * valeur lue sur la planche ou saisie telle quelle. Fichier plus ancien, sans la marque : la note du pré-calcul, ou un
+ * Uw ni lu ni saisi sur un type qui porte sa géométrie.
+ */
+export function isPrecalculatedUw(w: Pick<WindowType, 'geometry' | 'uw'>): boolean {
+  const s = w.uw;
+  if (!s) return false;
+  if (s.precalculated === true) return true;
+  if (s.note === UW_PRECALC_NOTE) return true;
+  return !!w.geometry && s.from !== 'user' && s.from !== 'plan';
+}
+
+/**
+ * Uw d'un type de fenêtre tel qu'il vaut MAINTENANT : un Uw pré-calculé est refait sur les Ug, Uf, Ψg et la géométrie
+ * actuels (un Ug ou un Uf vidé ou changé ne laisse jamais l'ancien Uw) ; s'il ne peut plus être calculé, il manque
+ * (null, « à saisir »). Un Uw lu ou saisi tel quel est gardé. Fonction pure.
+ */
+export function currentUw(w: Pick<WindowType, 'geometry' | 'ug' | 'uf' | 'psiG' | 'uw'>): Sourced<number> | null {
+  if (!isPrecalculatedUw(w)) return w.uw;
+  const pre = precalculatedUw(w);
+  if (!pre) return null;
+  const { detail: _detail, ...value } = pre;
+  return value;
 }
 
 // ───────────────────────────── Contrôle global (pas un bilan) ─────────────────────────────

@@ -64,7 +64,29 @@ export function answerProvenance(answers: ProjectAnswers, ...keys: string[]): An
   const assumed = hows.some((h) => h.assumption === 'new-build');
   // Absence déduite (« pas de panneaux » faute d'en voir) : rien n'est écrit sur la planche, c'est une hypothèse.
   if (keys.some((k) => inferredAbsence(answers, k))) return { from: 'default', confidence: 0, source: weakest.source };
-  return { from: assumed || !(weakest.confidence > 0) ? 'default' : 'plan', confidence: weakest.confidence, source: weakest.source };
+  // Supposé par l'outil (« je ne sais pas », valeur d'usage) : une hypothèse, jamais une lecture.
+  const tool = hows.some((h) => isToolGuess(h));
+  // Une proposition de la planche marquée `read` reste une lecture, même de confiance nulle (« je ne sais pas »).
+  const read = weakest.confidence > 0 || weakest.read === true;
+  return { from: assumed || tool || !read ? 'default' : 'plan', confidence: weakest.confidence, source: weakest.source };
+}
+
+/**
+ * Vrai pour une proposition SUPPOSÉE par l'outil hors de la règle de construction neuve : réponse « je ne sais
+ * pas », valeur d'usage posée avec une réponse (émission d'une pompe à chaleur…). Marquée `tool` ; dans un fichier
+ * plus ancien, toute proposition de confiance nulle sans marque de construction neuve (une lecture a toujours une
+ * confiance). Ce n'est jamais « proposé par la lecture ».
+ */
+export function isToolGuess(how: ProposedAnswer | undefined): boolean {
+  if (!how || how.assumption === 'new-build') return false;
+  if (how.read === true) return false;
+  return how.tool === true || !(how.confidence > 0);
+}
+
+/** Source d'une hypothèse de l'outil : « Hypothèse de l'outil, non confirmée (…) », sans répéter le début. */
+export function toolGuessText(lang: Lang, source: string): string {
+  const own = t(lang, 'export.dossier.proposed.toolPrefix');
+  return source.trim().startsWith(own) ? source : t(lang, 'export.dossier.proposed.tool', { source });
 }
 
 /**

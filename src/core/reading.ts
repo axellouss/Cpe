@@ -264,6 +264,11 @@ export interface ReadEquipment {
    * (« Chaudière », « PAC » sans type) ou ce n'est pas un générateur (ballon, ventilation).
    */
   generator?: HeatGenerator;
+  /**
+   * true : la mention dit l'équipement EXISTANT (« Chaudière existante », « Kessel Bestand ») : celui du bâtiment
+   * existant, jamais le générateur d'un projet neuf. Absent : rien ne le dit.
+   */
+  existing?: true;
 }
 
 /**

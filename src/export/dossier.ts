@@ -41,7 +41,7 @@ import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
 import { computeU, meanU } from '../engine/uvalue';
 import { t } from '../i18n';
-import { answerProvenance, enumText, inferredAbsence, integerText, yesNoText } from './answers';
+import { answerProvenance, enumText, inferredAbsence, integerText, isToolGuess, toolGuessText, yesNoText } from './answers';
 import { cleanText, excelSafeText, luxeebNumber, luxeebOrientation, luxeebUValue } from './format';
 import './messages';
 import { luxeebEnvelopeRows } from './paste';
@@ -473,13 +473,17 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
       key: `proposed:${key}`,
       sheet: PROPOSED_SHEET[key] ?? 'general',
       text: `${label}${sep}${answerLabel(lang, key, value)}${key === 'ventilationUnit' && outOfRange ? ` (${outOfRange.text})` : ''}`,
+      // « Proposé par la lecture » / « Lu, mais peu sûr » : seulement ce qui vient de la planche. Une réponse « je ne
+      // sais pas » ou une valeur d'usage posée avec une réponse est une hypothèse de l'outil.
       source: newBuild
         ? how.source
         : absence
           ? t(lang, 'export.dossier.proposed.absence', { source: how.source })
-          : how.confidence > 0
-          ? t(lang, 'export.dossier.proposed.weak', { pct: String(Math.round(how.confidence * 100)), source: how.source })
-          : t(lang, 'export.dossier.proposed.source', { source: how.source }),
+          : isToolGuess(how)
+            ? toolGuessText(lang, how.source)
+            : how.confidence > 0
+              ? t(lang, 'export.dossier.proposed.weak', { pct: String(Math.round(how.confidence * 100)), source: how.source })
+              : t(lang, 'export.dossier.proposed.source', { source: how.source }),
       ...(newBuild ? { group: 'new-build' as const } : {}),
     });
   }

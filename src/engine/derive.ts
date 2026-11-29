@@ -70,6 +70,7 @@ import { unheatedRoomsBeside, unheatedRoomsInsideOutline } from './heatedOutline
 import { isUnconfirmed, weakest } from './provenance';
 import { computePitchedRoof, isEavesEdge, type PitchedRoof, type RoofSlope } from './roof';
 import { netAreaOf, type NetArea } from './storey';
+import { currentUw } from './uvalue';
 import { CONFIDENCE_SINGLE_SOURCE, type ElevationSide, type ReadComposition, type ReadLevels, type SheetReading } from '../core/reading';
 import type { FacadeView } from '../core/cpe';
 import { DEFAULT_WINDOW_TYPE_ID, DOOR_ANNEX_ID } from './defaults';
@@ -963,7 +964,11 @@ export function deriveSheets(project: Project, lang: Lang): LuxeebSheets {
       count: e.count,
       typicalWidth: typical.w,
       typicalHeight: typical.h,
-      uw: e.type.uw ? { ...e.type.uw } : null,
+      // Uw pré-calculé refait sur les valeurs actuelles (un Ug ou un Uf vidé ou changé ne laisse pas l'ancien Uw).
+      uw: (() => {
+        const uw = currentUw(e.type);
+        return uw ? { ...uw } : null;
+      })(),
       g: e.type.g ? { ...e.type.g } : null,
     };
   });
