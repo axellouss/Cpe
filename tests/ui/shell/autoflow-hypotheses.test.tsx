@@ -296,8 +296,12 @@ describe.each([
     expect(all('newbuild-edit')).toHaveLength(3);
     expect(q('trust', entry('windows')).getAttribute('data-trust')).toBe('assumption');
     expect(q('trust', entry('heating')).getAttribute('data-trust')).toBe('assumption');
-    expect(q('trust', entry('ventilation')).getAttribute('data-trust')).toBe('user');
+    // Seuls l'appareil, son rendement et sa puissance ont été saisis : le débit (qui suit An) et l'étanchéité, non
+    // touchés, restent des hypothèses — l'entrée reste donc « hypothèse », avec exactement ces deux valeurs.
+    expect(q('trust', entry('ventilation')).getAttribute('data-trust')).toBe('assumption');
     expect(entry('ventilation').textContent).toContain('Centrale Exemple 200');
+    expect(all('assumption', entry('ventilation'))).toHaveLength(2);
+    expect(all('assumption', entry('ventilation')).map((x) => x.textContent ?? '').join(' ')).not.toMatch(/Centrale|85|0,3/);
     // Les valeurs supposées du groupe viennent du dossier du moteur, chacune une fois, jamais aussi par feuille.
     const listed = all('assumption').map((x) => x.textContent ?? '');
     expect(new Set(listed).size).toBe(listed.length);
@@ -309,8 +313,6 @@ describe.each([
     // Un seul compte : le titre du pli = le dossier du moteur = la somme des pastilles des feuilles.
     const title = q('dossier-assumptions').querySelector('summary')!.textContent!;
     expect(Number(title.replace(/\D+/g, ''))).toBe(dossierCount(m));
-    // Rien de la ventilation ne reste supposé (appareil libre), et la planche reste celle d'avant.
-    expect(all('assumption', entry('ventilation'))).toHaveLength(0);
 
     // « Modifier » depuis le dossier : la boîte s'ouvre par-dessus, on revient au dossier.
     await click(q('newbuild-edit', entry('windows')));
@@ -453,13 +455,19 @@ describe('correction faite dans l’éditeur de plan', () => {
     await click('undo');
     expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(before);
 
-    // Ventilation confirmée par l'expert : elle ne suit plus An.
+    // « Enregistrer » sans toucher au débit : il reste une hypothèse et suit encore An (seul ce que l'expert change
+    // devient « vous »). Un débit SAISI, lui, ne suit plus An.
     await click(q('field-assumption', field('ventilation')));
     await click(saveButton());
-    const confirmed = selectProject(m.store.getState()).answers.ventilationFlow;
-    const st = selectProject(m.store.getState()).model.storeys[0]!;
+    let st = selectProject(m.store.getState()).model.storeys[0]!;
     act(() => m.store.getState().storeyChanged({ ...st, rooms: st.rooms.map((r) => ({ ...r, area: { ...r.area, value: r.area.value * 2 } })) }));
-    expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(confirmed);
+    expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(expectedVentilation(m).flow);
+    await click(q('field-assumption', field('ventilation')));
+    await type(q('vent-flow'), '150');
+    await click(saveButton());
+    st = selectProject(m.store.getState()).model.storeys[0]!;
+    act(() => m.store.getState().storeyChanged({ ...st, rooms: st.rooms.map((r) => ({ ...r, area: { ...r.area, value: r.area.value * 2 } })) }));
+    expect(selectProject(m.store.getState()).answers.ventilationFlow).toBe(150);
   });
 });
 
@@ -612,11 +620,14 @@ describe('bâtiment existant (vrai moteur) : comme avant', () => {
     expect(q('doubt-card').getAttribute('data-doubt')).toBe('ventilation');
     expect(has('vent-units')).toBe(false);
     await pick(choice('vent-kind', 'balanced-hr'));
-    // Saisie comme avant : un grand débit ou un rendement au-delà de la gamme n'est pas refusé.
+    // Un grand débit n'est pas refusé (pas de gamme pour un bâtiment existant). Un rendement de 100 % ou plus, lui,
+    // est physiquement impossible : refusé ici aussi (avant : accepté).
     await type(q('vent-flow'), '6000');
     await type(q('vent-recovery'), '120');
     expect(has('vent-flow-invalid')).toBe(false);
-    expect(has('vent-recovery-invalid')).toBe(false);
+    expect(has('vent-recovery-invalid')).toBe(true);
+    expect((q('doubt-ok') as HTMLButtonElement).disabled).toBe(true);
+    await type(q('vent-recovery'), '80');
     expect((q('doubt-ok') as HTMLButtonElement).disabled).toBe(false);
     // Une saisie qui n'est pas un nombre reste refusée.
     await type(q('vent-power'), 'abc');

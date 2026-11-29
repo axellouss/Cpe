@@ -14,7 +14,7 @@ import { createContext, useContext } from 'react';
 import type { SheetReading } from '../../core/reading';
 import type { BottomKind, Lang, PlanSheet, Project, ProjectAnswers, Storey, TopClosure } from '../../core/types';
 import { applyDoubtAnswer, buildAutoProject, carryOverFromPrevious, collectAssumptionCards, collectDoubts, createEmptyProject, followNewBuildAssumptions } from '../../engine';
-import type { DoubtAnswerContext } from '../../engine';
+import type { DoubtAnswerContext, VentilationCardAnswer } from '../../engine';
 import type { AutoBuild, Doubt, DoubtId } from '../../engine';
 import { projectFileErrorMessage } from '../../export';
 import { t } from '../../i18n';
@@ -294,8 +294,10 @@ export interface ShellState {
   /**
    * Répond à une question de doute (un pas d'annulation), puis passe à la suivante ou au dossier. `edit` : ce que la
    * carte a changé en détail (une couche, un Ug…), appliqué au projet dans le MÊME pas, avant la réponse.
+   * `card.ventilation` : réponse champ par champ de la carte de ventilation, transmise au moteur telle quelle
+   * (contexte de applyDoubtAnswer : clé absente = non touché, null = vidé, valeur = saisie).
    */
-  answerDoubt(doubt: Doubt, value: string, edit?: (project: Project) => Project): void;
+  answerDoubt(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: { ventilation?: VentilationCardAnswer }): void;
   /**
    * Accepte d'un seul pas d'annulation les propositions des questions données — seulement celles qui en ont une
    * (voir auto.bulkAcceptable) — puis montre le récapitulatif avant le dossier.
@@ -313,7 +315,7 @@ export interface ShellState {
    * Enregistre une hypothèse modifiée (UN pas d'annulation) : même chemin qu'une réponse (applyDoubtAnswer, avec le
    * détail de la carte appliqué avant), sans passer à une question ; la boîte se referme sur l'écran d'origine.
    */
-  saveAssumption(doubt: Doubt, value: string, edit?: (project: Project) => Project): void;
+  saveAssumption(doubt: Doubt, value: string, edit?: (project: Project) => Project, card?: { ventilation?: VentilationCardAnswer }): void;
   /** Question précédente du paquet de la session. */
   previousDoubt(): void;
   /** Ouvre l'éditeur de plan sur l'outil voulu ; « Terminé, revenir » ramène à l'écran d'origine. */
@@ -1523,9 +1525,10 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         set(tab ? { expertOpen: open, expertTab: tab } : { expertOpen: open });
       },
 
-      answerDoubt(doubt, value, edit) {
+      answerDoubt(doubt, value, edit, card) {
         const lang = get().lang;
-        const context = answerContext();
+        // La lecture et les feuilles (pour l'analyse de la planche), plus le détail de la carte de ventilation.
+        const context: DoubtAnswerContext = card?.ventilation ? { ...answerContext(), ventilation: card.ventilation } : answerContext();
         // Le paquet garde la question répondue (pour « précédent »), même si le moteur ne la pose plus.
         set((st) => ({ doubtSeen: selectDeck(st), doubtRecap: null }));
         let failed = false;
@@ -1630,9 +1633,9 @@ export function createShellStore(overrides: Partial<ShellDeps> = {}): ShellStore
         set({ assumptionId: id });
       },
 
-      saveAssumption(doubt, value, edit) {
+      saveAssumption(doubt, value, edit, card) {
         const lang = get().lang;
-        const context = answerContext();
+        const context: DoubtAnswerContext = card?.ventilation ? { ...answerContext(), ventilation: card.ventilation } : answerContext();
         let failed = false;
         apply(
           (ws) => {

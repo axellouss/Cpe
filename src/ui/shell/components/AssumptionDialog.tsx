@@ -3,7 +3,8 @@
  * chauffé, ventilation double flux) : la MÊME carte que la question qui aurait été posée (engine/assumptions
  * `collectAssumptionCards`), avec ses contenus propres (cards/CardBodies), dans une boîte par-dessus l'écran courant.
  *  - ce n'est pas une question : elle ne compte ni dans « Répondre aux questions (n) » ni dans le temps estimé ;
- *  - « Enregistrer » passe par applyDoubtAnswer comme une réponse (UN pas d'annulation) : la donnée devient « vous » ;
+ *  - « Enregistrer » passe par applyDoubtAnswer comme une réponse (UN pas d'annulation) : le choix devient « vous » ;
+ *    sur la carte de ventilation, seuls les champs changés deviennent « vous » (le reste garde son étiquette) ;
  *  - « Garder l'hypothèse », Échap ou la croix referment sans rien changer : on revient à l'écran d'où l'on vient.
  */
 import { useCallback, useState } from 'react';
@@ -33,7 +34,7 @@ function AssumptionCard({ card }: { card: NonNullable<ReturnType<typeof selectAs
   const close = (): void => store.getState().openAssumption(null);
   const save = (): void => {
     if (!canSave || !pending) return;
-    store.getState().saveAssumption(card, pending.value, pending.edit);
+    store.getState().saveAssumption(card, pending.value, pending.edit, pending.ventilation ? { ventilation: pending.ventilation } : undefined);
   };
   return (
     <Dialog

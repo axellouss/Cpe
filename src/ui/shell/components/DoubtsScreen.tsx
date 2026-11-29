@@ -132,6 +132,15 @@ function BulkAccept({ list }: { list: readonly Doubt[] }) {
   );
 }
 
+/**
+ * Le « pourquoi » d'une carte. Menuiseries dont la planche contredit le triple vitrage : rien n'est supposé pour le
+ * vitrage, le texte ne parle donc pas des valeurs d'un triple vitrage.
+ */
+function whyKey(doubt: Doubt): string {
+  if (doubt.id === 'windows' && doubt.contradiction) return 'cards.why.windows.contradicted';
+  return whyOf(doubt);
+}
+
 function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number; total: number; bulk: readonly Doubt[] }) {
   const tr = useT();
   const store = useShellStore();
@@ -163,7 +172,7 @@ function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number;
   const canSend = pending !== null && pending.ok && pending.value !== '';
   const send = (): void => {
     if (!canSend || !pending) return;
-    store.getState().answerDoubt(doubt, pending.value, pending.edit);
+    store.getState().answerDoubt(doubt, pending.value, pending.edit, pending.ventilation ? { ventilation: pending.ventilation } : undefined);
   };
   const others = bulk.filter((d) => d.id !== doubt.id);
 
@@ -178,7 +187,7 @@ function DoubtCard({ doubt, index, total, bulk }: { doubt: Doubt; index: number;
         {doubt.question}
       </h2>
       <p className="dcard__why">
-        <strong>{tr('shell.doubt.why')}</strong> {tr(whyOf(doubt))}
+        <strong>{tr('shell.doubt.why')}</strong> {tr(whyKey(doubt))}
       </p>
       {doubt.effect ? (
         <p className="dcard__effect" data-testid="doubt-effect">

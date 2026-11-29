@@ -137,24 +137,42 @@ export interface DoorValue {
   id: string;
   name: string;
   u: number | null;
+  /** Étiquette du U de la porte : lu, supposé, vous, à saisir. */
+  trust: Trust;
 }
 
+/** Étiquette d'une valeur sourcée, ramenée aux quatre étiquettes des cartes (« lu et recoupé » compte comme « lu »). */
+const cardTrust = (s: Sourced<number> | null | undefined): Trust => {
+  const t = trustOfSourced(s);
+  return t === 'crossChecked' ? 'read' : t;
+};
+
 /** Valeurs proposées des menuiseries : celles du premier type qui en porte (tous les types partagent les valeurs d'usage). */
-export function windowValues(project: Project): { values: WindowValues; trust: Trust; doors: DoorValue[]; types: number } {
+export function windowValues(project: Project): { values: WindowValues; trust: Trust; trusts: Record<keyof WindowValues, Trust>; doors: DoorValue[]; types: number } {
   const types = project.model.windowTypes.filter((w) => w.ug || w.uf || w.g || w.geometry);
   const w = types[0] ?? project.model.windowTypes[0];
   const values: WindowValues = { ug: w?.ug?.value ?? null, uf: w?.uf?.value ?? null, g: w?.g?.value ?? null, frame: w?.geometry?.frameWidth.value ?? null };
   const sourced = [w?.ug, w?.uf, w?.g].filter((x): x is Sourced<number> => !!x);
   const trust: Trust = sourced.length === 0 ? 'missing' : sourced.every((x) => trustOfSourced(x) === 'user') ? 'user' : sourced.some((x) => trustOfSourced(x) === 'assumption') ? 'assumption' : 'read';
-  const doors = project.model.constructions.filter((c) => c.category === 'door').map((c) => ({ id: c.id, name: c.name, u: c.u?.value ?? null }));
-  return { values, trust, doors, types: Math.max(1, types.length) };
+  const trusts: Record<keyof WindowValues, Trust> = { ug: cardTrust(w?.ug), uf: cardTrust(w?.uf), g: cardTrust(w?.g), frame: cardTrust(w?.geometry?.frameWidth) };
+  const doors = project.model.constructions.filter((c) => c.category === 'door').map((c) => ({ id: c.id, name: c.name, u: c.u?.value ?? null, trust: cardTrust(c.u) }));
+  return { values, trust, trusts, doors, types: Math.max(1, types.length) };
 }
 
-/** Projet avec les valeurs de menuiseries données sur la carte (toutes provenance « user »), Uw pré-calculé refait. */
+/** Bornes de saisie des menuiseries (au-delà : saisie refusée, jamais retenue). Ug d'un simple vitrage ≈ 5,8. */
+export const WINDOW_BOUNDS: Readonly<Record<keyof WindowValues | 'door', number>> = { ug: 6, uf: 7, g: 1, frame: 0.5, door: 6 };
+
+/**
+ * Projet avec les valeurs de menuiseries données sur la carte : seulement les champs passés (undefined = non touché,
+ * null = vidé, nombre = saisi, provenance « user »). Le Uw pré-calculé est refait ; s'il ne peut plus l'être (un Ug
+ * ou un Uf vidé), le Uw calculé avec l'ancienne valeur est retiré : à saisir. Un Uw écrit sur la planche reste.
+ */
 export function applyWindowValues(project: Project, values: Partial<WindowValues>, doors: Readonly<Record<string, number | null>>): Project {
   const mine = (v: number | null | undefined, old: Sourced<number> | null | undefined): Sourced<number> | null | undefined =>
     v === undefined ? old : v === null ? null : { value: v, from: 'user' };
+  const touched = (['ug', 'uf', 'g', 'frame'] as const).some((k) => values[k] !== undefined);
   const windowTypes = project.model.windowTypes.map((w): WindowType => {
+    if (!touched) return w;
     const next: WindowType = { ...w };
     if (values.ug !== undefined) next.ug = mine(values.ug, w.ug) ?? null;
     if (values.uf !== undefined) next.uf = mine(values.uf, w.uf) ?? null;
@@ -164,7 +182,7 @@ export function applyWindowValues(project: Project, values: Partial<WindowValues
     if (uw) {
       const { detail: _detail, ...value } = uw;
       next.uw = value;
-    }
+    } else if (next.uw && next.uw.from !== 'plan') next.uw = null;
     return next;
   });
   const constructions = project.model.constructions.map((c) => {
@@ -189,6 +207,33 @@ export function withUserAnswers(project: Project, patch: Partial<ProjectAnswers>
     else delete answers.proposed;
   }
   return { ...project, answers };
+}
+
+/**
+ * Étiquette honnête d'une réponse du projet : 'read' (écrite ou dessinée sur la planche : proposition de la lecture),
+ * 'assumption' (supposée par l'outil : hypothèse de construction neuve, valeur d'usage), 'user' (saisie ou choisie par
+ * l'utilisateur), 'missing' (vide ; une désignation vidée '' compte comme vide).
+ */
+export function answerTrust(answers: ProjectAnswers, key: keyof ProjectAnswers): Trust {
+  const value = answers[key];
+  if (value === null || value === undefined || value === '') return 'missing';
+  const p = answers.proposed?.[key];
+  if (!p) return 'user';
+  if (p.assumption !== undefined || !(p.confidence > 0)) return 'assumption';
+  return 'read';
+}
+
+/**
+ * Remet des réponses de l'utilisateur à zéro (vides, sans proposition) pour que le moteur les repose comme
+ * hypothèses (débit de dimensionnement, valeurs du certificat de l'appareil choisi). Une proposition (lue ou
+ * supposée) n'est pas touchée : elle reste ce qu'elle est.
+ */
+export function clearOwnAnswers(project: Project, keys: readonly (keyof ProjectAnswers)[]): Project {
+  const own = keys.filter((k) => answerTrust(project.answers, k) === 'user');
+  if (own.length === 0) return project;
+  const answers = { ...project.answers } as unknown as Record<string, unknown>;
+  for (const k of own) answers[k] = null;
+  return { ...project, answers: answers as unknown as ProjectAnswers };
 }
 
 // ───────────────────────────── Hauteurs de baies non écrites ─────────────────────────────
