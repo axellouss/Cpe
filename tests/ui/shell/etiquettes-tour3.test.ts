@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Lang, PlanDocument, Project } from '../../../src/core/types';
 import { applyDoubtAnswer, buildAutoProject, collectAssumptionCards, collectDoubts, createEmptyProject, deriveSheets } from '../../../src/engine';
 import { newBuildReview, newBuildReviewText } from '../../../src/engine/newbuild';
-import { buildGuide } from '../../../src/export';
+import { buildDossier, buildGuide } from '../../../src/export';
 import { anProvenance, vnProvenance } from '../../../src/export/summary';
 import { contradictionText, overviewFields } from '../../../src/ui/shell/auto';
 import '../../../src/ui/shell/messages';
@@ -166,6 +166,26 @@ describe('la planche nie l’hypothèse elle-même : question posée, rien de pr
     // L'utilisateur choisit lui-même des radiateurs : sa réponse.
     const chosen = applyDoubtAnswer(p, q, 'heat-pump-air', 'fr', { reading: doc.reading, sheets: doc.sheets, heating: { heatEmission: 'radiators' } });
     expect(chosen.answers.heatEmission).toBe('radiators');
+  });
+
+  it('question rouverte après la réponse (sans sa contradiction) : toujours pas de plancher chauffant ; la note du dossier dit pourquoi', () => {
+    const { doc, p } = make(A1, ['Pas de plancher chauffant'], 'fr');
+    const q = collectDoubts(doc.reading, p, doc.sheets, 'fr').find((d) => d.id === 'heating')!;
+    const once = applyDoubtAnswer(p, q, 'heat-pump-air', 'fr', { reading: doc.reading, sheets: doc.sheets });
+    const { contradiction: _c, contradicted: _d, ...reopened } = q;
+    const twice = applyDoubtAnswer(once, reopened, 'heat-pump-air', 'fr', { reading: doc.reading, sheets: doc.sheets, heating: {} });
+    expect(twice.answers.heatEmission ?? null).toBeNull();
+    expect(twice.answers.emissionTemps ?? null).toBeNull();
+    const heating = buildDossier(twice, doc.sheets, 'fr', { reading: doc.reading! }).sections.find((s) => s.key === 'heating')!;
+    const emission = heating.fields.find((f) => f.key === 'emission')!;
+    expect(emission.value.text).toBe('');
+    expect(emission.value.doubt).toMatch(/la planche écarte le plancher chauffant/);
+    // Sans négation sur la planche, la note reste celle du générateur sans proposition.
+    const other = make(A1, ['Chaudière gaz à condensation'], 'fr');
+    const q2 = collectDoubts(other.doc.reading, other.p, other.doc.sheets, 'fr').find((d) => d.id === 'heating')!;
+    const gas = applyDoubtAnswer(other.p, q2, 'gas-condensing', 'fr', { reading: other.doc.reading, sheets: other.doc.sheets });
+    const e2 = buildDossier(gas, other.doc.sheets, 'fr', { reading: other.doc.reading! }).sections.find((s) => s.key === 'heating')!.fields.find((f) => f.key === 'emission')!;
+    expect(e2.value.doubt).toMatch(/aucune valeur proposée pour ce générateur/);
   });
 
   it.each([

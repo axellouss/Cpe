@@ -40,6 +40,7 @@ import { isPrecalculatedUw, precalculatedU, refreshedUw } from './uvalue';
 import { rescaleStorey, restoreFootprint } from './storey';
 import {
   applyNewBuildAssumptions,
+  deniesFloorHeating,
   followNewBuildAssumptions,
   isClearedByUser,
   isNewBuildAssumed,
@@ -649,7 +650,8 @@ const HANDLERS: Record<DoubtId, Handler> = {
     // La planche NIE le plancher chauffant sans dire l'émission (« Pas de plancher chauffant ») : il n'est pas proposé
     // de nouveau comme valeur d'usage ; l'émission reste à choisir.
     const before = s.project.answers.heatEmission;
-    const emissionDenied = (doubt.contradicted ?? []).includes('emission') && (before === null || before === undefined);
+    // Jugé aussi sur la lecture : la question rouverte depuis le dossier ne porte plus sa contradiction.
+    const emissionDenied = ((doubt.contradicted ?? []).includes('emission') || deniesFloorHeating(s.context.reading)) && (before === null || before === undefined);
     // Réponse champ par champ (carte, dialogue « Modifier », parcours guidé) : le générateur est la réponse ; pour le
     // reste, saisi → « vous », vidé → vide (« à saisir », plus rempli par l'outil), absent → non touché (une hypothèse
     // reste une hypothèse, une lecture reste lue). L'émission et les températures supposées pour une pompe à chaleur

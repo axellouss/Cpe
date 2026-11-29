@@ -350,6 +350,15 @@ export function ventilationUnitByName(name: string | null | undefined): Ventilat
  * Ce que la planche dit de chaque hypothèse. `flow` : débit de dimensionnement du logement (m³/h), pour juger un
  * appareil nommé. Sans lecture : rien (ni contradiction ni confirmation).
  */
+/**
+ * Vrai si la planche écarte le plancher chauffant sans écrire d'autre émission (« Pas de plancher chauffant », « Keine
+ * Fußbodenheizung ») : il n'est alors ni supposé ni proposé, même avec une pompe à chaleur (règle P11 bis).
+ */
+export function deniesFloorHeating(reading: SheetReading | undefined): boolean {
+  const m = reading?.systemMentions ?? [];
+  return m.some((x) => x.topic === 'heating' && x.value === 'emission-denied') && !m.some((x) => x.topic === 'heating' && (x.value === 'radiators' || x.value === 'floor-heating'));
+}
+
 export function analyzeNewBuild(reading: SheetReading | undefined, sheets: readonly PlanSheet[], lang: Lang, flow = 0): NewBuildFindings {
   const out: NewBuildFindings = { windows: empty(), heating: empty(), ventilation: empty() };
   if (!reading) return out;

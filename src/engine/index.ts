@@ -141,6 +141,7 @@ export {
   NEW_BUILD_IDS,
   NEW_BUILD_MARK,
   removeNewBuildAssumptions,
+  deniesFloorHeating,
   glazingFromPlan,
   readingSystemProposals,
   settleVentilationAnswer,

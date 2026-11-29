@@ -487,6 +487,42 @@ describe('chauffage : deux générateurs écrits, ou contradiction de l’eau ch
     }
   });
 
+  it.each([
+    ['planche_A1_archicad', 'fr', 'Pas de plancher chauffant'],
+    ['planche_A2_de_titres_dessus', 'de', 'Keine Fußbodenheizung'],
+  ] as const)('%s %s « %s » : avec la pompe à chaleur, ni le plancher chauffant ni 35/28 ne sont « proposés » ; l’émission reste à choisir', async (name, lang, text) => {
+    const m = await read(name, [text], lang);
+    act(() => m.store.getState().showDoubt('heating'));
+    const checked = (group: string): string[] => Array.from(document.querySelectorAll<HTMLInputElement>(`[data-testid="doubt-choice"][data-group="${group}"] input`)).filter((i) => i.checked).map((i) => i.value);
+    const proposedIn = (group: string): number => document.querySelectorAll(`[data-testid="doubt-choice"][data-group="${group}"] .pill--proposed`).length;
+    await pick(choice('heat-gen', 'heat-pump-air'));
+    expect(checked('heat-emission')).toEqual(['later']);
+    expect(checked('heat-temps')).toEqual(['later']);
+    expect(proposedIn('heat-emission')).toBe(0);
+    expect(proposedIn('heat-temps')).toBe(0);
+    // Un autre générateur puis de nouveau la pompe à chaleur : toujours rien de proposé.
+    await pick(choice('heat-gen', 'gas-condensing'));
+    await pick(choice('heat-gen', 'heat-pump-air'));
+    expect(proposedIn('heat-emission')).toBe(0);
+    expect(proposedIn('heat-temps')).toBe(0);
+    await click(okButton());
+    const a = answers(m);
+    expect(a.heatGenerator).toBe('heat-pump-air');
+    expect(a.heatEmission ?? null).toBeNull();
+    expect(a.emissionTemps ?? null).toBeNull();
+  });
+
+  it('sans négation, « à choisir » avec une pompe à chaleur signale toujours le plancher chauffant et 35/28 comme « proposés »', async () => {
+    const m = await read('planche_A1_archicad', ['Chaudière gaz à condensation']);
+    act(() => m.store.getState().showDoubt('heating'));
+    const proposedIn = (group: string): number => document.querySelectorAll(`[data-testid="doubt-choice"][data-group="${group}"] .pill--proposed`).length;
+    await pick(choice('heat-gen', 'heat-pump-air'));
+    await pick(choice('heat-emission', 'later'));
+    await pick(choice('heat-temps', 'later'));
+    expect(proposedIn('heat-emission')).toBe(1);
+    expect(proposedIn('heat-temps')).toBe(1);
+  });
+
   it('eau chaude seule contredite (allemand) : la PAC proposée est cochée, l’eau chaude lue est « lu », le reste « hypothèse », et le reste le reste', async () => {
     const m = await read('planche_A2_de_titres_dessus', ['Elektroboiler'], 'de');
     const heating = selectOpenDoubts(m.store.getState()).find((d) => d.id === 'heating')!;

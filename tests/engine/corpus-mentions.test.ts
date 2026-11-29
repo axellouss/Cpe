@@ -88,9 +88,14 @@ function gaps(c: Mention, o: Observed): string[] {
       out.push(`${k} lu ${String(o.values[k])} : valeur interdite`);
       continue;
     }
+    const basis = o.bases[k];
+    // La planche nie l'hypothèse : rien n'est prérempli, ni lu ni supposé (P11 bis).
+    if (c.vide?.includes(k)) {
+      if (basis !== 'vide') out.push(`${k} ${basis === 'read' ? 'lu' : 'supposé'} (${String(o.values[k])}) : rien ne doit être prérempli`);
+      continue;
+    }
     if (libre.has(k)) continue;
     const want: Valeur | undefined = c.lu[k];
-    const basis = o.bases[k];
     if (want !== undefined) {
       if (basis !== 'read') out.push(`${k} ${basis} au lieu de lu`);
       else if (want !== '*' && o.values[k] !== want) out.push(`${k} lu ${String(o.values[k])} au lieu de ${String(want)}`);

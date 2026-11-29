@@ -39,7 +39,7 @@ import type { Construction, EnvelopeRow, Lang, LuxeebSheets, PlanSheet, Project,
 import { collectDoubts, deriveSheets, VENTILATION_HOURS_PER_DAY } from '../engine';
 import { doubtDecision } from '../engine/doubtAnswer';
 import { heightFromOf } from '../engine/provenance';
-import { NEW_BUILD_IDS, newBuildReview, newBuildReviewText, type NewBuildId } from '../engine/newbuild';
+import { deniesFloorHeating, NEW_BUILD_IDS, newBuildReview, newBuildReviewText, type NewBuildId } from '../engine/newbuild';
 import { computeU, isPrecalculatedUw, meanU } from '../engine/uvalue';
 import { t } from '../i18n';
 import { answerProvenance, enumText, inferredAbsence, integerText, isToolGuess, toolGuessText, yesNoText } from './answers';
@@ -394,8 +394,10 @@ export function buildDossier(input: Project, sheets: readonly PlanSheet[], lang:
     field('regulation', O.regulation, val(LUXEEB_REGULATION, 'calc', { basis: 'tool', source: t(lang, 'export.dossier.regulationSource') })),
   );
   // Générateur choisi sans proposition d'émission ni de températures (autre qu'une pompe à chaleur) : rien à
-  // inventer, mais jamais une case vide sans explication — à choisir dans l'outil, étiqueté « à saisir ».
-  const toChoose = (v: DossierValue): DossierValue => (v.text === '' && a.heatGenerator ? val('', null, { doubt: t(lang, 'export.dossier.toChoose') }) : v);
+  // inventer, mais jamais une case vide sans explication — à choisir dans l'outil, étiqueté « à saisir ». Quand c'est
+  // la planche qui écarte le plancher chauffant, la note le dit.
+  const floorDenied = deniesFloorHeating(options.reading);
+  const toChoose = (v: DossierValue): DossierValue => (v.text === '' && a.heatGenerator ? val('', null, { doubt: t(lang, floorDenied ? 'export.dossier.toChooseDenied' : 'export.dossier.toChoose') }) : v);
   // Températures vides avec une émission connue (des radiateurs choisis) : c'est l'émission qui n'a pas de régime proposé.
   const tempsToChoose = (v: DossierValue): DossierValue =>
     v.text === '' && a.heatEmission ? val('', null, { doubt: t(lang, 'export.dossier.toChooseTemps', { emission: enumText(lang, 'emission', a.heatEmission) ?? '' }) }) : toChoose(v);

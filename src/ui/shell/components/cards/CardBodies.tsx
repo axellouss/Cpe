@@ -14,7 +14,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MaterialKey } from '../../../../core/reading';
 import type { Airtightness } from '../../../../core/cpe';
 import type { HeatEmission, HotWater, Project, ProjectAnswers } from '../../../../core/types';
-import { AIR_VOLUME_HEIGHT, applyDoubtAnswer, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY, pickVentilationUnit, VENTILATION_UNITS, isClearedByUser, ventilationRangeWarning, ventilationUnitByName, ventilationUnitName } from '../../../../engine';
+import { AIR_VOLUME_HEIGHT, applyDoubtAnswer, deniesFloorHeating, designAirFlow, DOUBT_CONFIRM, DOUBT_UNKNOWN, MATERIAL_LIBRARY, pickVentilationUnit, VENTILATION_UNITS, isClearedByUser, ventilationRangeWarning, ventilationUnitByName, ventilationUnitName } from '../../../../engine';
 import type { Doubt, DoubtAnswerContext, HeatingCardAnswer, VentilationCardAnswer, VentilationUnit, WindowsCardAnswer } from '../../../../engine';
 import { formatNumber } from '../../../../i18n';
 import { choicesOf, ventilationUnitOf } from '../../auto';
@@ -785,6 +785,8 @@ function HeatingBody({ doubt, onPending }: BodyProps) {
   const later = { value: 'later' as const, label: tr('shell.doubt.later') };
   const shownEmission = emission ?? stored.emission;
   const shownTemps = temps ?? stored.temps;
+  // La planche écarte le plancher chauffant (« Pas de plancher chauffant ») : il n'est plus signalé « proposé ».
+  const floorDenied = deniesFloorHeating(reading);
   return (
     <div className="dcard__sub">
       {doubt.proposal === null || doubt.proposal === undefined ? (
@@ -799,7 +801,7 @@ function HeatingBody({ doubt, onPending }: BodyProps) {
         options={[...EMISSIONS.map((e) => ({ value: e, label: tr(`shell.q.emission.${e}`) })), later]}
         value={shownEmission}
         onChange={setEmission}
-        proposed={pump && shownEmission === 'later' ? 'floor-heating' : null}
+        proposed={pump && shownEmission === 'later' && !floorDenied ? 'floor-heating' : null}
         trust={trustOf(emission, 'heatEmission')}
       />
       <Radios<string>
@@ -808,7 +810,7 @@ function HeatingBody({ doubt, onPending }: BodyProps) {
         options={[...TEMPS.map((x) => ({ value: x, label: x.replace('/', ' / ') + ' °C' })), later]}
         value={shownTemps}
         onChange={setTemps}
-        proposed={pump && shownTemps === 'later' ? '35/28' : null}
+        proposed={pump && shownTemps === 'later' && !floorDenied ? '35/28' : null}
         trust={trustOf(temps, 'emissionTemps')}
       />
       <Radios<HotWater | Later> name="heat-water" legend={tr('shell.doubt.heat.water')} options={[...HOT_WATER.map((w) => ({ value: w, label: tr(`shell.q.hotWaterKind.${w}`) })), later]} value={water ?? stored.water} onChange={setWater} trust={trustOf(water, 'hotWater')} />

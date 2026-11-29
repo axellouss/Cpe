@@ -299,8 +299,11 @@ lui-même ; dans un mot composé allemand, c'est le dernier élément qui compte
 « Heizkörpernische » une niche) ; ce qui part (« à déposer », « wird entfernt ») et un appoint ne sont pas du projet,
 mais un appoint n'efface pas le générateur écrit à côté (« Wärmepumpe mit Heizstab ») ; ce qui est nié ou en option
 (« Pas de radiateurs », « Fußbodenheizung optional ») n'est pas lu, sans effacer le reste de la ligne (« Chaudière gaz,
-PV en option ») ; si la planche nie l'hypothèse elle-même (« Pas de triple vitrage », « Keine Wärmepumpe »), la question
-est posée et rien n'est prérempli ; un accessoire de salle de bains (« Heizkörper im
+PV en option ») ; si la planche nie l'hypothèse elle-même (« Pas de triple vitrage », « Keine Wärmepumpe », « Triple
+vitrage : non », « PAC non prévue »), la question est posée et rien n'est prérempli — mais seulement si la négation
+porte sur la chose elle-même (« Pas d'unité extérieure PAC en façade », « Pas de VMC dans le garage » laissent
+l'hypothèse) ; un titre d'option en tête de ligne (« Option chauffage : … », « Variante 2: … ») met toute la ligne
+en option ; un accessoire de salle de bains (« Heizkörper im
 Bad ») n'est pas l'émission du logement, mais n'efface pas le reste de la ligne (« Heizkörper (außer Bad) ») ; un débit en m³/h n'est celui
 de l'installation que si la ligne le dit (pas une bouche, une pièce, une hotte, une fourchette ni la capacité d'un
 appareil), il est lu exactement, et pris sans question s'il est plausible (du débit de dimensionnement au double) ;
